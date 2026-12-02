@@ -12,7 +12,7 @@ enum class ModuleCategory(val label: String) {
     FX("FX"),
     SEQ("SEQ"),
     PLAY("PLAY"),
-    A100("A-100"),
+    CV("CV"),
 }
 
 /** All 21 v1 modules matching C++20 `patchcart::ModuleType` ordinals 1:1. */
@@ -46,9 +46,9 @@ enum class ModuleKind(
     REV_SPRING(15,  "REV·1",  "Spring / Space Reverb",   ModuleCategory.FX,     86,  5, 3, 2, 4),
     CLK_LOGIC(16,   "CLK·D",  "Clock Div + Logic/Prob",  ModuleCategory.SEQ,    88,  3, 3, 6, 3),
     UTIL_ATTEN(17,  "UTIL·1", "Attenuverter + Mult",     ModuleCategory.MOD,    82,  7, 3, 5, 4),
-    A151_SWITCH(18, "A-151",  "Doepfer Seq Switch 1-4",  ModuleCategory.A100,   80,  3, 7, 5, 1),
-    A156_QUANT(19,  "A-156",  "Doepfer Dual Quantizer",  ModuleCategory.A100,   86,  1, 3, 3, 3),
-    A170_SLEW(20,   "A-170",  "Doepfer Dual Slew",       ModuleCategory.A100,   78,  4, 2, 2, 3);
+    A151_SWITCH(18, "SW·4",   "4-Step Seq Switch",       ModuleCategory.CV,     80,  3, 7, 5, 1),
+    A156_QUANT(19,  "QNT·2",  "Dual Scale Quantizer",    ModuleCategory.CV,     86,  1, 3, 3, 3),
+    A170_SLEW(20,   "SLW·2",  "Dual Slew Limiter",       ModuleCategory.CV,     78,  4, 2, 2, 3);
 
     fun accentColor(): Int = when (this) {
         OUT_MASTER -> Cart.GOLD
@@ -179,9 +179,9 @@ data class PatchDocument(
 
     companion object {
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
-            "FENIX ACID DRIFT" to ::defaultFenixPatch,
-            "WEST COAST BUCHLA" to ::westCoastBuchlaPatch,
-            "DOEPFER A-100 LAB" to ::doepferA100Patch,
+            "ACID DRIFT" to ::defaultFenixPatch,
+            "WEST COAST PLUCK" to ::westCoastBuchlaPatch,
+            "CLASSIC CV LAB" to ::doepferA100Patch,
             "CHAOS TAPE DRONE" to ::chaosTapeDronePatch,
         )
 
@@ -189,9 +189,9 @@ data class PatchDocument(
             doc.cables += PatchCable(doc.nextCableId++, fm, fp, tm, tp, lane)
         }
 
-        /** Preset 1: Fenix Acid Drift (dual-screen flagship showcase with VCA, BBD Delay, Tape WAV, Keys). */
+        /** Preset 1: Acid Drift (dual-screen flagship showcase with VCA, BBD Delay, Tape WAV, Keys). */
         fun defaultFenixPatch(): PatchDocument {
-            val doc = PatchDocument(name = "FENIX ACID DRIFT")
+            val doc = PatchDocument(name = "ACID DRIFT")
             doc.cases += RackCase(0, "SKIFF A · VOICE+FX", mutableListOf(RackRow()))
             doc.cases += RackCase(1, "SKIFF B · MOD+TAPE", mutableListOf(RackRow(), RackRow()))
 
@@ -237,16 +237,16 @@ data class PatchDocument(
             return doc
         }
 
-        /** Preset 2: West Coast Buchla-style Thru-Zero FM + Wavefolder + Bernoulli + Spring Reverb. */
+        /** Preset 2: West Coast Pluck (Thru-Zero FM + Wavefolder + Bernoulli + Spring Reverb). */
         fun westCoastBuchlaPatch(): PatchDocument {
-            val doc = PatchDocument(name = "WEST COAST BUCHLA")
-            doc.cases += RackCase(0, "SKIFF A · BUCHLA", mutableListOf(RackRow()))
+            val doc = PatchDocument(name = "WEST COAST PLUCK")
+            doc.cases += RackCase(0, "SKIFF A · PLUCK", mutableListOf(RackRow()))
             doc.cases += RackCase(1, "SKIFF B · CHANCE", mutableListOf(RackRow()))
 
             val vco1 = doc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 0, "MOD·V").id
             val vco2 = doc.addModuleToRow(ModuleKind.VCO_TZFM,    0, 0, "TZFM").id
             val fold = doc.addModuleToRow(ModuleKind.FOLD_RING,   0, 0, "FOLD·1").id
-            val env  = doc.addModuleToRow(ModuleKind.ENV_FUNC,    0, 0, "LPG·E").id
+            val env  = doc.addModuleToRow(ModuleKind.ENV_FUNC,    0, 0, "ENV·1").id
             val vca  = doc.addModuleToRow(ModuleKind.VCA_MIX,     0, 0, "VCA·2").id
             val rev  = doc.addModuleToRow(ModuleKind.REV_SPRING,  0, 0, "REV·1").id
             val busA = doc.addModuleToRow(ModuleKind.BUS_6,       0, 0, "BUS↔B").id
@@ -254,7 +254,7 @@ data class PatchDocument(
 
             val clk  = doc.addModuleToRow(ModuleKind.CLK_LOGIC,   1, 0, "CLK·D").id
             val lfo  = doc.addModuleToRow(ModuleKind.LFO_NOISE,   1, 0, "LFO·1").id
-            val qnt  = doc.addModuleToRow(ModuleKind.A156_QUANT,  1, 0, "A-156").id
+            val qnt  = doc.addModuleToRow(ModuleKind.A156_QUANT,  1, 0, "QNT·2").id
             val busB = doc.addModuleToRow(ModuleKind.BUS_6,       1, 0, "BUS↔A").id
 
             doc.setParam(vco1, 0, 0.62f)
@@ -280,11 +280,11 @@ data class PatchDocument(
             return doc
         }
 
-        /** Preset 3: Classic Doepfer A-100 Lab with A-151 Sequential Switch, A-156 Quantizer, A-170 Slew & 24dB Ladder. */
+        /** Preset 3: Classic CV Lab with SW·4 Sequential Switch, QNT·2 Quantizer, SLW·2 Slew & 24dB Ladder. */
         fun doepferA100Patch(): PatchDocument {
-            val doc = PatchDocument(name = "DOEPFER A-100 LAB")
-            doc.cases += RackCase(0, "A-100 UPPER", mutableListOf(RackRow()))
-            doc.cases += RackCase(1, "A-100 LOWER", mutableListOf(RackRow()))
+            val doc = PatchDocument(name = "CLASSIC CV LAB")
+            doc.cases += RackCase(0, "CV LAB UPPER", mutableListOf(RackRow()))
+            doc.cases += RackCase(1, "CV LAB LOWER", mutableListOf(RackRow()))
 
             val vco  = doc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 0, "VCO·1").id
             val lad  = doc.addModuleToRow(ModuleKind.VCF_LADDER,  0, 0, "VCF·2").id
@@ -296,9 +296,9 @@ data class PatchDocument(
 
             val clk  = doc.addModuleToRow(ModuleKind.CLK_LOGIC,   1, 0, "CLK·D").id
             val seq  = doc.addModuleToRow(ModuleKind.SEQ_8,       1, 0, "SEQ·8").id
-            val sw   = doc.addModuleToRow(ModuleKind.A151_SWITCH, 1, 0, "A-151").id
-            val qnt  = doc.addModuleToRow(ModuleKind.A156_QUANT,  1, 0, "A-156").id
-            val slew = doc.addModuleToRow(ModuleKind.A170_SLEW,   1, 0, "A-170").id
+            val sw   = doc.addModuleToRow(ModuleKind.A151_SWITCH, 1, 0, "SW·4").id
+            val qnt  = doc.addModuleToRow(ModuleKind.A156_QUANT,  1, 0, "QNT·2").id
+            val slew = doc.addModuleToRow(ModuleKind.A170_SLEW,   1, 0, "SLW·2").id
             val busB = doc.addModuleToRow(ModuleKind.BUS_6,       1, 0, "BUS↔A").id
 
             doc.setParam(qnt, 0, 4.0f) // Dorian scale

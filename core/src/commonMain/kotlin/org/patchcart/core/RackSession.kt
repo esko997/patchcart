@@ -26,13 +26,18 @@ object TargetId {
     const val KIND_HEADER = 6
     const val KIND_KEY = 7
 
-    // Header button subIdx constants (when kind == KIND_HEADER)
+    // Header / Footer / Module-Title target subIdx constants (when kind == KIND_HEADER)
     const val HDR_ADD = 100
     const val HDR_PATCH = 101
     const val HDR_EDIT = 102
     const val HDR_ZOOM = 103
     const val HDR_HELP = 104
     const val HDR_INFO = 105
+    const val HDR_CABLES = 106
+    const val HDR_UNDO = 107
+    const val HDR_REDO = 108
+    const val HDR_NEXT_SKIFF = 109
+    const val HDR_MOD_TITLE = 110 // modId holds the target module ID!
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Menu item overlay targets (modId = 0xFF00, subIdx = row index)
@@ -88,9 +93,16 @@ class RackSession(
     )
     var activeDisplay: Int = 0
     var dualDisplayActive: Boolean = false
+    var gamepadConnected: Boolean = false
     var fullJuice: Boolean = true
     var cableVisibility: CableVisibility = CableVisibility.FULL
     var heldAdjust: Boolean = false
+
+    // Floating thumb-offset Cartridge pill (dial value or magnetic jack snap target)
+    var touchPillText: String = ""
+    var touchPillX: Int = 0
+    var touchPillY: Int = 0
+    var touchPillDisplay: Int = -1
 
     // Cartridge modal menu state (drawn on activeDisplay)
     var menuKind: MenuKind = MenuKind.NONE
@@ -114,8 +126,11 @@ class RackSession(
     // Active touch drag state
     var dragDisplay: Int = -1
     var dragDialTarget: Int = -1
+    var dragStartX: Float = 0f
     var dragStartY: Float = 0f
     var dragStartVal: Float = 0f
+    var lastTapDialTarget: Int = -1
+    var lastTapDialMs: Long = 0L
     var dragCableFromTarget: Int = -1
     var dragCableStartX: Int = 0
     var dragCableStartY: Int = 0
@@ -230,13 +245,72 @@ class RackSession(
             if (menuKind == MenuKind.NONE) {
                 menuKind = MenuKind.HELP
                 helpOverlayHeld = true
-                setStatus("KEYBINDS & CONTROLS", nowMs)
+                setStatus(if (gamepadConnected) "KEYBINDS & CONTROLS" else "TOUCH GESTURES", nowMs)
             }
         } else if (helpOverlayHeld && menuKind == MenuKind.HELP) {
             menuKind = MenuKind.NONE
             helpOverlayHeld = false
             setStatus("PATCH READY", nowMs)
         }
+    }
+
+    fun onThreeFingerHold(held: Boolean, nowMs: Long) {
+        if (held) cancelActiveTouchDrags()
+        setHelpHold(held, nowMs)
+    }
+
+    fun onTwoFingerPan(displayIndex: Int, deltaLogicalX: Int, deltaLogicalY: Int) {
+        if (menuKind != MenuKind.NONE) return
+        cancelActiveTouchDrags()
+        val vp = viewports[displayIndex.coerceIn(0, 1)]
+        vp.scrollX = (vp.scrollX - deltaLogicalX).coerceIn(0, vp.maxScrollX)
+        vp.scrollY = (vp.scrollY - deltaLogicalY).coerceIn(0, vp.maxScrollY)
+    }
+
+    fun onPinchZoom(displayIndex: Int, zoomOutDelta: Int, nowMs: Long) {
+        if (menuKind != MenuKind.NONE || zoomOutDelta == 0) return
+        cancelActiveTouchDrags()
+        val vp = viewports[displayIndex.coerceIn(0, 1)]
+        val next = (vp.zoomOutSteps + zoomOutDelta).coerceIn(0, 2)
+        if (next != vp.zoomOutSteps) {
+            vp.zoomOutSteps = next
+            setStatus("ZOOM STEP -$next", nowMs)
+        }
+    }
+
+    fun onTouchLongPress(displayIndex: Int, lx: Int, ly: Int, nowMs: Long): Boolean {
+        if (menuKind != MenuKind.NONE) return false
+        val vp = viewports[displayIndex.coerceIn(0, 1)]
+        val hit = vp.hits.at(lx, ly)
+        if (hit <= 0) return false
+        val kind = TargetId.kind(hit)
+        val modId = TargetId.modId(hit)
+        val sub = TargetId.subIdx(hit)
+        if (kind == TargetId.KIND_JACK_IN || kind == TargetId.KIND_JACK_OUT) {
+            cancelActiveTouchDrags()
+            vp.pendingJackId = -1
+            unplugJack(modId, sub, kind == TargetId.KIND_JACK_OUT, nowMs)
+            return true
+        }
+        if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_TITLE && modId > 0) {
+            cancelActiveTouchDrags()
+            menuTargetModId = modId
+            menuKind = MenuKind.MODULE_EDIT
+            menuCursor = 0
+            setStatus("EDIT ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs)
+            return true
+        }
+        return false
+    }
+
+    fun cancelActiveTouchDrags() {
+        dragDialTarget = -1
+        dragCableFromTarget = -1
+        dragPanActive = false
+        dragPadModId = -1
+        heldAdjust = false
+        touchPillText = ""
+        touchPillDisplay = -1
     }
 
     private fun pushUndoSnapshot() {
@@ -571,12 +645,14 @@ class RackSession(
 
     // ---- Touch Input -------------------------------------------------------
 
-    fun onTouchDown(displayIndex: Int, lx: Int, ly: Int, physY: Float, nowMs: Long) {
+    fun onTouchDown(displayIndex: Int, lx: Int, ly: Int, physX: Float, physY: Float, nowMs: Long) {
         activeDisplay = displayIndex.coerceIn(0, 1)
         val vp = viewports[activeDisplay]
         dragDisplay = activeDisplay
         dragPointerX = lx
         dragPointerY = ly
+        touchPillText = ""
+        touchPillDisplay = -1
 
         // Overview mode click jumps primary display camera!
         if (vp.mode == ViewportMode.OVERVIEW && menuKind == MenuKind.NONE) {
@@ -624,6 +700,15 @@ class RackSession(
                 sub == TargetId.HDR_ZOOM -> cycleZoom(activeDisplay, nowMs)
                 sub == TargetId.HDR_HELP -> openMenu(MenuKind.HELP, nowMs)
                 sub == TargetId.HDR_INFO -> openMenu(MenuKind.INFO, nowMs)
+                sub == TargetId.HDR_CABLES -> cycleCables(nowMs)
+                sub == TargetId.HDR_UNDO -> undo(nowMs)
+                sub == TargetId.HDR_REDO -> redo(nowMs)
+                sub == TargetId.HDR_NEXT_SKIFF -> switchDisplayOrCase(nowMs)
+                sub == TargetId.HDR_MOD_TITLE && modId > 0 -> {
+                    // Tapping title focuses module; long-press opens EDIT directly
+                    vp.focusTargetId = TargetId.pack(TargetId.KIND_DIAL, modId, 0)
+                    setStatus("${doc.moduleById(modId)?.label ?: "MOD"} · HOLD TITLE TO EDIT", nowMs)
+                }
                 sub >= TargetId.HDR_TAB_BASE -> {
                     val ci = (sub - TargetId.HDR_TAB_BASE).coerceIn(0, doc.cases.lastIndex)
                     vp.caseIndex = ci; vp.scrollX = 0; vp.scrollY = 0
@@ -637,10 +722,31 @@ class RackSession(
         vp.focusTargetId = hit
         when (kind) {
             TargetId.KIND_DIAL -> {
+                // Double-tap resets dial to its musical default!
+                if (lastTapDialTarget == hit && (nowMs - lastTapDialMs) < 320L) {
+                    val m = doc.moduleById(modId)
+                    if (m != null) {
+                        val def = doc.defaultParamsFor(m.kind).getOrNull(sub) ?: 0.5f
+                        updateParam(modId, sub, def, nowMs)
+                        setStatus("RESET ${m.label} ${ParamFormat.formatParam(m.kind, sub, def)}", nowMs)
+                    }
+                    lastTapDialTarget = -1
+                    return
+                }
+                lastTapDialTarget = hit
+                lastTapDialMs = nowMs
                 heldAdjust = true
                 dragDialTarget = hit
+                dragStartX = physX
                 dragStartY = physY
                 dragStartVal = doc.param(modId, sub)
+                val m = doc.moduleById(modId)
+                if (m != null) {
+                    touchPillText = ParamFormat.formatParam(m.kind, sub, dragStartVal)
+                    touchPillX = lx
+                    touchPillY = (ly - 26).coerceAtLeast(22)
+                    touchPillDisplay = activeDisplay
+                }
             }
             TargetId.KIND_BTN -> invokeButton(modId, sub, nowMs)
             TargetId.KIND_KEY -> {
@@ -682,7 +788,7 @@ class RackSession(
         }
     }
 
-    fun onTouchMove(displayIndex: Int, lx: Int, ly: Int, physY: Float, nowMs: Long) {
+    fun onTouchMove(displayIndex: Int, lx: Int, ly: Int, physX: Float, physY: Float, nowMs: Long) {
         if (displayIndex != dragDisplay) return
         dragPointerX = lx
         dragPointerY = ly
@@ -690,20 +796,54 @@ class RackSession(
             val modId = TargetId.modId(dragDialTarget)
             val sub = TargetId.subIdx(dragDialTarget)
             val dy = dragStartY - physY
-            val nv = (dragStartVal + dy * 0.0032f).coerceIn(0f, 1f)
+            // Sliding finger horizontally away from knob smoothly engages 3.5x fine-tune!
+            val sideDist = kotlin.math.abs(physX - dragStartX)
+            val fine = sideDist > 64f
+            val sens = if (fine) 0.00095f else 0.0032f
+            val nv = (dragStartVal + dy * sens).coerceIn(0f, 1f)
             updateParam(modId, sub, nv, nowMs)
+            val m = doc.moduleById(modId)
+            if (m != null) {
+                val baseTxt = ParamFormat.formatParam(m.kind, sub, nv)
+                touchPillText = if (fine) "$baseTxt [FINE]" else baseTxt
+                touchPillX = lx
+                touchPillY = (ly - 28).coerceAtLeast(22)
+                touchPillDisplay = displayIndex
+            }
+        } else if (dragCableFromTarget > 0) {
+            val vp = viewports[displayIndex]
+            val targetIn = vp.hits.nearest(lx, ly, 16, TargetId.KIND_JACK_IN, dragCableFromTarget)
+            val targetOut = vp.hits.nearest(lx, ly, 16, TargetId.KIND_JACK_OUT, dragCableFromTarget)
+            val snap = if (TargetId.kind(dragCableFromTarget) == TargetId.KIND_JACK_OUT) {
+                if (targetIn > 0) targetIn else targetOut
+            } else {
+                if (targetOut > 0) targetOut else targetIn
+            }
+            if (snap > 0) {
+                val sm = doc.moduleById(TargetId.modId(snap))
+                val jn = if (sm != null) ParamFormat.jackName(sm.kind, TargetId.subIdx(snap), TargetId.kind(snap) == TargetId.KIND_JACK_OUT) else ""
+                touchPillText = "→ ${sm?.label ?: ""} $jn"
+                touchPillX = lx
+                touchPillY = (ly - 30).coerceAtLeast(22)
+                touchPillDisplay = displayIndex
+            } else {
+                touchPillText = ""
+                touchPillDisplay = -1
+            }
         } else if (dragPadModId > 0) {
             updatePadTouch(dragPadModId, lx, ly, nowMs)
         } else if (dragPanActive) {
             val vp = viewports[displayIndex]
-            vp.scrollX = (dragPanStartScrollX - (lx - dragPanStartX)).coerceAtLeast(0)
-            vp.scrollY = (dragPanStartScrollY - (ly - dragPanStartY)).coerceAtLeast(0)
+            vp.scrollX = (dragPanStartScrollX - (lx - dragPanStartX)).coerceIn(0, vp.maxScrollX)
+            vp.scrollY = (dragPanStartScrollY - (ly - dragPanStartY)).coerceIn(0, vp.maxScrollY)
         }
     }
 
     fun onTouchUp(displayIndex: Int, lx: Int, ly: Int, nowMs: Long) {
         if (displayIndex != dragDisplay) return
         val vp = viewports[displayIndex]
+        touchPillText = ""
+        touchPillDisplay = -1
         if (dragDialTarget > 0) { dragDialTarget = -1; heldAdjust = false }
         if (dragPanActive) dragPanActive = false
         if (dragPadModId > 0) dragPadModId = -1
@@ -822,18 +962,18 @@ class RackSession(
             ModuleKind.A151_SWITCH -> {
                 val next = ((doc.param(modId, 0).roundToInt() + 1) % 3).toFloat()
                 updateParam(modId, 0, next, nowMs)
-                setStatus("A-151 STEPS: ${next.toInt() + 2}", nowMs)
+                setStatus("SW·4 STEPS: ${next.toInt() + 2}", nowMs)
             }
             ModuleKind.A156_QUANT -> {
                 if (sub == 0) {
                     val next = ((doc.param(modId, 0).roundToInt() + 1) % 5).toFloat()
                     updateParam(modId, 0, next, nowMs)
-                    setStatus("A-156: ${arrayOf("CHROM", "MAJOR", "MINOR", "PENT", "DORIAN")[next.toInt()]}", nowMs)
+                    setStatus("QNT·2: ${arrayOf("CHROM", "MAJOR", "MINOR", "PENT", "DORIAN")[next.toInt()]}", nowMs)
                 } else {
                     val next = ((doc.param(modId, 1).roundToInt() + 1) % 12).toFloat()
                     updateParam(modId, 1, next, nowMs)
                     val notes = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-                    setStatus("A-156 ROOT: ${notes[next.toInt()]}", nowMs)
+                    setStatus("QNT·2 ROOT: ${notes[next.toInt()]}", nowMs)
                 }
             }
             else -> {}

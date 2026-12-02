@@ -17,6 +17,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import org.cartridgeui.android.ControllerDetector
 import org.patchcart.core.MenuKind
 import org.patchcart.core.RackPainter
 import org.patchcart.core.RackSession
@@ -33,6 +34,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private lateinit var painter: RackPainter
     private lateinit var displayManager: DisplayManager
     private lateinit var primaryView: RackView
+    private lateinit var controllerDetector: ControllerDetector
 
     private var secondaryPresentation: Presentation? = null
     private var secondaryView: RackView? = null
@@ -73,6 +75,13 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         primaryView = RackView(this, session, painter, displayIndex = 0) { batteryPct }
         setContentView(primaryView)
 
+        controllerDetector = ControllerDetector(this) { connected ->
+            session.gamepadConnected = connected
+            refreshAll()
+        }
+        session.gamepadConnected = controllerDetector.refresh()
+        controllerDetector.start()
+
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         displayManager.registerDisplayListener(this, mainHandler)
     }
@@ -91,6 +100,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     }
 
     override fun onDestroy() {
+        controllerDetector.stop()
         displayManager.unregisterDisplayListener(this)
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         detachSecondaryDisplay()

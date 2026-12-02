@@ -1,4 +1,4 @@
-package org.patchcart.android
+package org.cartridgeui.android
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -7,7 +7,7 @@ import android.graphics.RectF
 import org.cartridgeui.CartSurface
 
 /**
- * Single-draw unfiltered ARGB bitmap blit matching Thor Tracker's measured ~1 ms RenderThread fast path.
+ * Reusable single-draw unfiltered ARGB bitmap surface for Android Cartridge hosts (~1 ms RenderThread).
  */
 class AndroidCartSurface : CartSurface {
     var canvas: Canvas? = null

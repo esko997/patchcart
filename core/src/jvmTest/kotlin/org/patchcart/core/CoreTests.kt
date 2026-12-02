@@ -105,8 +105,8 @@ class CoreTests {
         val session = RackSession(NullDspBridge, MemoryPatchStorage)
         val startCount = session.doc.modules.size
         session.openMenu(MenuKind.ADD_MODULE, 10L)
-        session.menuCategory = ModuleCategory.A100.ordinal
-        session.executeMenuItem(0, 20L) // Add Doepfer A-151!
+        session.menuCategory = ModuleCategory.CV.ordinal
+        session.executeMenuItem(0, 20L) // Add SW·4!
         assertEquals(startCount + 1, session.doc.modules.size)
         assertEquals(ModuleKind.A151_SWITCH, session.doc.modules.last().kind)
 

@@ -46,6 +46,17 @@ class RackPainter(val session: RackSession) {
             drawMenuOverlay(px, vp)
         }
 
+        // Draw floating thumb-offset value / jack-snap pill above finger on touch drag
+        if (session.touchPillDisplay == displayIndex && session.touchPillText.isNotEmpty() && session.menuKind == MenuKind.NONE) {
+            val txt = session.touchPillText
+            val pw = px.textWidth(txt) + 10
+            val ph = 13
+            val px0 = (session.touchPillX - pw / 2).coerceIn(4, (px.w - pw - 4).coerceAtLeast(4))
+            val py0 = session.touchPillY.coerceIn(Cart.HEADER + 2, px.h - Cart.FOOTER - ph - 2)
+            px.frame(px0, py0, pw, ph, Cart.INK, Cart.GOLD)
+            px.text(txt, px0 + 5, py0 + 3, Cart.WHITE)
+        }
+
         drawFooter(px, vp, batteryPct, nowMs)
 
         if (session.dualDisplayActive && session.activeDisplay == displayIndex) {
@@ -172,7 +183,7 @@ class RackPainter(val session: RackSession) {
                 val mod = session.doc.moduleById(modId) ?: continue
                 val mw = mod.kind.widthPx
                 if (x + mw >= -20 && x <= px.w + 20) {
-                    drawModuleShell(px, x, ry, mw, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.A100)
+                    drawModuleShell(px, vp, mod.id, x, ry, mw, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.CV)
                     ModulePainters.drawBody(this, px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
                 }
                 x += mw + MOD_GAP
@@ -197,19 +208,20 @@ class RackPainter(val session: RackSession) {
         px.resetClip()
     }
 
-    private fun drawModuleShell(px: Px, x: Int, y: Int, w: Int, h: Int, title: String, accent: Int, isDoepfer: Boolean) {
-        val fill = if (isDoepfer) Cart.BAND else Cart.NIGHT
-        val edge = if (isDoepfer) Cart.FOG else Cart.SLATE
+    private fun drawModuleShell(px: Px, vp: RackViewport, modId: Int, x: Int, y: Int, w: Int, h: Int, title: String, accent: Int, isCvStyle: Boolean) {
+        val fill = if (isCvStyle) Cart.BAND else Cart.NIGHT
+        val edge = if (isCvStyle) Cart.FOG else Cart.SLATE
         px.frame(x, y, w, h, fill, edge)
         // Corner mounting screws
         px.rect(x + 3, y + 3, 2, 2, Cart.FOG)
         px.rect(x + w - 5, y + 3, 2, 2, Cart.FOG)
         px.rect(x + 3, y + h - 5, 2, 2, Cart.FOG)
         px.rect(x + w - 5, y + h - 5, 2, 2, Cart.FOG)
-        // Title plate
-        px.rect(x + 7, y + 2, w - 14, 11, if (isDoepfer) Cart.DUSK else Cart.BAR)
+        // Title plate (long-press opens EDIT directly on touch!)
+        px.rect(x + 7, y + 2, w - 14, 11, if (isCvStyle) Cart.DUSK else Cart.BAR)
         px.rect(x + 7, y + 12, w - 14, 1, accent)
         px.textCenter(title, x + w / 2, y + 4, accent)
+        vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, modId, TargetId.HDR_MOD_TITLE), TargetId.KIND_HEADER, x + 4, y, w - 8, 14)
     }
 
     // ---- Shared control drawing helpers used by ModulePainters -------------
@@ -274,7 +286,7 @@ class RackPainter(val session: RackSession) {
             MenuKind.ADD_MODULE -> "ADD MODULE TO RACK"
             MenuKind.PATCHES -> "PATCHES & FACTORY PRESETS"
             MenuKind.MODULE_EDIT -> "EDIT MODULE: ${session.doc.moduleById(session.menuTargetModId)?.label ?: ""}"
-            MenuKind.HELP -> "CONTROLS & KEYBINDS (L2+R2)"
+            MenuKind.HELP -> if (session.gamepadConnected) "CONTROLS & KEYBINDS (L2+R2)" else "TOUCH GESTURES (3-FINGER HOLD)"
             MenuKind.INFO -> "AUDIO ENGINE & WAV TAKES"
             MenuKind.NONE -> ""
         }
@@ -352,7 +364,7 @@ class RackPainter(val session: RackSession) {
                 y += 22
             }
         } else if (session.menuKind == MenuKind.HELP) {
-            val binds = arrayOf(
+            val binds = if (session.gamepadConnected) arrayOf(
                 "D-PAD"      to "Snap cursor / auto-scroll rack",
                 "HOLD A+LS"  to "Rotate knob CW/CCW (L2: fine)",
                 "A ON JACK"  to "Pick up / plug cable",
@@ -365,10 +377,22 @@ class RackPainter(val session: RackSession) {
                 "SELECT"     to "Toggle bottom Rack Navigator",
                 "R-STICK"    to "Pan wide / multi-row 3U rack",
                 "TOUCH"      to "Drag dial, jack-to-jack, or rail",
+            ) else arrayOf(
+                "DRAG DIAL"  to "Up/down turns · slide side = FINE",
+                "2× DIAL"    to "Double-tap dial resets to default",
+                "DRAG JACK"  to "Drag jack-to-jack (or tap → tap)",
+                "HOLD JACK"  to "Long-press plugged jack to unplug",
+                "HOLD TITLE" to "Long-press module title to edit",
+                "2F DRAG"    to "Two-finger drag pans anywhere",
+                "2F PINCH"   to "Pinch steps integer zoom (1×..4×)",
+                "3F HOLD"    to "Hold 3 fingers to peek gestures",
+                "+MOD"       to "Add modules, rows, or new skiffs",
+                "PATCH"      to "Factory presets & 4 user slots",
+                "INFO"       to "Audio latency, XRuns & WAV takes",
             )
             for ((k, desc) in binds) {
                 if (y + 11 > my + mh - 4) break
-                px.cap(mx + 8, y, k, if (k.startsWith("A") || k.startsWith("HOLD")) Cart.lane(0) else if (k == "B") Cart.lane(2) else Cart.FOG)
+                px.cap(mx + 8, y, k, if (k.startsWith("A") || k.startsWith("HOLD") || k.startsWith("DRAG")) Cart.lane(0) else if (k == "B" || k == "2× DIAL") Cart.lane(2) else Cart.FOG)
                 px.text(desc, mx + 82, y + 1, Cart.BONE)
                 y += 12
             }
@@ -445,23 +469,49 @@ class RackPainter(val session: RackSession) {
         val y = px.h - Cart.FOOTER
         px.frame(0, y, px.w, Cart.FOOTER, Cart.DUSK, Cart.SLATE)
         var x = 5
-        val hints = when {
-            session.menuKind == MenuKind.HELP -> arrayOf("B" to "CLOSE")
-            session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")
-            vp.pendingJackId > 0 -> arrayOf("A" to "PLUG", "B" to "CANCEL", "X" to "CABLES")
-            session.heldAdjust -> arrayOf("L-STK" to "ROTATE", "L2" to "FINE")
-            else -> arrayOf("L2+R2" to "KEYS", "A" to "TURN", "B" to "UNPLUG", "X" to "CABLE", "Y" to "ZOOM")
-        }
-        for ((k, lbl) in hints) {
-            val cw = px.textWidth(k) + 4
-            val w = cw + 3 + px.textWidth(lbl) + 6
-            if (x + w > px.w - 135) break
-            val col = when (k) {
-                "A" -> Cart.lane(0); "B" -> Cart.lane(2); "X" -> Cart.lane(1); "Y" -> Cart.lane(3); else -> Cart.FOG
+
+        if (session.gamepadConnected) {
+            val hints = when {
+                session.menuKind == MenuKind.HELP -> arrayOf("B" to "CLOSE")
+                session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")
+                vp.pendingJackId > 0 -> arrayOf("A" to "PLUG", "B" to "CANCEL", "X" to "CABLES")
+                session.heldAdjust -> arrayOf("L-STK" to "ROTATE", "L2" to "FINE")
+                else -> arrayOf("L2+R2" to "KEYS", "A" to "TURN", "B" to "UNPLUG", "X" to "CABLE", "Y" to "ZOOM")
             }
-            px.cap(x, y + 2, k, col)
-            px.text(lbl, x + cw + 3, y + 3, Cart.BONE)
-            x += w
+            for ((k, lbl) in hints) {
+                val cw = px.textWidth(k) + 4
+                val w = cw + 3 + px.textWidth(lbl) + 6
+                if (x + w > px.w - 135) break
+                val col = when (k) {
+                    "A" -> Cart.lane(0); "B" -> Cart.lane(2); "X" -> Cart.lane(1); "Y" -> Cart.lane(3); else -> Cart.FOG
+                }
+                px.cap(x, y + 2, k, col)
+                px.text(lbl, x + cw + 3, y + 3, Cart.BONE)
+                x += w
+            }
+        } else {
+            // Touch-only phone/tablet footer: zero controller button caps; tappable Cartridge action pills!
+            fun touchPill(label: String, subIdx: Int, accent: Int, active: Boolean = false) {
+                val w = px.textWidth(label) + 6
+                if (x + w > px.w - 130) return
+                px.rect(x, y + 2, w, 10, if (active) accent else Cart.DEEP)
+                px.text(label, x + 3, y + 3, if (active) Cart.INK else accent)
+                if (session.menuKind == MenuKind.NONE) {
+                    vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, subIdx), TargetId.KIND_HEADER, x, y, w, Cart.FOOTER)
+                }
+                x += w + 4
+            }
+            val cabLbl = when (session.cableVisibility) {
+                CableVisibility.FULL -> "CABLE:ON"
+                CableVisibility.DIM -> "CABLE:DIM"
+                CableVisibility.HIDE -> "CABLE:OFF"
+            }
+            touchPill(cabLbl, TargetId.HDR_CABLES, Cart.lane(1), session.cableVisibility != CableVisibility.FULL)
+            touchPill("UNDO", TargetId.HDR_UNDO, Cart.GOLD)
+            touchPill("REDO", TargetId.HDR_REDO, Cart.FOG)
+            if (!session.dualDisplayActive && session.doc.cases.size > 1) {
+                touchPill("SKIFF", TargetId.HDR_NEXT_SKIFF, Cart.lane(6))
+            }
         }
 
         var right = px.w - 5
