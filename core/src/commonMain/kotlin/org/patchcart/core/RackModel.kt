@@ -15,7 +15,7 @@ enum class ModuleCategory(val label: String) {
     CV("CV"),
 }
 
-/** All 41 PatchCart modules matching C++20 `patchcart::ModuleType` ordinals 1:1. */
+/** All 53 PatchCart modules matching C++20 `patchcart::ModuleType` ordinals 1:1. */
 @Serializable
 enum class ModuleKind(
     val nativeId: Int,
@@ -68,12 +68,24 @@ enum class ModuleKind(
     VCF_JUNE(37,    "JUN·6",  "June 6 Warm OTA Filter",  ModuleCategory.FILTER, 96,  1, 3, 2, 6),
     VCF_SK20(38,    "SK·20",  "Key-20 Dual HP/LP Filt",  ModuleCategory.FILTER, 96,  2, 3, 2, 6),
     PLL_SYNC(39,    "PLL·1",  "Analog Phase-Lock Loop",  ModuleCategory.OSC,    96,  6, 2, 5, 5),
-    PHS_VC(40,      "PHS·1",  "DC-Coupled VC Phaser",    ModuleCategory.FX,     94,  5, 2, 2, 6);
+    PHS_VC(40,      "PHS·1",  "DC-Coupled VC Phaser",    ModuleCategory.FX,     94,  5, 2, 2, 6),
+    JOY_AXIS(41,    "JOY·1",  "2D Joystick Axis Gen",    ModuleCategory.PLAY,   124, 6, 2, 7, 5),
+    ALIS_OSC(42,    "ALIS·1", "Aliasing Digital/Chord",  ModuleCategory.OSC,    102, 0, 3, 3, 5),
+    WOBL_LFO(43,    "WOBL·1", "Physics Pendulum LFO",    ModuleCategory.MOD,    96,  4, 3, 3, 4),
+    SLOP_2(44,      "SLOP·2", "Dual Slope + Logic Mix",  ModuleCategory.ENV,    112, 2, 6, 7, 6),
+    MTX_3(45,       "MTX·3",  "3×3 Bipolar Matrix Mix",  ModuleCategory.CV,     108, 7, 3, 3, 9),
+    SHFT_4(46,      "SHFT·4", "4-Stage Analog Shift",    ModuleCategory.CV,     88,  1, 3, 5, 1),
+    BRST_1(47,      "BRST·1", "Bouncing Burst/Ratchet",  ModuleCategory.SEQ,    96,  3, 3, 3, 5),
+    COMB_1(48,      "COMB·1", "1V/Oct Tuned Comb Res",   ModuleCategory.FX,     88,  5, 3, 1, 4),
+    CRSH_1(49,      "CRSH·1", "Clockable Bit/SR Crush",  ModuleCategory.FX,     86,  7, 3, 1, 3),
+    TUN_1(50,       "TUN·1",  "Chromatic Tuner + A440",  ModuleCategory.PLAY,   92,  0, 1, 2, 1),
+    VCF_SEM(51,     "SEM·12", "State-12 Morph Filter",   ModuleCategory.FILTER, 92,  1, 3, 2, 4),
+    VCF_DIO(52,     "DIO·18", "Acid-18 Diode Ladder",    ModuleCategory.FILTER, 88,  3, 3, 1, 4);
 
     fun accentColor(): Int = when (this) {
-        OUT_MASTER, SW_MULT -> Cart.GOLD
+        OUT_MASTER, SW_MULT, JOY_AXIS -> Cart.GOLD
         REC_WAV, MIC_ENV, VCF_SK20 -> Cart.ERROR
-        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4 -> Cart.BONE
+        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4 -> Cart.BONE
         else -> Cart.lane(accentLane)
     }
 }
@@ -187,7 +199,7 @@ data class PatchDocument(
     }
 
     fun defaultParamsFor(kind: ModuleKind): MutableList<Float> = when (kind) {
-        ModuleKind.VCO_COMPLEX -> mutableListOf(0.42f, 0.50f, 0.0f, 0.35f, 0.25f, 0.50f)
+        ModuleKind.VCO_COMPLEX -> mutableListOf(0.50f, 0.50f, 0.0f, 0.35f, 0.25f, 0.50f)
         ModuleKind.VCF_SVF     -> mutableListOf(0.56f, 0.48f, 0.62f, 0.0f, 0.25f)
         ModuleKind.ENV_FUNC    -> mutableListOf(0.08f, 0.44f, 0.0f, 0.55f, 0.0f)
         ModuleKind.LFO_NOISE   -> mutableListOf(0.34f, 0.55f, 0.0f)
@@ -232,6 +244,18 @@ data class PatchDocument(
         ModuleKind.VCF_SK20    -> mutableListOf(0.12f, 0.35f, 0.65f, 0.60f, 0.55f, 0.45f)
         ModuleKind.PLL_SYNC    -> mutableListOf(0.45f, 0.0f, 0.50f, 1.0f, 0.0f)
         ModuleKind.PHS_VC      -> mutableListOf(0.45f, 0.72f, 0.55f, 1.0f, 0.28f, 0.35f)
+        ModuleKind.JOY_AXIS    -> mutableListOf(0.50f, 0.50f, 0.0f, 0.0f, 0.45f)
+        ModuleKind.ALIS_OSC    -> mutableListOf(0.50f, 0.42f, 0.55f, 0.35f, 0.0f)
+        ModuleKind.WOBL_LFO    -> mutableListOf(0.38f, 0.55f, 0.25f, 2.0f)
+        ModuleKind.SLOP_2      -> mutableListOf(0.10f, 0.42f, 0.0f, 0.25f, 0.55f, 1.0f)
+        ModuleKind.MTX_3       -> mutableListOf(1.0f, 0.5f, 0.5f, 0.5f, 1.0f, 0.5f, 0.5f, 0.5f, 1.0f)
+        ModuleKind.SHFT_4      -> mutableListOf(0.0f)
+        ModuleKind.BRST_1      -> mutableListOf(0.35f, 0.55f, 0.72f, 1.00f, 0.0f)
+        ModuleKind.COMB_1      -> mutableListOf(0.50f, 0.94f, 0.35f, 0.80f)
+        ModuleKind.CRSH_1      -> mutableListOf(0.55f, 0.45f, 1.00f)
+        ModuleKind.TUN_1       -> mutableListOf(0.0f)
+        ModuleKind.VCF_SEM     -> mutableListOf(0.58f, 0.42f, 0.0f, 0.55f)
+        ModuleKind.VCF_DIO     -> mutableListOf(0.50f, 0.65f, 0.65f, 0.45f)
     }
 
     companion object {
@@ -247,6 +271,7 @@ data class PatchDocument(
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
             "ACID DRIFT" to ::defaultFenixPatch,
             "IMPROV LIVE RIG" to ::improvLiveRigPatch,
+            "VECTOR ALIAS LAB" to ::vectorAliasLabPatch,
             "KRELL GARDEN" to ::krellGardenPatch,
             "WEST COAST PLUCK" to ::westCoastBuchlaPatch,
             "CLASSIC CV LAB" to ::doepferA100Patch,
@@ -276,6 +301,7 @@ data class PatchDocument(
 
             // Top Display (Row 0 of Case 0)
             val vco  = doc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 0, "VCO·1").id
+            doc.setParam(vco, 0, 0.25f) // Exact C3 (-1 oct, concert A4=440!)
             val vcf  = doc.addModuleToRow(ModuleKind.VCF_SVF,     0, 0, "VCF·1").id
             val env  = doc.addModuleToRow(ModuleKind.ENV_FUNC,    0, 0, "ENV·1").id
             val vca  = doc.addModuleToRow(ModuleKind.VCA_MIX,     0, 0, "VCA·2").id
@@ -594,6 +620,72 @@ data class PatchDocument(
             doc.macros[3].apply { name = "FOLD";   value = 0.30f; bindings += MacroBinding(cxo, 3, 0.0f, 0.90f) }
             doc.macros[4].apply { name = "CV PHS"; value = 0.12f; bindings += MacroBinding(phs, 0, 0.02f, 0.55f) }
             doc.macros[5].apply { name = "SPACE";  value = 0.45f; bindings += MacroBinding(rev, 2, 0.05f, 0.85f) }
+            return doc
+        }
+
+        /** Preset: Vector Alias Lab — 2D Joystick Axis Generator + Aliasing Digital/Chord Osc + Physics Pendulum LFO + Comb + SEM-12 + DIO-18 + Tuner. */
+        fun vectorAliasLabPatch(): PatchDocument {
+            val doc = PatchDocument(name = "VECTOR ALIAS LAB")
+            doc.cases += RackCase(0, "SKIFF A · ALIAS+FILT", mutableListOf(RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · JOY+CHAOS", mutableListOf(RackRow()))
+
+            val alis = doc.addModuleToRow(ModuleKind.ALIS_OSC, 0, 0, "ALIS·1").id
+            val sem  = doc.addModuleToRow(ModuleKind.VCF_SEM,  0, 0, "SEM·12").id
+            val dio  = doc.addModuleToRow(ModuleKind.VCF_DIO,  0, 0, "DIO·18").id
+            val comb = doc.addModuleToRow(ModuleKind.COMB_1,   0, 0, "COMB·1").id
+            val crsh = doc.addModuleToRow(ModuleKind.CRSH_1,   0, 0, "CRSH·1").id
+            val mtx  = doc.addModuleToRow(ModuleKind.MTX_3,    0, 0, "MTX·3").id
+            val tun  = doc.addModuleToRow(ModuleKind.TUN_1,    0, 0, "TUN·1").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,    0, 0, "BUS↔B").id
+            val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0, "OUT·M").id
+
+            val joy  = doc.addModuleToRow(ModuleKind.JOY_AXIS, 1, 0, "JOY·1").id
+            val wobl = doc.addModuleToRow(ModuleKind.WOBL_LFO, 1, 0, "WOBL·1").id
+            val brst = doc.addModuleToRow(ModuleKind.BRST_1,   1, 0, "BRST·1").id
+            val shft = doc.addModuleToRow(ModuleKind.SHFT_4,   1, 0, "SHFT·4").id
+            val qnt  = doc.addModuleToRow(ModuleKind.A156_QUANT, 1, 0, "QNT·2").id
+            val slop = doc.addModuleToRow(ModuleKind.SLOP_2,   1, 0, "SLOP·2").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,    1, 0, "BUS↔A").id
+
+            doc.setParam(alis, 4, 1.0f) // CHORD mode
+            doc.setParam(alis, 1, 0.45f)
+            doc.setParam(qnt,  0, 3.0f) // Minor pentatonic
+            doc.setParam(brst, 4, 1.0f)
+
+            wire(doc, wobl, 0, joy,  0, 4) // Pendulum X -> JOY X CV
+            wire(doc, wobl, 1, joy,  1, 4) // Pendulum Y -> JOY Y CV
+            wire(doc, wobl, 2, brst, 0, 3) // Pendulum trig -> Bouncing Burst
+            wire(doc, joy,  5, qnt,  0, 6) // JOY X -> Quantizer
+            wire(doc, wobl, 2, shft, 1, 3) // Clock -> Analog Shift Register
+            wire(doc, qnt,  0, shft, 0, 1) // Quantized -> Shift Reg
+            wire(doc, shft, 0, busB, 0, 1) // S1 pitch -> B1
+            wire(doc, joy,  0, busB, 1, 6) // JOY North -> B2 (SEM morph)
+            wire(doc, joy,  4, busB, 2, 6) // JOY Radial -> B3 (ALIS sample rate!)
+            wire(doc, brst, 0, busB, 3, 3) // Burst -> B4 (Comb pluck!)
+            wire(doc, slop, 1, busB, 4, 2) // Slope2 -> B5 (DIO cutoff CV)
+
+            wire(doc, busA, 0, alis, 0, 1)
+            wire(doc, busA, 2, alis, 1, 6)
+            wire(doc, busA, 0, comb, 1, 1)
+            wire(doc, busA, 3, comb, 0, 3)
+            wire(doc, alis, 0, tun,  0, 0) // Monitor ALIS pitch live in TUN·1!
+            wire(doc, tun,  0, sem,  0, 0)
+            wire(doc, busA, 1, sem,  2, 6)
+            wire(doc, alis, 1, dio,  0, 0)
+            wire(doc, busA, 4, dio,  1, 2)
+            wire(doc, comb, 0, crsh, 0, 5)
+            wire(doc, sem,  0, mtx,  0, 1)
+            wire(doc, dio,  0, mtx,  1, 3)
+            wire(doc, crsh, 0, mtx,  2, 7)
+            wire(doc, mtx,  0, outM, 0, 5)
+            wire(doc, mtx,  1, outM, 1, 5)
+
+            doc.macros[0].apply { name = "SRATE";  value = 0.45f; bindings += MacroBinding(alis, 1, 0.05f, 0.95f) }
+            doc.macros[1].apply { name = "CHORD";  value = 0.35f; bindings += MacroBinding(alis, 3, 0.0f, 1.0f) }
+            doc.macros[2].apply { name = "MORPH";  value = 0.20f; bindings += MacroBinding(sem,  2, 0.0f, 1.0f) }
+            doc.macros[3].apply { name = "CHAOS";  value = 0.55f; bindings += MacroBinding(wobl, 1, 0.05f, 0.95f) }
+            doc.macros[4].apply { name = "COMB";   value = 0.80f; bindings += MacroBinding(comb, 3, 0.0f, 1.0f) }
+            doc.macros[5].apply { name = "CRUSH";  value = 0.55f; bindings += MacroBinding(crsh, 0, 0.05f, 0.95f) }
             return doc
         }
     }

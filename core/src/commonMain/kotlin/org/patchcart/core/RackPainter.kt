@@ -451,15 +451,17 @@ class RackPainter(val session: RackSession) {
             items += Triple("+ ROW", "Add another 3U row to this skiff", Cart.lane(6))
             items += Triple("+ SKIFF", "Create a new Rack Case / Skiff", Cart.GOLD)
 
-            for ((idx, item) in items.withIndex()) {
-                if (y + 16 > my + mh - 4) break
+            val visible = ((my + mh - 6 - y) / 16).coerceAtLeast(4)
+            val start = (session.menuCursor - visible / 2).coerceIn(0, (items.size - visible).coerceAtLeast(0))
+            for (idx in start until minOf(items.size, start + visible)) {
+                val item = items[idx]
                 val sel = idx == session.menuCursor
-                px.rect(mx + 6, y, mw - 12, 15, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 5, y - 1, mw - 10, 17, Cart.GOLD)
-                px.text(item.first, mx + 12, y + 4, item.third)
-                px.text(item.second, mx + 64, y + 4, if (sel) Cart.WHITE else Cart.BONE)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, mw - 12, 15)
-                y += 17
+                px.rect(mx + 6, y, mw - 12, 14, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 5, y - 1, mw - 10, 16, Cart.GOLD)
+                px.text(item.first, mx + 12, y + 3, item.third)
+                px.text(item.second, mx + 64, y + 3, if (sel) Cart.WHITE else Cart.BONE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, mw - 12, 14)
+                y += 16
             }
         } else if (session.menuKind == MenuKind.PATCHES) {
             val rows = mutableListOf<Pair<String, Int>>()
@@ -484,18 +486,22 @@ class RackPainter(val session: RackSession) {
                 y += 14
             }
         } else if (session.menuKind == MenuKind.MODULE_EDIT) {
-            val actions = arrayOf(
+            val actions = mutableListOf(
                 "← MOVE MODULE LEFT" to Cart.BONE,
                 "→ MOVE MODULE RIGHT" to Cart.BONE,
                 "× DELETE MODULE & CABLES" to Cart.ERROR,
             )
+            for (t in session.moduleEditTuneActions()) {
+                actions += (t.label to Cart.lane(0))
+            }
             for ((idx, pair) in actions.withIndex()) {
+                if (y + 16 > my + mh - 4) break
                 val sel = idx == session.menuCursor
-                px.rect(mx + 12, y, mw - 24, 18, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 11, y - 1, mw - 22, 20, Cart.GOLD)
-                px.text(pair.first, mx + 20, y + 6, if (sel) Cart.WHITE else pair.second)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 12, y, mw - 24, 18)
-                y += 22
+                px.rect(mx + 12, y, mw - 24, 16, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 11, y - 1, mw - 22, 18, Cart.GOLD)
+                px.text(pair.first, mx + 18, y + 5, if (sel) Cart.WHITE else pair.second)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 12, y, mw - 24, 16)
+                y += 18
             }
         } else if (session.menuKind == MenuKind.HELP) {
             val binds = if (session.gamepadConnected) arrayOf(
@@ -540,24 +546,26 @@ class RackPainter(val session: RackSession) {
 
             val btns = arrayOf(
                 "THEME: ${Cart.theme.displayName} (TAP TO SWITCH)" to Cart.GOLD,
-                (if (session.masterMuted) "MASTER MUTE: ON (TAP OR L3 TO UNMUTE)" else "MASTER MUTE: LIVE (TAP OR L3 TO SILENCE)") to Cart.ERROR,
-                "UNDO LAST EDIT (L2+X)" to Cart.lane(0),
+                "HAPTICS / RUMBLE: ${if (session.hapticsEnabled) "ON" else "OFF"}" to Cart.lane(6),
+                "PITCH & CENTER NOTCHES: ${if (session.detentsEnabled) "ON" else "OFF"}" to Cart.lane(0),
+                (if (session.masterMuted) "MASTER MUTE: ON (L3 TO UNMUTE)" else "MASTER MUTE: LIVE (L3 TO SILENCE)") to Cart.ERROR,
+                "UNDO LAST EDIT (L2+X)" to Cart.BONE,
                 "REDO EDIT (L2+Y)" to Cart.lane(1),
             )
             for ((idx, pair) in btns.withIndex()) {
                 val sel = idx == session.menuCursor
-                px.rect(mx + 10, y, mw - 20, 13, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 9, y - 1, mw - 18, 15, Cart.GOLD)
-                px.text(pair.first, mx + 16, y + 3, if (sel) Cart.WHITE else pair.second)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 13)
-                y += 15
+                px.rect(mx + 10, y, mw - 20, 12, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 9, y - 1, mw - 18, 14, Cart.GOLD)
+                px.text(pair.first, mx + 16, y + 2, if (sel) Cart.WHITE else pair.second)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 12)
+                y += 13
             }
             y += 3
-            px.text("RECORDED 24-BIT WAV TAKES (${d.wavTakes.size}):", mx + 10, y, Cart.ERROR); y += 10
+            px.text("WAV TAKES (${d.wavTakes.size}):", mx + 10, y, Cart.ERROR); y += 10
             if (d.wavTakes.isEmpty()) {
-                px.text("  (None yet — arm REC·1 and hit SAVE)", mx + 10, y, Cart.FOG)
+                px.text("  (None yet — arm REC·1 & SAVE)", mx + 10, y, Cart.FOG)
             } else {
-                for (take in d.wavTakes.take(3)) {
+                for (take in d.wavTakes.take(2)) {
                     if (y + 10 > my + mh - 4) break
                     px.text("  • $take", mx + 10, y, Cart.BONE)
                     y += 10

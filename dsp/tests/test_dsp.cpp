@@ -401,5 +401,70 @@ int main() {
                   << std::sqrt(energy / buf.size()) << "\n";
     }
 
+    // 8. Wave 4 modules (41..52): JOY·1, ALIS·1, WOBL·1, SLOP·2, MTX·3, SHFT·4, BRST·1, COMB·1, CRSH·1, TUN·1, SEM·12, DIO·18
+    {
+        Engine eng(SR);
+        int32_t joy  = eng.addModule(ModuleType::JOY_AXIS);
+        int32_t alis = eng.addModule(ModuleType::ALIS_OSC);
+        int32_t wobl = eng.addModule(ModuleType::WOBL_LFO);
+        int32_t slop = eng.addModule(ModuleType::SLOP_2);
+        int32_t mtx  = eng.addModule(ModuleType::MTX_3);
+        int32_t shft = eng.addModule(ModuleType::SHFT_4);
+        int32_t brst = eng.addModule(ModuleType::BRST_1);
+        int32_t comb = eng.addModule(ModuleType::COMB_1);
+        int32_t crsh = eng.addModule(ModuleType::CRSH_1);
+        int32_t tun  = eng.addModule(ModuleType::TUN_1);
+        int32_t sem  = eng.addModule(ModuleType::VCF_SEM);
+        int32_t dio  = eng.addModule(ModuleType::VCF_DIO);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        eng.setParam(joy,  0, 0.85f); // East +0.7
+        eng.setParam(joy,  1, 0.80f); // North +0.6
+        eng.setParam(alis, 4, 1.0f);  // CHORD mode
+        eng.setParam(brst, 4, 1.0f);  // fire manual burst!
+
+        eng.addCable(wobl, 0, joy,  0); // WOBL -> JOY X CV
+        eng.addCable(wobl, 1, joy,  1); // WOBL Phased -> JOY Y CV
+        eng.addCable(joy,  4, alis, 1); // JOY Radial -> ALIS Sample Rate CV!
+        eng.addCable(wobl, 2, brst, 0); // WOBL Trig -> BRST
+        eng.addCable(brst, 0, shft, 1); // BRST -> SHFT CLK
+        eng.addCable(joy,  5, shft, 0); // JOY X -> SHFT IN
+        eng.addCable(shft, 0, alis, 0); // SHFT S1 -> ALIS Pitch
+        eng.addCable(alis, 0, sem,  0); // ALIS -> SEM·12
+        eng.addCable(joy,  0, sem,  2); // JOY North -> SEM Morph!
+        eng.addCable(sem,  0, mtx,  0);
+        eng.addCable(alis, 1, dio,  0); // ALIS Sub -> DIO·18 Acid ladder
+        eng.addCable(slop, 0, dio,  1); // SLOP -> DIO CV
+        eng.addCable(dio,  0, mtx,  1);
+        eng.addCable(brst, 0, comb, 0); // Ping Tuned Comb with burst!
+        eng.addCable(comb, 0, crsh, 0); // Comb -> Bit/SR Crusher
+        eng.addCable(crsh, 0, mtx,  2);
+        eng.addCable(mtx,  0, out,  0);
+        eng.addCable(mtx,  1, out,  1);
+        // Also verify TUN·1 measures its own A440 calibration reference sine accurately!
+        eng.addCable(tun,  1, tun,  0);
+        eng.commit();
+
+        std::vector<float> buf(24000 * 2, 0.0f);
+        eng.render(buf.data(), 24000);
+        double energy = 0.0;
+        for (float s : buf) {
+            if (!std::isfinite(s)) return fail("Wave 4 12-module patch produced NaN/Inf");
+            energy += s * s;
+        }
+        const auto tel = eng.readTelemetry();
+        float measuredHz = 0.0f;
+        for (int m = 0; m < tel.moduleCount; ++m) {
+            if (tel.modules[m].moduleId == tun) measuredHz = tel.modules[m].aux[0];
+        }
+        if (std::fabs(measuredHz - 440.0f) > 5.0f) {
+            std::cerr << "TUN_1 measured: " << measuredHz << " Hz\n";
+            return fail("TUN_1 A440 reference calibration check failed");
+        }
+        if (std::sqrt(energy / buf.size()) < 0.05) return fail("Wave 4 12-module patch silent");
+        std::cout << "[PASS] All 12 Wave 4 modules (41..52) verified: RMS="
+                  << std::sqrt(energy / buf.size()) << ", TUN_1 A440=" << measuredHz << " Hz\n";
+    }
+
     return 0;
 }

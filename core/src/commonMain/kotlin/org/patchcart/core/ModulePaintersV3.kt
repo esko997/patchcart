@@ -26,7 +26,7 @@ internal object ModulePaintersV3 {
             ModuleKind.VCF_SK20 -> drawSk20(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.PLL_SYNC -> drawPll1(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.PHS_VC   -> drawPhs1(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> ModulePaintersV4.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 

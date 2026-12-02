@@ -586,6 +586,182 @@ private:
     ParamSmoother freqSm_, fbSm_;
 };
 
+// ============================================================================
+// Wave 4 Joystick Axis, Aliasing Digital, Physics LFO & Utilities (41..52)
+// ============================================================================
+
+// 41. JOY·1 — 2D Joystick Axis Generator (4-Quadrant N/S/E/W + Radial + Motion Loop)
+class JoystickAxis final : public Module {
+public:
+    explicit JoystickAxis(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    static constexpr int REC_LEN = 128;
+    float recX_[REC_LEN]{};
+    float recY_[REC_LEN]{};
+    int recCount_ = 0;
+    float playPhase_ = 0.0f;
+    int recDiv_ = 0;
+    bool wasRec_ = false;
+    ParamSmoother xSm_, ySm_;
+    float curX_ = 0.0f, curY_ = 0.0f;
+};
+
+// 42. ALIS·1 — Variable-Clock Aliasing Digital & Chord Oscillator
+class AliasDigitalOsc final : public Module {
+public:
+    explicit AliasDigitalOsc(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float ph_[3]{};
+    float dacPhase_ = 0.0f;
+    float held_ = 0.0f;
+    uint32_t lfsr_ = 0xBEEF1234u;
+    ParamSmoother pitchSm_, srSm_, morphSm_;
+};
+
+// 43. WOBL·1 — Physics / Chaos Dual-Pendulum LFO
+class WobblePhysicsLfo final : public Module {
+public:
+    explicit WobblePhysicsLfo(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float phase_ = 0.0f;
+    float p1_ = 0.7f, v1_ = 0.0f;
+    float p2_ = -0.4f, v2_ = 0.0f;
+    float held1_ = 0.0f, held2_ = 0.0f;
+    int trigSamples_ = 0;
+    float lastOut1_ = 0.0f, lastOut2_ = 0.0f;
+    SchmittTrigger sync_;
+};
+
+// 44. SLOP·2 — Dual Patch-Programmable Slope Generator (Independent Rise/Fall CV + Logic Mix)
+class DualSlopeGen final : public Module {
+public:
+    explicit DualSlopeGen(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    struct Slope {
+        enum class St { IDLE, RISE, FALL } st = St::IDLE;
+        float lvl = 0.0f;
+        int eorSamples = 0;
+        int eocSamples = 0;
+        SchmittTrigger trig;
+    } ch_[2];
+};
+
+// 45. MTX·3 — 3x3 Bipolar Attenuverting Matrix Mixer
+class MatrixMixer3 final : public Module {
+public:
+    explicit MatrixMixer3(int32_t id);
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float outPk_[3]{};
+};
+
+// 46. SHFT·4 — 4-Stage Analog Shift Register
+class AnalogShiftReg4 final : public Module {
+public:
+    explicit AnalogShiftReg4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float stages_[4]{};
+    SchmittTrigger clk_, rst_;
+};
+
+// 47. BRST·1 — Ratchet / Bouncing-Ball Burst Generator
+class BurstGenerator final : public Module {
+public:
+    explicit BurstGenerator(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    int hitsLeft_ = 0;
+    int totalHits_ = 0;
+    float timer_ = 0.0f;
+    float curInterval_ = 0.08f;
+    int pulseLeft_ = 0;
+    int eobLeft_ = 0;
+    uint32_t rng_ = 0x71C23B19u;
+    float lastManual_ = 0.0f;
+    SchmittTrigger trig_;
+};
+
+// 48. COMB·1 — 1V/Oct Tuned Comb / Karplus-Strong Resonator
+class TunedCombResonator final : public Module {
+public:
+    explicit TunedCombResonator(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    static constexpr int MAX_COMB = 4096;
+    std::vector<float> buf_;
+    int writeIdx_ = 0;
+    float dampState_ = 0.0f;
+    ParamSmoother pitchSm_, fbSm_;
+};
+
+// 49. CRSH·1 — External-Clockable Sample-Rate & Bit Crusher
+class BitSrCrusher final : public Module {
+public:
+    explicit BitSrCrusher(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float srPhase_ = 0.0f;
+    float held_ = 0.0f;
+    SchmittTrigger extClk_;
+};
+
+// 50. TUN·1 — Chromatic Pitch Tuner + Concert A440 / C4 Reference Sine
+class ChromaticTuner final : public Module {
+public:
+    explicit ChromaticTuner(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float refPhase_ = 0.0f;
+    float prevIn_ = 0.0f;
+    int samplesSinceCross_ = 0;
+    float lastCrossFrac_ = 0.0f;
+    float estHz_ = 0.0f;
+    float rms_ = 0.0f;
+};
+
+// 51. SEM·12 — State-12 2-Pole Continuously Morphable Filter (LP <-> Notch <-> HP + BP)
+class VcfSem12 final : public Module {
+public:
+    explicit VcfSem12(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float ic1_ = 0.0f, ic2_ = 0.0f;
+    ParamSmoother cutSm_, resSm_, morphSm_;
+};
+
+// 52. DIO·18 — Acid-18 Asymmetric 18dB Diode Ladder Filter
+class VcfDiode18 final : public Module {
+public:
+    explicit VcfDiode18(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float s_[4]{};
+    ParamSmoother cutSm_, resSm_;
+};
+
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);
 
 } // namespace patchcart

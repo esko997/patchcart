@@ -9,12 +9,18 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -80,6 +86,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_PERM)
             }
         }
+        session.onHapticTick = { strong -> triggerHapticTick(strong) }
         painter = RackPainter(session)
         displayManager = getSystemService(DisplayManager::class.java)
 
@@ -376,5 +383,50 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private fun refreshAll() {
         primaryView.invalidate()
         secondaryView?.invalidate()
+    }
+
+    /** Crisp haptic/rumble detent tick on phone linear actuator and/or gamepad rumble motor. */
+    @Suppress("DEPRECATION")
+    private fun triggerHapticTick(strong: Boolean) {
+        if (!session.hapticsEnabled) return
+        val effect = if (strong) {
+            VibrationEffect.createOneShot(14L, 210)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+        } else {
+            VibrationEffect.createOneShot(8L, 120)
+        }
+        // 1. If a gamepad with rumble is attached (Android 12+), tick its motor!
+        var rumbledGamepad = false
+        if (session.gamepadConnected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val im = getSystemService(InputManager::class.java)
+                for (id in im?.inputDeviceIds ?: IntArray(0)) {
+                    val dev = im?.getInputDevice(id) ?: continue
+                    val sources = dev.sources
+                    val isPad = (sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                        (sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                    if (isPad && !dev.isVirtual) {
+                        val vm = dev.vibratorManager
+                        if (vm.vibratorIds.isNotEmpty()) {
+                            vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(if (strong) 18L else 10L, if (strong) 200 else 115))
+                            rumbledGamepad = true
+                            break
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        // 2. Always tick device haptic motor on touch or if gamepad lacked a motor
+        if (!rumbledGamepad) {
+            try {
+                val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    getSystemService(VibratorManager::class.java)?.defaultVibrator
+                } else {
+                    getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+                if (vib?.hasVibrator() == true) vib.vibrate(effect)
+            } catch (_: Exception) {}
+        }
     }
 }

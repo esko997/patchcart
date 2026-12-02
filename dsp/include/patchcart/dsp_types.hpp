@@ -66,6 +66,18 @@ enum class ModuleType : int32_t {
     VCF_SK20    = 38, // SK·20 Dual Sallen-Key HP+LP Diode Screamer
     PLL_SYNC    = 39, // PLL·1 Analog Phase-Locked Loop (Audio & CV)
     PHS_VC      = 40, // PHS·1 DC-Coupled VC Resonant Phaser (Audio & CV)
+    JOY_AXIS    = 41, // JOY·1 2D Joystick Axis Generator (4-Quad + Radial + Loop)
+    ALIS_OSC    = 42, // ALIS·1 Variable-Clock Aliasing Digital & Chord Osc
+    WOBL_LFO    = 43, // WOBL·1 Physics / Chaos Dual-Pendulum LFO
+    SLOP_2      = 44, // SLOP·2 Dual Patch-Programmable Slope Generator
+    MTX_3       = 45, // MTX·3 3x3 Bipolar Attenuverting Matrix Mixer
+    SHFT_4      = 46, // SHFT·4 4-Stage Analog Shift Register
+    BRST_1      = 47, // BRST·1 Ratchet / Bouncing-Ball Burst Generator
+    COMB_1      = 48, // COMB·1 1V/Oct Tuned Comb / Karplus-Strong Resonator
+    CRSH_1      = 49, // CRSH·1 External-Clockable Sample-Rate & Bit Crusher
+    TUN_1       = 50, // TUN·1 Chromatic Tuner + A440 / C4 Reference Sine
+    VCF_SEM     = 51, // SEM·12 State-12 2-Pole Morph Filter (LP<->Notch<->HP)
+    VCF_DIO     = 52, // DIO·18 Acid-18 Asymmetric Diode Ladder Filter
 };
 
 struct CableSpec {

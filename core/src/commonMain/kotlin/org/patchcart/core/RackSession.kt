@@ -130,11 +130,16 @@ class RackSession(
     var menuCursor: Int = 0
     var menuTargetModId: Int = -1
 
-    // Stage 3 Improv Macro Switchboard learn state, Master Mute & Mic permission callback
+    // Stage 3 Improv Macro Switchboard learn state, Master Mute, Detents/Haptics & Mic callback
     var macroLearnIdx: Int = -1
     var masterMuted: Boolean = false
         private set
+    var hapticsEnabled: Boolean = true
+    var detentsEnabled: Boolean = true
     var onMicRequested: ((wantLive: Boolean) -> Unit)? = null
+    var onHapticTick: ((strong: Boolean) -> Unit)? = null
+    private var lastNotchKey: Long = -1L
+    private var lastNotchValue: Float = -999f
 
     val diagnostics = AudioDiagnostics()
     private val undoStack = ArrayDeque<String>(24)
@@ -177,13 +182,61 @@ class RackSession(
     var dragPadW: Int = 1
     var dragPadH: Int = 1
 
-    // Left-stick rotary knob tracking
+    // Left-stick rotary knob tracking (unsnapped accumulator so detents click cleanly without trapping!)
     private var stickRotaryActive = false
     private var lastStickAngle = 0.0
+    private var adjustRawVal = 0f
 
     init {
         storage.loadTheme()?.let { Cart.theme = CartTheme.byNameOrDefault(it) }
+        hapticsEnabled = storage.loadBoolPref("haptics", true)
+        detentsEnabled = storage.loadBoolPref("detents", true)
         dsp.syncFullPatch(doc)
+    }
+
+    fun toggleHaptics(nowMs: Long) {
+        hapticsEnabled = !hapticsEnabled
+        storage.saveBoolPref("haptics", hapticsEnabled)
+        if (hapticsEnabled) onHapticTick?.invoke(true)
+        setStatus("HAPTICS: ${if (hapticsEnabled) "ON" else "OFF"}", nowMs)
+    }
+
+    fun toggleDetents(nowMs: Long) {
+        detentsEnabled = !detentsEnabled
+        storage.saveBoolPref("detents", detentsEnabled)
+        setStatus("NOTCHES: ${if (detentsEnabled) "ON" else "OFF"}", nowMs)
+    }
+
+    /**
+     * Updates a continuous dial parameter with optional magnetic pitch/center detents and single-shot haptic tick.
+     * Returns the matched [TuningHelper.Notch] if currently snapped into one.
+     */
+    fun updateDialWithDetent(modId: Int, paramIdx: Int, rawValue: Float, fine: Boolean, nowMs: Long): TuningHelper.Notch? {
+        val m = doc.moduleById(modId)
+        var finalVal = rawValue.coerceIn(0f, 1f)
+        var matched: TuningHelper.Notch? = null
+        if (m != null && detentsEnabled) {
+            val tol = if (fine) 0.008f else 0.018f
+            val (snapped, notch) = TuningHelper.applyDetent(m.kind, paramIdx, finalVal, tol)
+            finalVal = snapped
+            matched = notch
+        }
+        val key = (modId.toLong() shl 16) or paramIdx.toLong()
+        if (matched != null) {
+            if (lastNotchKey != key || kotlin.math.abs(lastNotchValue - matched.value) > 0.001f) {
+                lastNotchKey = key
+                lastNotchValue = matched.value
+                onHapticTick?.invoke(matched.strong)
+            }
+        } else if (lastNotchKey == key) {
+            lastNotchKey = -1L
+            lastNotchValue = -999f
+        }
+        updateParam(modId, paramIdx, finalVal, nowMs)
+        if (matched != null && m != null) {
+            setStatus("${m.label} ${matched.label}", nowMs, "${m.label} · ${matched.label} [NOTCH]", "${m.label} · Snapped to ${matched.label}")
+        }
+        return matched
     }
 
     fun setStatus(msg: String, nowMs: Long, medium: String = msg, full: String = medium) {
@@ -576,8 +629,8 @@ class RackSession(
                 val cur = doc.macros.getOrNull(sub)?.value ?: 0.5f
                 setMacroValue(sub, (cur + revs * sens).coerceIn(0f, 1f), nowMs)
             } else {
-                val nv = (doc.param(modId, sub) + revs * sens).coerceIn(0f, 1f)
-                updateParam(modId, sub, nv, nowMs)
+                adjustRawVal = (adjustRawVal + revs * sens).coerceIn(0f, 1f)
+                updateDialWithDetent(modId, sub, adjustRawVal, fine, nowMs)
             }
             return true
         } else if (kind == TargetId.KIND_SEQ_STEP) {
@@ -618,8 +671,8 @@ class RackSession(
                     val cur = doc.macros.getOrNull(sub)?.value ?: 0.5f
                     setMacroValue(sub, (cur + delta * step).coerceIn(0f, 1f), nowMs)
                 } else {
-                    val nv = (doc.param(modId, sub) + delta * step).coerceIn(0f, 1f)
-                    updateParam(modId, sub, nv, nowMs)
+                    adjustRawVal = (adjustRawVal + delta * step).coerceIn(0f, 1f)
+                    updateDialWithDetent(modId, sub, adjustRawVal, fine, nowMs)
                 }
             } else if (kind == TargetId.KIND_SEQ_STEP) {
                 val nv = (doc.param(modId, 2 + sub) + delta).coerceIn(-12f, 24f)
@@ -685,6 +738,11 @@ class RackSession(
                 }
                 heldAdjust = true
                 stickRotaryActive = false
+                adjustRawVal = if (modId == TargetId.MOD_MACRO_DIAL) {
+                    doc.macros.getOrNull(sub)?.value ?: 0.5f
+                } else {
+                    doc.param(modId, sub)
+                }
             }
             TargetId.KIND_SEQ_STEP -> {
                 heldAdjust = true
@@ -742,11 +800,16 @@ class RackSession(
         return ModuleKind.entries.filter { it.category == cat }
     }
 
+    fun moduleEditTuneActions(): List<TuningHelper.TuneAction> {
+        val m = doc.moduleById(menuTargetModId) ?: return emptyList()
+        return TuningHelper.editActionsFor(m.kind)
+    }
+
     fun menuItemCount(): Int = when (menuKind) {
         MenuKind.ADD_MODULE -> modulesInMenuCategory().size + 2 // + ADD ROW, + ADD CASE
         MenuKind.PATCHES -> 1 + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + Presets + 4 Load + 4 Save
-        MenuKind.MODULE_EDIT -> 3 // Move Left, Move Right, Delete
-        MenuKind.INFO -> 4 // Theme, Master Mute, Undo, Redo
+        MenuKind.MODULE_EDIT -> 3 + moduleEditTuneActions().size // Move L, Move R, Delete + Auto-Tune actions!
+        MenuKind.INFO -> 6 // Theme, Haptics, Notches, Master Mute, Undo, Redo
         MenuKind.HELP, MenuKind.NONE -> 0
     }
 
@@ -793,11 +856,13 @@ class RackSession(
             }
             MenuKind.MODULE_EDIT -> {
                 val mid = menuTargetModId
-                val lbl = doc.moduleById(mid)?.label ?: "MOD"
-                when (index) {
-                    0 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, -1); setStatus("MOVED $lbl LEFT", nowMs) }
-                    1 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, +1); setStatus("MOVED $lbl RIGHT", nowMs) }
-                    2 -> {
+                val m = doc.moduleById(mid)
+                val lbl = m?.label ?: "MOD"
+                val tuneActions = moduleEditTuneActions()
+                when {
+                    index == 0 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, -1); setStatus("MOVED $lbl LEFT", nowMs) }
+                    index == 1 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, +1); setStatus("MOVED $lbl RIGHT", nowMs) }
+                    index == 2 -> {
                         pushUndoSnapshot()
                         if (doc.removeModuleById(mid)) {
                             dsp.syncFullPatch(doc)
@@ -807,14 +872,35 @@ class RackSession(
                             setStatus("DELETED $lbl", nowMs)
                         }
                     }
+                    index - 3 in tuneActions.indices && m != null -> {
+                        val act = tuneActions[index - 3]
+                        if (m.kind == ModuleKind.CXO_DUAL && index - 3 == 2) {
+                            // Cycle CXO·1 modulator musical ratios: 1:1 -> 3:2 -> 2:1 -> 1:2
+                            val ratios = floatArrayOf(0.5000f, 0.6170f, 0.7000f, 0.3000f)
+                            val names = arrayOf("1:1 UNISON", "3:2 FIFTH", "2:1 +1 OCT", "1:2 -1 OCT")
+                            val cur = doc.param(mid, 1)
+                            val curIdx = ratios.indices.minByOrNull { kotlin.math.abs(ratios[it] - cur) } ?: 0
+                            val nextIdx = (curIdx + 1) % ratios.size
+                            updateParam(mid, 1, ratios[nextIdx], nowMs)
+                            onHapticTick?.invoke(true)
+                            setStatus("$lbl MOD → ${names[nextIdx]}", nowMs)
+                        } else {
+                            for ((pIdx, v) in act.paramUpdates) updateParam(mid, pIdx, v, nowMs)
+                            onHapticTick?.invoke(true)
+                            setStatus("$lbl ${act.statusMsg}", nowMs)
+                            menuKind = MenuKind.NONE
+                        }
+                    }
                 }
             }
             MenuKind.INFO -> {
                 when (index) {
                     0 -> cycleTheme(nowMs)
-                    1 -> toggleMasterMute(nowMs)
-                    2 -> { menuKind = MenuKind.NONE; undo(nowMs) }
-                    3 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                    1 -> toggleHaptics(nowMs)
+                    2 -> toggleDetents(nowMs)
+                    3 -> toggleMasterMute(nowMs)
+                    4 -> { menuKind = MenuKind.NONE; undo(nowMs) }
+                    5 -> { menuKind = MenuKind.NONE; redo(nowMs) }
                 }
             }
             MenuKind.HELP, MenuKind.NONE -> {}
@@ -929,11 +1015,15 @@ class RackSession(
             }
             TargetId.KIND_BTN -> invokeButton(modId, sub, nowMs)
             TargetId.KIND_KEY -> {
-                if (sub == 99) {
-                    // XY mod pad inside KEYS·1
+                if (sub == 99 || sub == 98) {
+                    // XY mod pad inside KEYS·1 (sub=99) or 2D vector joystick inside JOY·1 (sub=98)
                     dragPadModId = modId
                     val cx = vp.hits.cxOf(hit); val cy = vp.hits.cyOf(hit)
-                    dragPadX0 = cx - 26; dragPadY0 = cy - 22; dragPadW = 52; dragPadH = 44
+                    if (sub == 98) {
+                        dragPadX0 = cx - 44; dragPadY0 = cy - 44; dragPadW = 88; dragPadH = 88
+                    } else {
+                        dragPadX0 = cx - 26; dragPadY0 = cy - 22; dragPadW = 52; dragPadH = 44
+                    }
                     updatePadTouch(modId, lx, ly, nowMs)
                 } else {
                     heldKeyModId = modId
@@ -991,11 +1081,15 @@ class RackSession(
                     touchPillDisplay = displayIndex
                 }
             } else {
-                updateParam(modId, sub, nv, nowMs)
+                val notch = updateDialWithDetent(modId, sub, nv, fine, nowMs)
                 val m = doc.moduleById(modId)
                 if (m != null) {
-                    val baseTxt = ParamFormat.formatParam(m.kind, sub, nv)
-                    touchPillText = if (fine) "$baseTxt [FINE]" else baseTxt
+                    val baseTxt = ParamFormat.formatParam(m.kind, sub, doc.param(modId, sub))
+                    touchPillText = when {
+                        notch != null -> "$baseTxt [NOTCH]"
+                        fine -> "$baseTxt [FINE]"
+                        else -> baseTxt
+                    }
                     touchPillX = lx
                     touchPillY = (ly - 28).coerceAtLeast(22)
                     touchPillDisplay = displayIndex
@@ -1064,11 +1158,27 @@ class RackSession(
     }
 
     private fun updatePadTouch(modId: Int, lx: Int, ly: Int, nowMs: Long) {
-        val nx = ((lx - dragPadX0).toFloat() / dragPadW).coerceIn(0f, 1f)
-        val ny = (1f - (ly - dragPadY0).toFloat() / dragPadH).coerceIn(0f, 1f)
-        doc.setParam(modId, 4, nx); dsp.setParam(modId, 4, nx)
-        doc.setParam(modId, 5, ny); dsp.setParam(modId, 5, ny)
-        setStatus("XY: ${(nx * 100).roundToInt()} / ${(ny * 100).roundToInt()}", nowMs)
+        var nx = ((lx - dragPadX0).toFloat() / dragPadW).coerceIn(0f, 1f)
+        var ny = (1f - (ly - dragPadY0).toFloat() / dragPadH).coerceIn(0f, 1f)
+        val m = doc.moduleById(modId)
+        if (m?.kind == ModuleKind.JOY_AXIS) {
+            // Optional gentle center detent on the 2D Joystick Axis Generator
+            if (detentsEnabled && kotlin.math.abs(nx - 0.5f) < 0.035f && kotlin.math.abs(ny - 0.5f) < 0.035f) {
+                if (kotlin.math.abs(doc.param(modId, 0) - 0.5f) > 0.01f || kotlin.math.abs(doc.param(modId, 1) - 0.5f) > 0.01f) {
+                    onHapticTick?.invoke(false)
+                }
+                nx = 0.5f; ny = 0.5f
+            }
+            doc.setParam(modId, 0, nx); dsp.setParam(modId, 0, nx)
+            doc.setParam(modId, 1, ny); dsp.setParam(modId, 1, ny)
+            val px = ((nx - 0.5f) * 200f).roundToInt()
+            val py = ((ny - 0.5f) * 200f).roundToInt()
+            setStatus("JOY X:$px% Y:$py%", nowMs, "JOY·1 Vector X:$px% Y:$py%")
+        } else {
+            doc.setParam(modId, 4, nx); dsp.setParam(modId, 4, nx)
+            doc.setParam(modId, 5, ny); dsp.setParam(modId, 5, ny)
+            setStatus("XY: ${(nx * 100).roundToInt()} / ${(ny * 100).roundToInt()}", nowMs)
+        }
     }
 
     // ---- Patch Mutations & Module Buttons ----------------------------------
@@ -1320,6 +1430,37 @@ class RackSession(
             ModuleKind.PHS_VC -> {
                 val next = ((doc.param(modId, 3).roundToInt() + 1) % 3).toFloat()
                 updateParam(modId, 3, next, nowMs)
+            }
+            ModuleKind.JOY_AXIS -> {
+                if (sub == 0) {
+                    val rec = if (doc.param(modId, 2) >= 0.5f) 0f else 1f
+                    updateParam(modId, 2, rec, nowMs)
+                    if (rec < 0.5f) updateParam(modId, 3, 1f, nowMs) // finishing REC auto-starts LOOP!
+                } else {
+                    val loop = if (doc.param(modId, 3) >= 0.5f) 0f else 1f
+                    updateParam(modId, 3, loop, nowMs)
+                }
+            }
+            ModuleKind.ALIS_OSC -> {
+                val next = ((doc.param(modId, 4).roundToInt() + 1) % 4).toFloat()
+                updateParam(modId, 4, next, nowMs)
+            }
+            ModuleKind.WOBL_LFO -> {
+                val next = ((doc.param(modId, 3).roundToInt() + 1) % 5).toFloat()
+                updateParam(modId, 3, next, nowMs)
+            }
+            ModuleKind.SLOP_2 -> {
+                val pIdx = if (sub == 0) 2 else 5
+                val nv = if (doc.param(modId, pIdx) >= 0.5f) 0f else 1f
+                updateParam(modId, pIdx, nv, nowMs)
+            }
+            ModuleKind.BRST_1 -> {
+                updateParam(modId, 4, doc.param(modId, 4) + 1f, nowMs)
+                setStatus("${m.label} BURST!", nowMs)
+            }
+            ModuleKind.TUN_1 -> {
+                val nv = if (doc.param(modId, 0) >= 0.5f) 0f else 1f
+                updateParam(modId, 0, nv, nowMs)
             }
             else -> {}
         }

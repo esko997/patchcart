@@ -182,8 +182,10 @@ struct AudioHost {
         }
         AAudioStreamBuilder_setDataCallback(builder, &AudioHost::onMicData, this);
         aaudio_result_t res = AAudioStreamBuilder_openStream(builder, &micStream);
-        if (res != AAUDIO_OK && __builtin_available(android 28, *)) {
-            AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_GENERIC);
+        if (res != AAUDIO_OK) {
+            if (__builtin_available(android 28, *)) {
+                AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_GENERIC);
+            }
             res = AAudioStreamBuilder_openStream(builder, &micStream);
         }
         AAudioStreamBuilder_delete(builder);

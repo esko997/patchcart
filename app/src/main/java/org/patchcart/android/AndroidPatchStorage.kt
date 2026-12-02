@@ -35,4 +35,15 @@ class AndroidPatchStorage(context: Context) : PatchStorage {
     } catch (_: Exception) {
         null
     }
+
+    override fun saveBoolPref(key: String, value: Boolean) {
+        try { File(dir, "pref_$key.txt").writeText(if (value) "1" else "0") } catch (_: Exception) {}
+    }
+
+    override fun loadBoolPref(key: String, default: Boolean): Boolean = try {
+        val f = File(dir, "pref_$key.txt")
+        if (f.exists()) f.readText().trim() == "1" else default
+    } catch (_: Exception) {
+        default
+    }
 }

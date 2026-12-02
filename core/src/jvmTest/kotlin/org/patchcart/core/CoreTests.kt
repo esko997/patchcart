@@ -158,10 +158,10 @@ class CoreTests {
     }
 
     @Test
-    fun all41ModulesThemesMuteBlankPatchKrellAndHeaderNav() {
-        // 1. All 41 modules exist and contain zero third-party brand/artist trademarks
-        assertEquals(41, ModuleKind.entries.size)
-        val banned = listOf("DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "A-151", "A-156", "A-170")
+    fun all53ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
+        // 1. All 53 modules exist and contain zero third-party brand/artist trademarks
+        assertEquals(53, ModuleKind.entries.size)
+        val banned = listOf("DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD", "A-151", "A-156", "A-170")
         for (k in ModuleKind.entries) {
             val hay = "${k.title} ${k.fullName}".uppercase()
             for (b in banned) assertTrue("Trademark '$b' leaked in $hay", !hay.contains(b))
@@ -170,14 +170,46 @@ class CoreTests {
             for (b in banned) assertTrue("Trademark '$b' leaked in preset $presetName", !presetName.uppercase().contains(b))
         }
 
-        // 2. Load IMPROV LIVE RIG & KRELL GARDEN presets, verify Switchboard pads, Macro control & Macro learn binding
+        // 2. Load IMPROV LIVE RIG, VECTOR ALIAS LAB & KRELL GARDEN presets
         val session = RackSession(NullDspBridge, MemoryPatchStorage)
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
         val improvIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "IMPROV LIVE RIG" }
-        val krellIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "KRELL GARDEN" }
+        val vectorIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "VECTOR ALIAS LAB" }
+        val krellIdx  = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "KRELL GARDEN" }
         assertTrue("IMPROV LIVE RIG preset exists", improvIdx >= 0)
+        assertTrue("VECTOR ALIAS LAB preset exists", vectorIdx >= 0)
         assertTrue("KRELL GARDEN preset exists", krellIdx >= 0)
+
+        // 3. Auto-tune & Magnetic Detent Notches + Haptic Tick verification!
+        var hapticTicks = 0
+        var strongTicks = 0
+        session.onHapticTick = { strong -> hapticTicks++; if (strong) strongTicks++ }
+        val vco = session.doc.modules.first { it.kind == ModuleKind.VCO_COMPLEX }
+        // Sweeping near A440 (0.6875) snaps cleanly and fires a strong haptic tick!
+        val matched = session.updateDialWithDetent(vco.id, 0, 0.682f, fine = false, nowMs = 50L)
+        assertTrue("Should snap to A4 = 440.0 Hz notch", matched != null && matched.label.contains("440"))
+        assertEquals(0.6875f, session.doc.param(vco.id, 0), 0.0005f)
+        assertTrue("Strong haptic tick fired on A440 detent", hapticTicks >= 1 && strongTicks >= 1)
+
+        // One-tap EDIT menu auto-tune back to C4 (0V = C4, A4=440 STD)
+        session.menuTargetModId = vco.id
+        session.menuKind = MenuKind.MODULE_EDIT
+        assertEquals(5, session.menuItemCount()) // Move L, Move R, Del + C4 + A440!
+        session.executeMenuItem(3, 60L) // TUNE -> C4!
+        assertEquals(0.5000f, session.doc.param(vco.id, 0), 0.0005f)
+        assertEquals(0.5000f, session.doc.param(vco.id, 1), 0.0005f)
+
+        // 4. Load VECTOR ALIAS LAB and render both displays (incl. TUN·1 live A440 Hz readout & JOY·1 pad)
+        session.loadFactoryPreset(vectorIdx, 80L)
+        val tun = session.doc.modules.first { it.kind == ModuleKind.TUN_1 }
+        session.telemetry.aux[tun.id][0] = 440.0f
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 85L)
+        painter.draw(px, displayIndex = 0, nowMs = 85L)
+        px.end()
+        px.begin(1240, 1080, zoomOutSteps = 0, full = true, nowMs = 85L)
+        painter.draw(px, displayIndex = 1, nowMs = 85L)
+        px.end()
 
         session.loadFactoryPreset(improvIdx, 100L)
         assertEquals(8, session.collectPerfPads().size)

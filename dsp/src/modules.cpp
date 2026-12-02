@@ -574,6 +574,18 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::VCF_SK20:    return std::make_unique<VcfSk20>(id);
         case ModuleType::PLL_SYNC:    return std::make_unique<PllSynth>(id);
         case ModuleType::PHS_VC:      return std::make_unique<VcPhaser>(id);
+        case ModuleType::JOY_AXIS:    return std::make_unique<JoystickAxis>(id);
+        case ModuleType::ALIS_OSC:    return std::make_unique<AliasDigitalOsc>(id);
+        case ModuleType::WOBL_LFO:    return std::make_unique<WobblePhysicsLfo>(id);
+        case ModuleType::SLOP_2:      return std::make_unique<DualSlopeGen>(id);
+        case ModuleType::MTX_3:       return std::make_unique<MatrixMixer3>(id);
+        case ModuleType::SHFT_4:      return std::make_unique<AnalogShiftReg4>(id);
+        case ModuleType::BRST_1:      return std::make_unique<BurstGenerator>(id);
+        case ModuleType::COMB_1:      return std::make_unique<TunedCombResonator>(id);
+        case ModuleType::CRSH_1:      return std::make_unique<BitSrCrusher>(id);
+        case ModuleType::TUN_1:       return std::make_unique<ChromaticTuner>(id);
+        case ModuleType::VCF_SEM:     return std::make_unique<VcfSem12>(id);
+        case ModuleType::VCF_DIO:     return std::make_unique<VcfDiode18>(id);
     }
     return nullptr;
 }

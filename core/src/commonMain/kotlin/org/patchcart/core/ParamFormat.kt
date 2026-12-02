@@ -270,6 +270,75 @@ object ParamFormat {
                 5 -> "DEPTH $pct"
                 else -> pct
             }
+            ModuleKind.JOY_AXIS -> when (paramIdx) {
+                0 -> "X ${signedPct((v - 0.5f) * 200f)}"
+                1 -> "Y ${signedPct((v - 0.5f) * 200f)}"
+                2 -> if (v >= 0.5f) "REC MOTION" else "LIVE PAD"
+                3 -> if (v >= 0.5f) "LOOP ON" else "LOOP OFF"
+                4 -> "SPD ${((0.25 * 2.0.pow(v * 4.0)) * 10).roundToInt() / 10.0}×"
+                else -> pct
+            }
+            ModuleKind.ALIS_OSC -> when (paramIdx) {
+                0 -> "FREQ ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "SR ${hzStr(300.0 * 160.0.pow(v.toDouble()))}"
+                2 -> "${2 + (v * 10f).roundToInt()} BIT"
+                3 -> "MORPH $pct"
+                4 -> arrayOf("ALIAS", "CHORD", "TABLE", "D-NOIS")[v.roundToInt().coerceIn(0, 3)]
+                else -> pct
+            }
+            ModuleKind.WOBL_LFO -> when (paramIdx) {
+                0 -> "FREQ ${hzStr(0.08 * 2.0.pow(v * 8.5))}"
+                1 -> "MOD $pct"
+                2 -> "PH ${(v * 360f).roundToInt()}°"
+                3 -> arrayOf("BASIC", "TWANG", "PENDLM", "STEPPD", "TWIN")[v.roundToInt().coerceIn(0, 4)]
+                else -> pct
+            }
+            ModuleKind.SLOP_2 -> when (paramIdx) {
+                0 -> "R1 ${msStr(0.8 * 2.0.pow(v * 11.5))}"
+                1 -> "F1 ${msStr(0.8 * 2.0.pow(v * 11.5))}"
+                2 -> if (v >= 0.5f) "CH1 LOOP" else "CH1 1-SH"
+                3 -> "R2 ${msStr(0.8 * 2.0.pow(v * 11.5))}"
+                4 -> "F2 ${msStr(0.8 * 2.0.pow(v * 11.5))}"
+                5 -> if (v >= 0.5f) "CH2 LOOP" else "CH2 1-SH"
+                else -> pct
+            }
+            ModuleKind.MTX_3 -> "M${paramIdx / 3 + 1}${paramIdx % 3 + 1} ${signedPct((v - 0.5f) * 200f)}"
+            ModuleKind.SHFT_4 -> "GLIDE $pct"
+            ModuleKind.BRST_1 -> when (paramIdx) {
+                0 -> "HITS ${1 + (v * 15f).roundToInt()}"
+                1 -> "RATE ${hzStr(2.0 * 2.0.pow(v * 5.2))}"
+                2 -> "ACCEL ${signedPct((v - 0.5f) * 200f)}"
+                3 -> "PROB $pct"
+                else -> "BURST!"
+            }
+            ModuleKind.COMB_1 -> when (paramIdx) {
+                0 -> "FREQ ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "FDBK ${signedPct((v - 0.5f) * 194f)}"
+                2 -> "DAMP $pct"
+                3 -> "MIX $pct"
+                else -> pct
+            }
+            ModuleKind.CRSH_1 -> when (paramIdx) {
+                0 -> "SR ${hzStr(80.0 * 600.0.pow(v.toDouble()))}"
+                1 -> "${1 + (v * 11f).roundToInt()} BIT"
+                2 -> "MIX $pct"
+                else -> pct
+            }
+            ModuleKind.TUN_1 -> if (v >= 0.5f) "REF C4 (261.6Hz)" else "REF A4 (440.0Hz)"
+            ModuleKind.VCF_SEM -> when (paramIdx) {
+                0 -> "CUT ${hzStr(24.0 * 2.0.pow(v * 9.3))}"
+                1 -> "RES $pct"
+                2 -> "MORPH ${if (v < 0.35f) "LP" else if (v < 0.65f) "NOTCH" else "HP"} $pct"
+                3 -> "CV $pct"
+                else -> pct
+            }
+            ModuleKind.VCF_DIO -> when (paramIdx) {
+                0 -> "CUT ${hzStr(28.0 * 2.0.pow(v * 9.0))}"
+                1 -> "RES $pct"
+                2 -> "CV $pct"
+                3 -> "DRIVE $pct"
+                else -> pct
+            }
             else -> pct
         }
     }
@@ -353,6 +422,27 @@ object ParamFormat {
                                   else arrayOf("SIG IN", "FM CV").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.PHS_VC      -> if (isOut) arrayOf("OUT", "ALLPASS").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("IN", "FREQ CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.JOY_AXIS    -> if (isOut) arrayOf("NORTH", "SOUTH", "EAST", "WEST", "RADIAL", "X ±5V", "Y ±5V").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("X CV", "Y CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.ALIS_OSC    -> if (isOut) arrayOf("OUT", "SUB", "BIT NS").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "SR CV", "MORPH CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.WOBL_LFO    -> if (isOut) arrayOf("OUT", "PHASED", "TRIG").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("FREQ CV", "MOD CV", "SYNC").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SLOP_2      -> if (isOut) arrayOf("OUT 1", "OUT 2", "EOR 1", "EOC 2", "SUM", "OR MAX", "DIFF").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("TRG 1", "R1 CV", "F1 CV", "TRG 2", "R2 CV", "F2 CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MTX_3       -> if (isOut) arrayOf("OUT 1", "OUT 2", "OUT 3").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN 1", "IN 2", "IN 3").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SHFT_4      -> if (isOut) arrayOf("STG 1", "STG 2", "STG 3", "STG 4", "AVG").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CV IN", "CLK", "RST").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.BRST_1      -> if (isOut) arrayOf("BURST", "EOB", "ENV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("TRIG", "CNT CV", "RATE CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.COMB_1      -> if (isOut) "OUT" else arrayOf("IN", "V/OCT", "FDBK CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CRSH_1      -> if (isOut) "OUT" else arrayOf("IN", "CLK IN", "SR CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.TUN_1       -> if (isOut) arrayOf("THRU", "REF SIN").getOrElse(portIdx) { "O$portIdx" }
+                                  else "IN"
+        ModuleKind.VCF_SEM     -> if (isOut) arrayOf("MORPH", "BP").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN", "CV", "MORPH CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VCF_DIO     -> if (isOut) "OUT" else arrayOf("IN", "CV", "ACCENT").getOrElse(portIdx) { "I$portIdx" }
     }
 
     /** Returns (Full Parameter Name, concise help description) for discoverable footer readouts. */
@@ -606,6 +696,71 @@ object ParamFormat {
             3 -> "All-Pass Stages" to "4, 6, or 8 cascaded poles"
             4 -> "Sweep LFO" to "internal modulation speed"
             5 -> "LFO Depth" to "set 0% for pure external CV"
+            else -> "Param" to ""
+        }
+        ModuleKind.JOY_AXIS -> when (paramIdx) {
+            0, 1 -> "Vector Axis" to "2D position driving N/S/E/W + Radial"
+            2 -> "Motion Rec" to "records finger gesture on 2D pad"
+            3 -> "Motion Loop" to "replays recorded 2D orbit forever"
+            4 -> "Loop Speed" to "playback rate of recorded orbit"
+            else -> "Param" to ""
+        }
+        ModuleKind.ALIS_OSC -> when (paramIdx) {
+            0 -> "Pitch" to "base frequency (notches on C4 & A440)"
+            1 -> "DAC Clock" to "variable sample rate (aliasing grit!)"
+            2 -> "Bit Depth" to "2 to 12-bit DAC quantization"
+            3 -> "Morph / Chord" to "wave shape or 3-note chord type"
+            4 -> "Osc Mode" to "alias, chord, table, or digital noise"
+            else -> "Param" to ""
+        }
+        ModuleKind.WOBL_LFO -> when (paramIdx) {
+            0 -> "Rate" to "base physics clock speed"
+            1 -> "Chaos / Mod" to "spring coupling, bounce, or chaos"
+            2 -> "Phase Offset" to "phase spread between OUT & PHASED"
+            3 -> "Physics Model" to "basic, twang, pendulum, stepped, twin"
+            else -> "Param" to ""
+        }
+        ModuleKind.SLOP_2 -> when (paramIdx) {
+            0, 3 -> "Rise Time" to "upward slope speed (CV-able)"
+            1, 4 -> "Fall Time" to "downward slope speed (CV-able)"
+            2, 5 -> "Cycle Mode" to "loop as LFO/VCO or trigger once"
+            else -> "Param" to ""
+        }
+        ModuleKind.MTX_3 -> "Matrix Node" to "bipolar routing gain (-100%..+100%)"
+        ModuleKind.SHFT_4 -> "Shift Register" to "clocks CV down 4 canon stages"
+        ModuleKind.BRST_1 -> when (paramIdx) {
+            0 -> "Burst Count" to "number of triggers per hit (1..16)"
+            1 -> "Burst Rate" to "initial trigger speed in Hz"
+            2 -> "Acceleration" to "bouncing-ball speed up or slow down"
+            3 -> "Probability" to "% chance each burst hit fires"
+            else -> "Manual Burst" to "fires one burst immediately"
+        }
+        ModuleKind.COMB_1 -> when (paramIdx) {
+            0 -> "Resonator Pitch" to "1V/oct tuned comb frequency"
+            1 -> "Feedback" to "string/pipe decay (+even/-odd modes)"
+            2 -> "Damping" to "high-frequency string absorption"
+            3 -> "Wet Mix" to "dry vs resonant comb blend"
+            else -> "Param" to ""
+        }
+        ModuleKind.CRSH_1 -> when (paramIdx) {
+            0 -> "Sample Rate" to "internal decimation clock (or CLK IN)"
+            1 -> "Bit Depth" to "1 to 12-bit amplitude crusher"
+            2 -> "Wet Mix" to "dry vs crushed signal"
+            else -> "Param" to ""
+        }
+        ModuleKind.TUN_1 -> "Reference Pitch" to "pure A4 (440 Hz) or C4 (261.6 Hz) sine"
+        ModuleKind.VCF_SEM -> when (paramIdx) {
+            0 -> "Cutoff" to "12dB state-variable corner frequency"
+            1 -> "Resonance" to "smooth 2-pole peak emphasis"
+            2 -> "Filter Morph" to "sweeps LP ↔ Notch ↔ HP smoothly"
+            3 -> "CV Depth" to "cutoff modulation depth"
+            else -> "Param" to ""
+        }
+        ModuleKind.VCF_DIO -> when (paramIdx) {
+            0 -> "Cutoff" to "18dB diode ladder corner frequency"
+            1 -> "Resonance" to "asymmetric acid squelch peak"
+            2 -> "CV Amount" to "envelope/LFO cutoff sweep"
+            3 -> "Input Drive" to "diode saturation grit"
             else -> "Param" to ""
         }
         else -> kind.title to kind.fullName
