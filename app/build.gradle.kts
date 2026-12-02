@@ -41,6 +41,6 @@ android {
 }
 
 dependencies {
-    implementation(project(":cartridge-ui"))
+    implementation("org.cartridgeui:cartridge-ui:0.1.0")
     implementation(project(":core"))
 }

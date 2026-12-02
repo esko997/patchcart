@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import org.patchcart.cartridge.CartSurface
+import org.cartridgeui.CartSurface
 
 /**
  * Single-draw unfiltered ARGB bitmap blit matching Thor Tracker's measured ~1 ms RenderThread fast path.

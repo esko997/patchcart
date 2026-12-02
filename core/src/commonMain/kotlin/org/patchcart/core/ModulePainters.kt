@@ -1,7 +1,7 @@
 package org.patchcart.core
 
-import org.patchcart.cartridge.Cart
-import org.patchcart.cartridge.Px
+import org.cartridgeui.Cart
+import org.cartridgeui.Px
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos

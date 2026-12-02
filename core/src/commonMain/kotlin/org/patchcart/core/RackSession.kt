@@ -2,7 +2,7 @@ package org.patchcart.core
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import org.patchcart.cartridge.HitMap
+import org.cartridgeui.HitMap
 import kotlin.math.PI
 import kotlin.math.hypot
 import kotlin.math.roundToInt

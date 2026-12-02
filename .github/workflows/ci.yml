@@ -21,6 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -29,7 +31,7 @@ jobs:
       - name: Install NDK 27
         run: sdkmanager "ndk;27.0.12077973" "cmake;3.22.1"
       - name: Run JVM tests and assemble Android APK
-        run: ./gradlew --no-daemon --max-workers=2 :cartridge-ui:jvmTest :core:jvmTest :app:assembleDebug
+        run: ./gradlew --no-daemon --max-workers=2 :core:jvmTest :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: patchcart-debug-apk

@@ -3,8 +3,8 @@ package org.patchcart.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.patchcart.cartridge.CartSurface
-import org.patchcart.cartridge.Px
+import org.cartridgeui.CartSurface
+import org.cartridgeui.Px
 import kotlin.math.cos
 import kotlin.math.sin
 

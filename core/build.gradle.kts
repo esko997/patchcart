@@ -13,7 +13,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            api(project(":cartridge-ui"))
+            api("org.cartridgeui:cartridge-ui:0.1.0")
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
         }
         commonTest.dependencies {

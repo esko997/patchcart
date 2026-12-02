@@ -1,8 +1,8 @@
 package org.patchcart.core
 
-import org.patchcart.cartridge.Cart
-import org.patchcart.cartridge.CartFont
-import org.patchcart.cartridge.Px
+import org.cartridgeui.Cart
+import org.cartridgeui.CartFont
+import org.cartridgeui.Px
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt

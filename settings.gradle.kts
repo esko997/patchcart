@@ -13,4 +13,5 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "PatchCart"
-include(":cartridge-ui", ":core", ":app")
+includeBuild("libs/cartridge-ui")
+include(":core", ":app")

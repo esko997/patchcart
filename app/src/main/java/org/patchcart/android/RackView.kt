@@ -5,7 +5,7 @@ import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
-import org.patchcart.cartridge.Px
+import org.cartridgeui.Px
 import org.patchcart.core.RackPainter
 import org.patchcart.core.RackSession
 

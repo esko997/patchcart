@@ -1,7 +1,7 @@
 package org.patchcart.core
 
 import kotlinx.serialization.Serializable
-import org.patchcart.cartridge.Cart
+import org.cartridgeui.Cart
 
 @Serializable
 enum class ModuleCategory(val label: String) {
