@@ -190,15 +190,26 @@ internal object ModulePainters {
             val col = if (cur) Cart.GOLD else if (gateOn) Cart.lane(3) else Cart.SLATE
             px.rect(bx, gy + barH - fillH, barW, fillH, col)
             if (cur) px.rect(bx, gy + barH - fillH, barW, 2, Cart.WHITE)
-            px.rect(bx + 3, gy + barH + 4, 8, 5, if (gateOn) (if (cur) Cart.WHITE else Cart.lane(2)) else Cart.BAND)
+            // Pitch bar hit target (A+stick/drag adjusts pitch, B toggles gate)
             val tid = TargetId.pack(TargetId.KIND_SEQ_STEP, m.id, i)
-            if (rp.isFocused(vp, tid)) px.cursor(bx - 1, gy - 1, barW + 2, barH + 12, rp.session.heldAdjust)
-            vp.hits.add(tid, TargetId.KIND_SEQ_STEP, bx, gy, barW, barH + 12)
+            if (rp.isFocused(vp, tid)) px.cursor(bx - 1, gy - 1, barW + 2, barH + 2, rp.session.heldAdjust)
+            vp.hits.add(tid, TargetId.KIND_SEQ_STEP, bx, gy, barW, barH)
+
+            // Dedicated visible Step Gate ON/OFF toggle button right below each pitch bar (tap or press A!)
+            val gBy = gy + barH + 3
+            val gTid = TargetId.pack(TargetId.KIND_BTN, m.id, 10 + i)
+            val gFoc = rp.isFocused(vp, gTid)
+            px.rect(bx, gBy, barW, 11, Cart.INK)
+            px.rect(bx + 1, gBy + 1, barW - 2, 9, if (gateOn) (if (cur) Cart.GOLD else Cart.lane(2)) else Cart.DEEP)
+            px.textCenter(if (gateOn) "●" else "○", bx + barW / 2, gBy + 2, if (gateOn) Cart.ON_ACCENT else Cart.FOG)
+            if (gFoc) px.cursor(bx - 1, gBy - 1, barW + 2, 13, false)
+            vp.hits.add(gTid, TargetId.KIND_BTN, bx, gBy, barW, 12)
         }
-        rp.drawBtn(px, vp, m.id, 0, x + 10, y + 106, 48, 15, if (running) "► RUN" else "■ STOP", running, Cart.lane(3))
+        px.text("GATES: TAP ●/○ OR B", x + 10, y + 96, Cart.FOG)
+        rp.drawBtn(px, vp, m.id, 0, x + 10, y + 108, 48, 15, if (running) "► RUN" else "■ STOP", running, Cart.lane(3))
         val bpm = (40f + rp.session.doc.param(m.id, 0) * 180f).roundToInt()
-        px.text("$bpm BPM", x + 10, y + 126, Cart.FOG)
-        rp.drawDial(px, vp, m.id, 0, "TEMPO", x + 106, y + 114, 11, Cart.lane(3), nowMs)
+        px.text("$bpm BPM", x + 10, y + 128, Cart.FOG)
+        rp.drawDial(px, vp, m.id, 0, "TEMPO", x + 106, y + 116, 11, Cart.lane(3), nowMs)
 
         val jy = y + h - 22
         rp.drawJack(px, vp, m.id, 0, false, "CLK", x + 22, jy, Cart.lane(3))

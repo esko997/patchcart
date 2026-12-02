@@ -345,12 +345,14 @@ class RackPainter(val session: RackSession) {
         val fill = if (isCvStyle) Cart.BAND else Cart.NIGHT
         val edge = if (isCvStyle) Cart.FOG else Cart.SLATE
         px.frame(x, y, w, h, fill, edge)
+        // Low-priority body hit registered first so dials/buttons/jacks win on top; tapping empty faceplate snaps cursor here!
+        vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, modId, TargetId.HDR_MOD_BODY), TargetId.KIND_HEADER, x, y, w, h)
         // Corner mounting screws
         px.rect(x + 3, y + 3, 2, 2, Cart.FOG)
         px.rect(x + w - 5, y + 3, 2, 2, Cart.FOG)
         px.rect(x + 3, y + h - 5, 2, 2, Cart.FOG)
         px.rect(x + w - 5, y + h - 5, 2, 2, Cart.FOG)
-        // Title plate (long-press opens EDIT directly on touch!)
+        // Title plate (tap focuses module; long-press or A opens EDIT)
         px.rect(x + 7, y + 2, w - 14, 11, if (isCvStyle) Cart.DUSK else Cart.BAR)
         px.rect(x + 7, y + 12, w - 14, 1, accent)
         px.textCenter(title, x + w / 2, y + 4, accent)
@@ -421,6 +423,8 @@ class RackPainter(val session: RackSession) {
             MenuKind.MODULE_EDIT -> "EDIT MODULE: ${session.doc.moduleById(session.menuTargetModId)?.label ?: ""}"
             MenuKind.HELP -> if (session.gamepadConnected) "CONTROLS & KEYBINDS (L2+R2)" else "TOUCH GESTURES (3-FINGER HOLD)"
             MenuKind.INFO -> "AUDIO ENGINE & WAV TAKES"
+            MenuKind.VALUE_PICKER -> session.pickerTitle
+            MenuKind.MODULE_JUMP -> "JUMP TO MODULE (L2+↓)"
             MenuKind.NONE -> ""
         }
         px.rect(mx + 2, my + 2, mw - 4, 14, Cart.BAR)
@@ -510,36 +514,66 @@ class RackPainter(val session: RackSession) {
             }
         } else if (session.menuKind == MenuKind.HELP) {
             val binds = if (session.gamepadConnected) arrayOf(
-                "D-PAD"      to "Snap cursor (UP reaches top bar!)",
-                "HOLD A+LS"  to "Rotate knob CW/CCW (L2: fine)",
-                "A ON JACK"  to "Pick up / plug cable",
-                "B"          to "Cancel cable / unplug jack / gate",
+                "D-PAD"      to "Snap cursor · HOLD B+DPAD: jump mod",
+                "HOLD A+LS"  to "Turn knob · HOLD A on btn: pick list",
+                "A / B"      to "Plug/toggle · B: cancel/unplug/gate",
                 "X / Y"      to "Cycle cables / integer zoom",
-                "R3 / L3"    to "Switch display/skiff  ·  MUTE ALL",
-                "L1 / R1"    to "Quick-pan wide rack left / right",
+                "R3 / L1·R1" to "Switch screen/skiff · Pan wide rack",
                 "SELECT"     to "Toggle MACR deck / bottom nav",
-                "START"      to "Patches (+Blank) · L2+START: INFO",
-                "R2 / L2+B"  to "Add module  ·  Edit module",
-                "L2+X / Y"   to "Undo / Redo patch edit",
-                "R-STICK"    to "Smooth pan wide / multi-row rack",
+                "START / R2" to "Patches (+Blank) · Add module",
+                "L2+↑ / ↓"   to "Master MUTE  ·  Module Jump Finder",
+                "L2+→ / ←"   to "Follow cable to peer  ·  Jump back",
+                "L2+B / X·Y" to "Edit/Tune module · Undo / Redo",
+                "L2+START"   to "INFO (Theme, Haptics, Notches, WAV)",
+                "TAP MOD"    to "Tap any module to snap cursor there",
             ) else arrayOf(
                 "DRAG DIAL"  to "Up/down turns · slide side = FINE",
                 "2× DIAL"    to "Double-tap dial resets to default",
+                "HOLD BTN"   to "Long-press mode btn opens value list",
                 "DRAG JACK"  to "Drag jack-to-jack (or tap → tap)",
                 "HOLD JACK"  to "Long-press plugged jack to unplug",
-                "HOLD TITLE" to "Long-press module title to edit",
+                "HOLD TITLE" to "Long-press module title to edit/tune",
                 "2F DRAG"    to "Two-finger drag pans anywhere",
                 "2F PINCH"   to "Pinch steps integer zoom (1×..4×)",
                 "3F HOLD"    to "Hold 3 fingers to peek gestures",
                 "MACR/MUTE"  to "Macro Switchboard · Kill-all Mute",
-                "INFO"       to "Theme (Cart/Dark/Light) & WAVs",
-                "PATCH"      to "+Blank patch, presets & 4 slots",
+                "INFO/PATCH" to "Themes/Haptics/WAV · +Blank/Presets",
             )
             for ((k, desc) in binds) {
                 if (y + 11 > my + mh - 4) break
-                px.cap(mx + 8, y, k, if (k.startsWith("A") || k.startsWith("HOLD") || k.startsWith("DRAG")) Cart.lane(0) else if (k == "B" || k == "2× DIAL" || k.startsWith("R3")) Cart.lane(2) else Cart.FOG)
+                px.cap(mx + 8, y, k, if (k.startsWith("A") || k.startsWith("HOLD") || k.startsWith("DRAG")) Cart.lane(0) else if (k.startsWith("L2") || k.startsWith("R3")) Cart.lane(2) else Cart.FOG)
                 px.text(desc, mx + 82, y + 1, Cart.BONE)
                 y += 12
+            }
+        } else if (session.menuKind == MenuKind.VALUE_PICKER) {
+            val curVal = session.doc.param(session.pickerModId, session.pickerParamIdx).roundToInt()
+            val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
+            val start = (session.menuCursor - visible / 2).coerceIn(0, (session.pickerOptions.size - visible).coerceAtLeast(0))
+            for (idx in start until minOf(session.pickerOptions.size, start + visible)) {
+                val opt = session.pickerOptions[idx]
+                val sel = idx == session.menuCursor
+                val isCur = idx == curVal
+                px.rect(mx + 10, y, mw - 20, 13, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 9, y - 1, mw - 18, 15, Cart.GOLD)
+                val prefix = if (isCur) "● " else "  "
+                px.text("$prefix$opt", mx + 16, y + 3, if (sel) Cart.WHITE else if (isCur) Cart.GOLD else Cart.BONE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 13)
+                y += 14
+            }
+        } else if (session.menuKind == MenuKind.MODULE_JUMP) {
+            val entries = session.allModulesForJump()
+            val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
+            val start = (session.menuCursor - visible / 2).coerceIn(0, (entries.size - visible).coerceAtLeast(0))
+            for (idx in start until minOf(entries.size, start + visible)) {
+                val (ci, ri, mod) = entries[idx]
+                val sel = idx == session.menuCursor
+                px.rect(mx + 8, y, mw - 16, 13, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 7, y - 1, mw - 14, 15, Cart.GOLD)
+                px.text("S${ci + 1}·R${ri + 1}", mx + 12, y + 3, Cart.FOG)
+                px.text(mod.label, mx + 52, y + 3, mod.kind.accentColor())
+                px.text(mod.kind.fullName, mx + 102, y + 3, if (sel) Cart.WHITE else Cart.BONE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 8, y, mw - 16, 13)
+                y += 14
             }
         } else if (session.menuKind == MenuKind.INFO) {
             val d = session.diagnostics
@@ -626,9 +660,10 @@ class RackPainter(val session: RackSession) {
             val hints = when {
                 session.menuKind == MenuKind.HELP -> arrayOf("B" to "CLOSE")
                 session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")
+                session.l2ModifierHeld && !session.heldAdjust -> arrayOf("↑" to "MUTE", "↓" to "FIND", "→" to "CABLE", "←" to "BACK", "B" to "EDIT", "X" to "UNDO")
                 vp.pendingJackId > 0 -> arrayOf("A" to "PLUG", "B" to "CANCEL", "X" to "CABLES")
                 session.heldAdjust -> arrayOf("L-STK" to "ROTATE", "L2" to "FINE")
-                else -> arrayOf("L2+R2" to "KEYS", "A" to "TURN", "B" to "UNPLUG", "X" to "CABLE", "Y" to "ZOOM")
+                else -> arrayOf("L2+" to "SHORTCUTS", "B+DP" to "JUMP", "A" to "TURN", "X" to "CABLE")
             }
             for ((k, lbl) in hints) {
                 val cw = px.textWidth(k) + 4

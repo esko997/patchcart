@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 
 enum class CableVisibility { FULL, DIM, HIDE }
 enum class ViewportMode { RACK, PERFORM, OVERVIEW }
-enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO }
+enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP }
 
 data class PerfPadBinding(
     val modId: Int,
@@ -52,6 +52,7 @@ object TargetId {
     const val HDR_PERF = 111
     const val HDR_CANCEL_BIND = 112
     const val HDR_MUTE = 113
+    const val HDR_MOD_BODY = 114
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Performance Switchboard virtual module IDs
@@ -129,6 +130,20 @@ class RackSession(
     var menuCategory: Int = 0
     var menuCursor: Int = 0
     var menuTargetModId: Int = -1
+
+    // Multi-value picker state (Hold A or long-press on multi-choice buttons like QNT·2 Scale/Root!)
+    var pickerTitle: String = ""
+    var pickerModId: Int = -1
+    var pickerParamIdx: Int = -1
+    var pickerOptions: List<String> = emptyList()
+
+    // L2 shortcut chord indicator & cursor jump-back breadcrumb
+    var l2ModifierHeld: Boolean = false
+    private var prevFocusDisplay: Int = -1
+    private var prevFocusCase: Int = -1
+    private var prevFocusTargetId: Int = -1
+    private var tapBodyModId: Int = -1
+    private var tapBodyDisplay: Int = -1
 
     // Stage 3 Improv Macro Switchboard learn state, Master Mute, Detents/Haptics & Mic callback
     var macroLearnIdx: Int = -1
@@ -490,6 +505,10 @@ class RackSession(
             unplugJack(modId, sub, kind == TargetId.KIND_JACK_OUT, nowMs)
             return true
         }
+        if (kind == TargetId.KIND_BTN && openValuePickerForButton(modId, sub, nowMs)) {
+            cancelActiveTouchDrags()
+            return true
+        }
         if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_TITLE && modId > 0) {
             cancelActiveTouchDrags()
             menuTargetModId = modId
@@ -499,6 +518,238 @@ class RackSession(
             return true
         }
         return false
+    }
+
+    /** Returns `(title, paramIdx, options)` for any multi-choice (>2 option) module button, or null if simple toggle. */
+    fun buttonChoicesFor(kind: ModuleKind, sub: Int): Triple<String, Int, List<String>>? = when (kind) {
+        ModuleKind.VCO_COMPLEX -> if (sub in 0..2) Triple("VCO·1 WAVEFORM", 2, listOf("SAW", "TRIANGLE", "PULSE")) else null
+        ModuleKind.VCO_TZFM    -> if (sub in 0..2) Triple("VCO·2 WAVEFORM", 2, listOf("SINE", "SAW", "PULSE")) else null
+        ModuleKind.VCF_SVF     -> if (sub in 0..2) Triple("VCF·1 FILTER MODE", 3, listOf("LOW-PASS", "BAND-PASS", "HIGH-PASS")) else null
+        ModuleKind.LFO_NOISE   -> Triple("LFO·1 SHAPE", 2, listOf("SINE", "TRIANGLE", "SAW", "SQUARE", "SAMPLE & HOLD"))
+        ModuleKind.A151_SWITCH -> Triple("SW·4 SWITCH STEPS", 0, listOf("2 STEPS", "3 STEPS", "4 STEPS"))
+        ModuleKind.A156_QUANT  -> if (sub == 0) {
+            Triple("QNT·2 MUSICAL SCALE", 0, listOf("CHROMATIC", "MAJOR", "NATURAL MINOR", "MINOR PENTATONIC", "DORIAN"))
+        } else {
+            Triple("QNT·2 ROOT KEY", 1, listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"))
+        }
+        ModuleKind.LFSR_REG    -> Triple("LFSR·1 TAP MATRIX", 3, listOf("MAXIMAL", "FIBONACCI", "ASYMMETRIC", "RING LOOP"))
+        ModuleKind.LPG_DUAL    -> Triple("LPG·2 CH${sub + 1} MODE", if (sub == 0) 2 else 5, listOf("LOW-PASS", "BOTH (LPG)", "VCA ONLY"))
+        ModuleKind.VCF_JUNE    -> if (sub == 0) {
+            Triple("JUN·6 STATIC HPF", 3, listOf("HPF OFF", "LOW (80 Hz)", "MID (220 Hz)", "HIGH (520 Hz)"))
+        } else {
+            Triple("JUN·6 BBD CHORUS", 4, listOf("CHORUS OFF", "CHORUS I", "CHORUS II"))
+        }
+        ModuleKind.PLL_SYNC    -> if (sub == 1) Triple("PLL·1 VCO WAVE", 4, listOf("SQUARE", "SAW", "TRIANGLE")) else null
+        ModuleKind.PHS_VC      -> Triple("PHS·1 ALL-PASS STAGES", 3, listOf("4 STAGES", "6 STAGES", "8 STAGES"))
+        ModuleKind.ALIS_OSC    -> Triple("ALIS·1 DIGITAL MODE", 4, listOf("ALIASING", "3-NOTE CHORD", "WAVETABLE", "DIGITAL NOISE"))
+        ModuleKind.WOBL_LFO    -> Triple("WOBL·1 PHYSICS MODEL", 3, listOf("BASIC LFO", "TWANG SPRING", "DOUBLE PENDULUM", "STEPPED CHAOS", "PHASED TWIN"))
+        else -> null
+    }
+
+    /** Opens the compact multi-value picker modal if `(modId, sub)` is a multi-choice button. */
+    fun openValuePickerForButton(modId: Int, sub: Int, nowMs: Long): Boolean {
+        val m = doc.moduleById(modId) ?: return false
+        val spec = buttonChoicesFor(m.kind, sub) ?: return false
+        pickerTitle = spec.first
+        pickerModId = modId
+        pickerParamIdx = spec.second
+        pickerOptions = spec.third
+        menuKind = MenuKind.VALUE_PICKER
+        menuCursor = doc.param(modId, pickerParamIdx).roundToInt().coerceIn(0, pickerOptions.lastIndex)
+        onHapticTick?.invoke(false)
+        setStatus("PICK: $pickerTitle", nowMs)
+        return true
+    }
+
+    /** Called after ~300ms hold on gamepad A: opens VALUE_PICKER if focused on a multi-choice button. */
+    fun onButtonAHold(nowMs: Long): Boolean {
+        if (menuKind != MenuKind.NONE) return false
+        val id = activeViewport().focusTargetId
+        if (id <= 0 || TargetId.kind(id) != TargetId.KIND_BTN) return false
+        return openValuePickerForButton(TargetId.modId(id), TargetId.subIdx(id), nowMs)
+    }
+
+    /** Moves focus cursor straight to [modId]'s first primary control & scrolls camera cleanly to it. */
+    fun focusModuleById(displayIndex: Int, modId: Int, nowMs: Long, recordBreadcrumb: Boolean = true): Boolean {
+        val m = doc.moduleById(modId) ?: return false
+        val vp = viewports[displayIndex.coerceIn(0, 1)]
+        if (recordBreadcrumb && vp.focusTargetId > 0) {
+            prevFocusDisplay = activeDisplay
+            prevFocusCase = activeViewport().caseIndex
+            prevFocusTargetId = activeViewport().focusTargetId
+        }
+        activeDisplay = displayIndex.coerceIn(0, 1)
+        // Ensure the skiff/row containing modId is visible on this viewport
+        var foundCase = -1
+        var foundRow = 0
+        var modX = 4
+        for ((ci, c) in doc.cases.withIndex()) {
+            for ((ri, r) in c.rows.withIndex()) {
+                var rx = 4
+                for (id in r.moduleIds) {
+                    if (id == modId) { foundCase = ci; foundRow = ri; modX = rx; break }
+                    rx += (doc.moduleById(id)?.kind?.widthPx ?: 84) + RackPainter.MOD_GAP
+                }
+                if (foundCase >= 0) break
+            }
+            if (foundCase >= 0) break
+        }
+        if (foundCase < 0) return false
+        vp.mode = ViewportMode.RACK
+        if (vp.caseIndex != foundCase) {
+            vp.caseIndex = foundCase
+            vp.scrollX = 0; vp.scrollY = 0
+        }
+        vp.activeRowIndex = foundRow
+        // Smoothly center the module horizontally & vertically in viewport
+        val targetScrollX = (modX + m.kind.widthPx / 2 - vp.viewW / 2).coerceIn(0, vp.maxScrollX)
+        val targetScrollY = (foundRow * (RackPainter.ROW_HEIGHT_3U + RackPainter.ROW_GAP)).coerceIn(0, vp.maxScrollY)
+        vp.scrollX = targetScrollX
+        vp.scrollY = targetScrollY
+        vp.focusTargetId = primaryTargetForModule(m)
+        onHapticTick?.invoke(false)
+        setStatus("FOCUS ${m.label}", nowMs, "${m.label} · ${m.kind.fullName}")
+        return true
+    }
+
+    private fun primaryTargetForModule(m: ModuleInstance): Int = when {
+        m.kind == ModuleKind.BUS_6 -> TargetId.pack(TargetId.KIND_JACK_IN, m.id, 0)
+        m.kind == ModuleKind.SW_MULT -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
+        m.kind == ModuleKind.A151_SWITCH -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
+        m.kind == ModuleKind.REC_WAV -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
+        m.kind == ModuleKind.TUN_1 -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
+        m.kind == ModuleKind.SHFT_4 -> TargetId.pack(TargetId.KIND_JACK_IN, m.id, 0)
+        m.kind == ModuleKind.JOY_AXIS -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
+        m.kind.numParams > 0 -> TargetId.pack(TargetId.KIND_DIAL, m.id, 0)
+        else -> TargetId.pack(TargetId.KIND_JACK_IN, m.id, 0)
+    }
+
+    /** Hold B + D-pad: jumps rapidly module-to-module (Left/Right along row, Up/Down across 3U rows). */
+    fun jumpModuleSpatial(dx: Int, dy: Int, nowMs: Long): Boolean {
+        if (menuKind != MenuKind.NONE) return false
+        val vp = activeViewport()
+        if (vp.mode != ViewportMode.RACK) return false
+        val case = doc.cases.getOrNull(vp.caseIndex) ?: return false
+        val curModId = if (vp.focusTargetId > 0) TargetId.modId(vp.focusTargetId) else -1
+
+        var curRow = 0
+        var curIdx = -1
+        for ((ri, r) in case.rows.withIndex()) {
+            val idx = r.moduleIds.indexOf(curModId)
+            if (idx >= 0) { curRow = ri; curIdx = idx; break }
+        }
+        if (curIdx < 0) {
+            val first = case.rows.firstOrNull()?.moduleIds?.firstOrNull() ?: return false
+            return focusModuleById(activeDisplay, first, nowMs)
+        }
+
+        if (dx != 0) {
+            val row = case.rows[curRow].moduleIds
+            if (row.isEmpty()) return false
+            val nextIdx = (curIdx + dx).coerceIn(0, row.lastIndex)
+            if (nextIdx != curIdx) return focusModuleById(activeDisplay, row[nextIdx], nowMs)
+            return false
+        }
+        if (dy != 0) {
+            val nextRow = (curRow + dy).coerceIn(0, case.rows.lastIndex)
+            if (nextRow == curRow && dy < 0) {
+                // Jump up into Header bar from top row!
+                vp.focusTargetId = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_ADD)
+                setStatus("HEADER BAR · ←→ PICK ACTION", nowMs)
+                return true
+            }
+            val targetRowIds = case.rows[nextRow].moduleIds
+            if (targetRowIds.isEmpty()) return false
+            val nextMod = targetRowIds[curIdx.coerceIn(0, targetRowIds.lastIndex)]
+            return focusModuleById(activeDisplay, nextMod, nowMs)
+        }
+        return false
+    }
+
+    /** L2 + D-pad shortcut layer: Up = Master Mute, Down = Module Finder, Right = Follow Cable, Left = Jump Back! */
+    fun onL2ShortcutDpad(dx: Int, dy: Int, nowMs: Long): Boolean {
+        if (menuKind != MenuKind.NONE || heldAdjust) return false
+        return when {
+            dy < 0 -> { toggleMasterMute(nowMs); true }
+            dy > 0 -> { openMenu(MenuKind.MODULE_JUMP, nowMs); true }
+            dx > 0 -> followCableFromFocusedJack(nowMs)
+            dx < 0 -> jumpBackToPreviousFocus(nowMs)
+            else -> false
+        }
+    }
+
+    /** Follows the active cable on the focused jack straight to the peer jack (even across skiffs/displays!). */
+    fun followCableFromFocusedJack(nowMs: Long): Boolean {
+        val vp = activeViewport()
+        val id = vp.focusTargetId
+        if (id <= 0 || !TargetId.isJack(id)) {
+            setStatus("FOCUS A PLUGGED JACK TO FOLLOW CABLE", nowMs)
+            return true
+        }
+        val isOut = TargetId.kind(id) == TargetId.KIND_JACK_OUT
+        val modId = TargetId.modId(id)
+        val port = TargetId.subIdx(id)
+        val cable = doc.cables.lastOrNull {
+            if (isOut) it.fromModule == modId && it.fromPort == port
+            else it.toModule == modId && it.toPort == port
+        }
+        if (cable == null) {
+            setStatus("JACK UNPLUGGED", nowMs)
+            return true
+        }
+        val peerModId = if (isOut) cable.toModule else cable.fromModule
+        val peerPort = if (isOut) cable.toPort else cable.fromPort
+        val peerKind = if (isOut) TargetId.KIND_JACK_IN else TargetId.KIND_JACK_OUT
+
+        // Pick whichever display currently shows peerModId (if dual-display), else activeDisplay
+        var dstDisplay = activeDisplay
+        if (dualDisplayActive) {
+            for (d in 0..1) {
+                val c = doc.cases.getOrNull(viewports[d].caseIndex)
+                if (c != null && c.rows.any { peerModId in it.moduleIds }) {
+                    dstDisplay = d; break
+                }
+            }
+        }
+        focusModuleById(dstDisplay, peerModId, nowMs, recordBreadcrumb = true)
+        val peerTid = TargetId.pack(peerKind, peerModId, peerPort)
+        viewports[dstDisplay].focusTargetId = peerTid
+        describeTarget(peerTid, nowMs)
+        return true
+    }
+
+    /** Returns cursor to previous module/jack before the last cable-follow or jump. */
+    fun jumpBackToPreviousFocus(nowMs: Long): Boolean {
+        if (prevFocusTargetId <= 0 || prevFocusDisplay !in 0..1) {
+            setStatus("NO PREVIOUS FOCUS TO RETURN TO", nowMs)
+            return true
+        }
+        val d = prevFocusDisplay
+        val c = prevFocusCase
+        val tid = prevFocusTargetId
+        prevFocusTargetId = -1
+        activeDisplay = d
+        val vp = viewports[d]
+        if (c in doc.cases.indices) vp.caseIndex = c
+        val modId = TargetId.modId(tid)
+        if (modId > 0) focusModuleById(d, modId, nowMs, recordBreadcrumb = false)
+        vp.focusTargetId = tid
+        describeTarget(tid, nowMs)
+        return true
+    }
+
+    /** Flat list of `(caseIdx, rowIdx, module)` for Quick-Jump Module Finder (`L2 + Down`). */
+    fun allModulesForJump(): List<Triple<Int, Int, ModuleInstance>> {
+        val out = mutableListOf<Triple<Int, Int, ModuleInstance>>()
+        for ((ci, c) in doc.cases.withIndex()) {
+            for ((ri, r) in c.rows.withIndex()) {
+                for (id in r.moduleIds) {
+                    val m = doc.moduleById(id) ?: continue
+                    out += Triple(ci, ri, m)
+                }
+            }
+        }
+        return out
     }
 
     fun cancelActiveTouchDrags() {
@@ -810,6 +1061,8 @@ class RackSession(
         MenuKind.PATCHES -> 1 + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + Presets + 4 Load + 4 Save
         MenuKind.MODULE_EDIT -> 6 + moduleEditTuneActions().size // Left, Right, Up Row, Down Row, Next Skiff, Delete + Auto-Tune!
         MenuKind.INFO -> 6 // Theme, Haptics, Notches, Master Mute, Undo, Redo
+        MenuKind.VALUE_PICKER -> pickerOptions.size
+        MenuKind.MODULE_JUMP -> allModulesForJump().size
         MenuKind.HELP, MenuKind.NONE -> 0
     }
 
@@ -929,6 +1182,25 @@ class RackSession(
                     5 -> { menuKind = MenuKind.NONE; redo(nowMs) }
                 }
             }
+            MenuKind.VALUE_PICKER -> {
+                if (index in pickerOptions.indices && pickerModId > 0 && pickerParamIdx >= 0) {
+                    updateParam(pickerModId, pickerParamIdx, index.toFloat(), nowMs)
+                    onHapticTick?.invoke(true)
+                }
+                menuKind = MenuKind.NONE
+            }
+            MenuKind.MODULE_JUMP -> {
+                val entry = allModulesForJump().getOrNull(index)
+                menuKind = MenuKind.NONE
+                if (entry != null) {
+                    val (ci, _, mod) = entry
+                    var dstDisplay = activeDisplay
+                    if (dualDisplayActive) {
+                        for (d in 0..1) if (viewports[d].caseIndex == ci) { dstDisplay = d; break }
+                    }
+                    focusModuleById(dstDisplay, mod.id, nowMs, recordBreadcrumb = true)
+                }
+            }
             MenuKind.HELP, MenuKind.NONE -> {}
         }
     }
@@ -981,6 +1253,25 @@ class RackSession(
         val kind = TargetId.kind(hit)
         val modId = TargetId.modId(hit)
         val sub = TargetId.subIdx(hit)
+
+        // Tapping empty module faceplate pans if dragged, or snaps focus cursor straight to that module on tap!
+        if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_BODY && modId > 0) {
+            vp.pendingJackId = -1
+            tapBodyModId = modId
+            tapBodyDisplay = activeDisplay
+            dragPanActive = true
+            dragPanStartX = lx
+            dragPanStartY = ly
+            dragPanStartScrollX = vp.scrollX
+            dragPanStartScrollY = vp.scrollY
+            return
+        }
+        // Quick-tapping module title snaps cursor to that module (long-press title or press A opens EDIT!)
+        if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_TITLE && modId > 0) {
+            focusModuleById(activeDisplay, modId, nowMs, recordBreadcrumb = true)
+            setStatus("FOCUS ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs, "${doc.moduleById(modId)?.label ?: "MOD"} · Hold title to Edit")
+            return
+        }
 
         if (kind == TargetId.KIND_HEADER) {
             invokeHeaderAction(vp, modId, sub, nowMs)
@@ -1157,7 +1448,17 @@ class RackSession(
         touchPillText = ""
         touchPillDisplay = -1
         if (dragDialTarget > 0) { dragDialTarget = -1; heldAdjust = false }
-        if (dragPanActive) dragPanActive = false
+        if (dragPanActive) {
+            dragPanActive = false
+            if (tapBodyModId > 0 && tapBodyDisplay == displayIndex) {
+                val dist = hypot((lx - dragPanStartX).toDouble(), (ly - dragPanStartY).toDouble())
+                if (dist < 6.0) {
+                    focusModuleById(displayIndex, tapBodyModId, nowMs, recordBreadcrumb = true)
+                }
+            }
+            tapBodyModId = -1
+            tapBodyDisplay = -1
+        }
         if (dragPadModId > 0) dragPadModId = -1
         if (heldKeyModId > 0) {
             updateParam(heldKeyModId, 1, 0f, nowMs)
@@ -1310,9 +1611,16 @@ class RackSession(
                 setStatus("${m.label} SHAPE: ${arrayOf("SINE", "TRI", "SAW", "SQR", "S&H")[next.toInt()]}", nowMs)
             }
             ModuleKind.SEQ_8 -> {
-                val nv = if (doc.param(modId, 1) >= 0.5f) 0f else 1f
-                updateParam(modId, 1, nv, nowMs)
-                setStatus("${m.label} ${if (nv > 0.5f) "RUNNING" else "STOPPED"}", nowMs)
+                if (sub in 10..17) {
+                    val step = sub - 10
+                    val nv = if (doc.param(modId, 10 + step) >= 0.5f) 0f else 1f
+                    updateParam(modId, 10 + step, nv, nowMs)
+                    setStatus("STEP ${step + 1} GATE ${if (nv > 0.5f) "ON" else "OFF"}", nowMs)
+                } else {
+                    val nv = if (doc.param(modId, 1) >= 0.5f) 0f else 1f
+                    updateParam(modId, 1, nv, nowMs)
+                    setStatus("${m.label} ${if (nv > 0.5f) "RUNNING" else "STOPPED"}", nowMs)
+                }
             }
             ModuleKind.VCA_MIX -> {
                 val nv = if (doc.param(modId, 4) >= 0.5f) 0f else 1f
@@ -1589,7 +1897,21 @@ class RackSession(
                 val (short, med, full) = ParamFormat.statusTiers(m.label, m.kind, sub, doc.param(modId, sub))
                 setStatus(short, nowMs, med, full)
             }
-            TargetId.KIND_BTN -> setStatus("${m.label} BUTTON", nowMs, "${m.label} · ${m.kind.fullName}")
+            TargetId.KIND_BTN -> {
+                if (m.kind == ModuleKind.SEQ_8 && sub in 10..17) {
+                    val step = sub - 10
+                    val on = doc.param(modId, 10 + step) >= 0.5f
+                    setStatus("STEP ${step + 1} GATE ${if (on) "ON" else "OFF"}", nowMs, "STEP ${step + 1} GATE ${if (on) "ON" else "OFF"} · Press A to toggle")
+                } else {
+                    val choices = buttonChoicesFor(m.kind, sub)
+                    if (choices != null) {
+                        val cur = choices.third.getOrElse(doc.param(modId, choices.second).roundToInt()) { "" }
+                        setStatus("${m.label} $cur", nowMs, "${choices.first}: $cur · Hold A for list", "${choices.first}: $cur — Tap A to cycle or Hold A to pick")
+                    } else {
+                        setStatus("${m.label} BUTTON", nowMs, "${m.label} · ${m.kind.fullName}")
+                    }
+                }
+            }
             TargetId.KIND_JACK_IN, TargetId.KIND_JACK_OUT -> {
                 val isOut = TargetId.kind(id) == TargetId.KIND_JACK_OUT
                 val cable = doc.cables.lastOrNull {
@@ -1606,7 +1928,12 @@ class RackSession(
                 val (short, med, full) = ParamFormat.jackStatusTiers(m.label, m.kind, sub, isOut, peerSummary)
                 setStatus(short, nowMs, med, full)
             }
-            TargetId.KIND_SEQ_STEP -> setStatus("${m.label} ${ParamFormat.formatParam(m.kind, 2 + sub, doc.param(modId, 2 + sub))}", nowMs)
+            TargetId.KIND_SEQ_STEP -> {
+                val pStr = ParamFormat.formatParam(m.kind, 2 + sub, doc.param(modId, 2 + sub))
+                val gOn = doc.param(modId, 10 + sub) >= 0.5f
+                val gStr = if (gOn) "ON" else "OFF"
+                setStatus("${m.label} $pStr ($gStr)", nowMs, "$pStr (GATE $gStr) · B: Toggle Gate", "$pStr (GATE $gStr) — Hold A+Stick: Pitch · B or ↓+A: Gate")
+            }
             TargetId.KIND_KEY -> setStatus("${m.label} KEY", nowMs)
         }
     }

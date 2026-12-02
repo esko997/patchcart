@@ -51,6 +51,10 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private var r2Held: Boolean = false
     private var l2AxisHeld: Boolean = false
     private var r2AxisHeld: Boolean = false
+    private var bHeld: Boolean = false
+    private var bUsedAsNav: Boolean = false
+    private var aBtnPendingCycle: Boolean = false
+    private var aHoldFired: Boolean = false
     private var lastHatX: Int = 0
     private var lastHatY: Int = 0
 
@@ -58,6 +62,13 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private val r2Active: Boolean get() = r2Held || r2AxisHeld
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val aHoldTask = Runnable {
+        if (aBtnPendingCycle) {
+            aBtnPendingCycle = false
+            aHoldFired = session.onButtonAHold(SystemClock.uptimeMillis())
+            if (aHoldFired) refreshAll()
+        }
+    }
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -137,6 +148,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     }
 
     override fun onPause() {
+        mainHandler.removeCallbacks(aHoldTask)
         detachSecondaryDisplay()
         dsp.stopAudio()
         super.onPause()
@@ -230,6 +242,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_SHIFT_LEFT -> {
                 l2Held = down
+                session.l2ModifierHeld = fineHeld
                 session.setHelpHold(fineHeld && r2Active, now)
                 refreshAll()
                 return true
@@ -247,18 +260,57 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> {
-                if (down && event.repeatCount == 0) session.onButtonADown(now)
-                else if (up) session.onButtonAUp(now)
+                if (down && event.repeatCount == 0) {
+                    // If focused on a multi-choice button, defer quick-cycle until release so holding A (~300ms) opens Value Picker!
+                    val foc = session.activeViewport().focusTargetId
+                    val isMultiChoiceBtn = session.menuKind == MenuKind.NONE &&
+                        foc > 0 &&
+                        org.patchcart.core.TargetId.kind(foc) == org.patchcart.core.TargetId.KIND_BTN &&
+                        session.doc.moduleById(org.patchcart.core.TargetId.modId(foc))?.let {
+                            session.buttonChoicesFor(it.kind, org.patchcart.core.TargetId.subIdx(foc)) != null
+                        } == true
+                    if (isMultiChoiceBtn) {
+                        aBtnPendingCycle = true
+                        aHoldFired = false
+                        mainHandler.removeCallbacks(aHoldTask)
+                        mainHandler.postDelayed(aHoldTask, 300L)
+                    } else {
+                        aBtnPendingCycle = false
+                        aHoldFired = false
+                        session.onButtonADown(now)
+                    }
+                } else if (up) {
+                    mainHandler.removeCallbacks(aHoldTask)
+                    if (aBtnPendingCycle && !aHoldFired) {
+                        aBtnPendingCycle = false
+                        session.onButtonADown(now)
+                    }
+                    aBtnPendingCycle = false
+                    aHoldFired = false
+                    session.onButtonAUp(now)
+                }
                 refreshAll()
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ESCAPE -> {
                 if (down && event.repeatCount == 0) {
                     if (fineHeld && session.menuKind == MenuKind.NONE) {
+                        bHeld = false
                         session.openMenu(MenuKind.MODULE_EDIT, now)
+                    } else if (session.menuKind != MenuKind.NONE) {
+                        bHeld = false
+                        session.onButtonB(now)
                     } else {
+                        // Hold B + D-pad jumps module-to-module; quick tap B fires normal cancel/unplug/gate on release!
+                        bHeld = true
+                        bUsedAsNav = false
+                    }
+                } else if (up) {
+                    if (bHeld && !bUsedAsNav) {
                         session.onButtonB(now)
                     }
+                    bHeld = false
+                    bUsedAsNav = false
                 }
                 refreshAll()
                 return true
@@ -312,23 +364,35 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 return true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (down) session.onDpad(-1, 0, fineHeld, now)
+                if (down) routeDpad(-1, 0, now)
                 refreshAll(); return true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (down) session.onDpad(1, 0, fineHeld, now)
+                if (down) routeDpad(1, 0, now)
                 refreshAll(); return true
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
-                if (down) session.onDpad(0, -1, fineHeld, now)
+                if (down) routeDpad(0, -1, now)
                 refreshAll(); return true
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (down) session.onDpad(0, 1, fineHeld, now)
+                if (down) routeDpad(0, 1, now)
                 refreshAll(); return true
             }
         }
         return false
+    }
+
+    private fun routeDpad(dx: Int, dy: Int, now: Long) {
+        if (bHeld && session.menuKind == MenuKind.NONE && !session.heldAdjust) {
+            bUsedAsNav = true
+            session.jumpModuleSpatial(dx, dy, now)
+            return
+        }
+        if (fineHeld && session.menuKind == MenuKind.NONE && !session.heldAdjust) {
+            if (session.onL2ShortcutDpad(dx, dy, now)) return
+        }
+        session.onDpad(dx, dy, fineHeld, now)
     }
 
     private fun handleMotion(event: MotionEvent): Boolean {
@@ -343,6 +407,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         if (newL2 != l2AxisHeld || newR2 != r2AxisHeld) {
             l2AxisHeld = newL2
             r2AxisHeld = newR2
+            session.l2ModifierHeld = fineHeld
             session.setHelpHold(fineHeld && r2Active, now)
             handled = true
         }
@@ -360,7 +425,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         val dx = if (hatX > 0.5f) 1 else if (hatX < -0.5f) -1 else 0
         val dy = if (hatY > 0.5f) 1 else if (hatY < -0.5f) -1 else 0
         if (dx != lastHatX || dy != lastHatY) {
-            if (dx != 0 || dy != 0) session.onDpad(dx, dy, fineHeld, now)
+            if (dx != 0 || dy != 0) routeDpad(dx, dy, now)
             lastHatX = dx
             lastHatY = dy
             handled = true

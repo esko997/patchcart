@@ -70,6 +70,10 @@ class RackView(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Suppress Android's green/teal OS focus outline so ONLY our Cartridge active-screen gold border renders!
+            defaultFocusHighlightEnabled = false
+        }
         setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val cut = insets.displayCutout

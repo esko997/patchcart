@@ -306,5 +306,56 @@ class CoreTests {
         px.end()
         session.onThreeFingerHold(false, 180L)
         assertEquals(MenuKind.NONE, session.menuKind)
+
+        // v0.9.0 controller ergonomics: Hold-B module jump, Hold-A Value Picker, L2 chords, SEQ·8 gate buttons!
+        session.loadFactoryPreset(1, 200L) // ACID DRIFT (patched cables)
+        session.gamepadConnected = true
+        val firstMod = session.doc.cases[0].rows[0].moduleIds[0]
+        val secondMod = session.doc.cases[0].rows[0].moduleIds[1]
+        session.focusModuleById(0, firstMod, 205L)
+        assertEquals(firstMod, TargetId.modId(session.viewports[0].focusTargetId))
+        assertTrue(session.jumpModuleSpatial(+1, 0, 210L))
+        assertEquals(secondMod, TargetId.modId(session.viewports[0].focusTargetId))
+
+        // L2 + Up toggles Master Mute; L2 + Down opens Module Jump Finder
+        assertTrue(!session.masterMuted)
+        assertTrue(session.onL2ShortcutDpad(0, -1, 215L))
+        assertTrue("L2+Up should mute master audio", session.masterMuted)
+        session.onL2ShortcutDpad(0, -1, 216L) // unmute
+        assertTrue(session.onL2ShortcutDpad(0, +1, 220L))
+        assertEquals(MenuKind.MODULE_JUMP, session.menuKind)
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 220L)
+        painter.draw(px, displayIndex = 0, nowMs = 220L)
+        px.end()
+        session.executeMenuItem(0, 225L)
+        assertEquals(MenuKind.NONE, session.menuKind)
+
+        // L2 + Right follows cable from VCO·1 OUT -> VCF·1 IN, L2 + Left jumps back!
+        val vcoId = session.doc.modules.first { it.kind == ModuleKind.VCO_COMPLEX }.id
+        val vcfId = session.doc.modules.first { it.kind == ModuleKind.VCF_SVF }.id
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_JACK_OUT, vcoId, 0)
+        assertTrue(session.onL2ShortcutDpad(+1, 0, 230L))
+        assertEquals(vcfId, TargetId.modId(session.viewports[0].focusTargetId))
+        assertTrue(session.onL2ShortcutDpad(-1, 0, 235L))
+        assertEquals(vcoId, TargetId.modId(session.viewports[0].focusTargetId))
+
+        // Hold A on QNT·2 Scale button opens Value Picker with all 5 scales!
+        val qnt = session.doc.addModuleToRow(ModuleKind.A156_QUANT, 0, 0)
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_BTN, qnt.id, 0)
+        assertTrue(session.onButtonAHold(240L))
+        assertEquals(MenuKind.VALUE_PICKER, session.menuKind)
+        assertEquals(5, session.pickerOptions.size)
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 240L)
+        painter.draw(px, displayIndex = 0, nowMs = 240L)
+        px.end()
+        session.executeMenuItem(4, 245L) // DORIAN!
+        assertEquals(4.0f, session.doc.param(qnt.id, 0), 0.01f)
+
+        // SEQ·8 dedicated gate button toggles step gate directly!
+        val seq = session.doc.modules.first { it.kind == ModuleKind.SEQ_8 }
+        val beforeGate = session.doc.param(seq.id, 10)
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_BTN, seq.id, 10)
+        session.onButtonADown(250L)
+        assertTrue("SEQ·8 dedicated gate button toggled step 1 gate", session.doc.param(seq.id, 10) != beforeGate)
     }
 }
