@@ -170,8 +170,32 @@ class CoreTests {
             for (b in banned) assertTrue("Trademark '$b' leaked in preset $presetName", !presetName.uppercase().contains(b))
         }
 
-        // 2. Load IMPROV LIVE RIG, VECTOR ALIAS LAB & KRELL GARDEN presets
+        // 0. Default startup rig is restrained, completely unpatched (silent!), with 6 pre-bound macros
         val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        assertEquals("STUDIO STARTER", session.doc.name)
+        assertEquals(0, session.doc.cables.size)
+        assertTrue("Starter rig has pre-bound macros", session.doc.macros.all { it.bindings.isNotEmpty() })
+
+        // 1. Row & Skiff module movement (Up/Down rows + Move to Next Skiff)
+        val starterVco = session.doc.modules.first { it.kind == ModuleKind.VCO_COMPLEX }
+        val movedDownRow = session.doc.moveModuleRow(starterVco.id, +1)
+        assertEquals(1, movedDownRow)
+        assertTrue(session.doc.cases[0].rows[1].moduleIds.contains(starterVco.id))
+        val movedUpRow = session.doc.moveModuleRow(starterVco.id, -1)
+        assertEquals(0, movedUpRow)
+        val movedSkiff = session.doc.moveModuleToNextSkiff(starterVco.id)
+        assertTrue("Should move VCO·1 to Skiff B", movedSkiff != null && movedSkiff.first == 1)
+        assertTrue(session.doc.cases[1].rows[0].moduleIds.contains(starterVco.id))
+        // Move back to Skiff A for subsequent tests
+        session.doc.moveModuleToNextSkiff(starterVco.id)
+
+        // 2. Full 3-tier jack hints & explanations
+        val (jShort, jMed, jFull) = ParamFormat.jackStatusTiers("ENV·1", ModuleKind.ENV_FUNC, 1, isOut = true)
+        assertTrue(jShort.contains("EOC"))
+        assertTrue(jMed.contains("End of Cycle"))
+        assertTrue(jFull.contains("Krell"))
+
+        // 3. Load IMPROV LIVE RIG, VECTOR ALIAS LAB & KRELL GARDEN presets
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
         val improvIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "IMPROV LIVE RIG" }
@@ -181,7 +205,7 @@ class CoreTests {
         assertTrue("VECTOR ALIAS LAB preset exists", vectorIdx >= 0)
         assertTrue("KRELL GARDEN preset exists", krellIdx >= 0)
 
-        // 3. Auto-tune & Magnetic Detent Notches + Haptic Tick verification!
+        // 4. Auto-tune & Magnetic Detent Notches + Haptic Tick verification!
         var hapticTicks = 0
         var strongTicks = 0
         session.onHapticTick = { strong -> hapticTicks++; if (strong) strongTicks++ }
@@ -195,8 +219,8 @@ class CoreTests {
         // One-tap EDIT menu auto-tune back to C4 (0V = C4, A4=440 STD)
         session.menuTargetModId = vco.id
         session.menuKind = MenuKind.MODULE_EDIT
-        assertEquals(5, session.menuItemCount()) // Move L, Move R, Del + C4 + A440!
-        session.executeMenuItem(3, 60L) // TUNE -> C4!
+        assertEquals(8, session.menuItemCount()) // L, R, Up, Down, Skiff, Del + C4 + A440!
+        session.executeMenuItem(6, 60L) // TUNE -> C4!
         assertEquals(0.5000f, session.doc.param(vco.id, 0), 0.0005f)
         assertEquals(0.5000f, session.doc.param(vco.id, 1), 0.0005f)
 

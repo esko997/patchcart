@@ -776,6 +776,182 @@ object ParamFormat {
         return Triple(short, medium, full)
     }
 
+    /** Returns (Full Jack Name, concise explanation) for every jack across all 53 modules. */
+    fun jackMeta(kind: ModuleKind, portIdx: Int, isOut: Boolean): Pair<String, String> {
+        // Module-specific overrides where jack role is specialized
+        when (kind) {
+            ModuleKind.BUS_6 -> return if (isOut) {
+                "Bus Receive B${portIdx + 1}" to "receives summed signal from Bus channel ${portIdx + 1} across skiffs"
+            } else {
+                "Bus Send B${portIdx + 1}" to "sends signal onto shared Bus channel ${portIdx + 1} (zero latency)"
+            }
+            ModuleKind.ENV_FUNC -> if (isOut && portIdx == 1) return "End of Cycle" to "fires +10V trigger when fall finishes (Krell feedback!)"
+            ModuleKind.SLOP_2 -> if (isOut) when (portIdx) {
+                2 -> return "End of Rise 1" to "fires +10V trigger when Ch1 reaches peak"
+                3 -> return "End of Cycle 2" to "fires +10V trigger when Ch2 finishes fall"
+                5 -> return "Analog OR Max" to "outputs whichever slope voltage is higher"
+                6 -> return "Difference" to "outputs Ch1 minus Ch2 bipolar CV"
+            }
+            ModuleKind.JOY_AXIS -> if (isOut) when (portIdx) {
+                0 -> return "North Vector (+Y)" to "0..+10V strength as stick pushes UP"
+                1 -> return "South Vector (-Y)" to "0..+10V strength as stick pushes DOWN"
+                2 -> return "East Vector (+X)" to "0..+10V strength as stick pushes RIGHT"
+                3 -> return "West Vector (-X)" to "0..+10V strength as stick pushes LEFT"
+                4 -> return "Radial Vector" to "0..+10V distance from center to rim"
+                5 -> return "X Axis (±5V)" to "bipolar horizontal joystick CV"
+                6 -> return "Y Axis (±5V)" to "bipolar vertical joystick CV"
+            }
+            ModuleKind.PHS_VC -> if (isOut && portIdx == 1) return "All-Pass Out" to "100% phase-shifted audio or DC-coupled CV"
+            ModuleKind.SCOP_CRT -> return when {
+                !isOut && portIdx == 0 -> "Scope Ch A / X" to "green T-Y trace or X axis in Lissajous mode"
+                !isOut && portIdx == 1 -> "Scope Ch B / Y" to "pink T-Y trace or Y axis in Lissajous mode"
+                else -> "Buffered Thru" to "unmodified pass-through copy of input"
+            }
+            ModuleKind.TUN_1 -> if (isOut && portIdx == 1) return "Reference Sine" to "pure concert A4 (440 Hz) or C4 (261.6 Hz) calibration tone"
+            ModuleKind.CRSH_1 -> if (!isOut && portIdx == 1) return "External Sample Clock" to "triggers sample-rate decimation from another VCO/clock"
+            ModuleKind.COMP_RECT -> if (isOut) when (portIdx) {
+                0 -> return "Greater Than" to "+10V gate while In A is above threshold"
+                1 -> return "Less/Equal" to "+10V inverted gate while In A <= threshold"
+                2 -> return "Window Gate" to "+10V gate while In A is inside window around threshold"
+                3 -> return "Full Rectifier" to "outputs |A| (folds negative voltage positive)"
+                4 -> return "Half Rectifier" to "passes positive voltage only (clips below 0V)"
+            }
+            ModuleKind.BOOL_4 -> if (isOut) when (portIdx) {
+                0 -> return "Logic AND" to "+10V gate when both A and B exceed threshold"
+                1 -> return "Logic OR" to "+10V gate when either A or B exceeds threshold"
+                2 -> return "Logic XOR" to "+10V gate when A and B differ"
+                3 -> return "Analog Min" to "continuous lower voltage of A and B"
+                4 -> return "Analog Max" to "continuous higher voltage of A and B"
+                5 -> return "Analog Average" to "midpoint (A + B) / 2 voltage"
+            }
+            ModuleKind.PLL_SYNC -> if (isOut) when (portIdx) {
+                0 -> return "Tracked VCO" to "internal oscillator locked & multiplied to input"
+                1 -> return "Phase Comparator" to "raw XOR/PFD error signal (sync/ring harmonics)"
+                2 -> return "Sub-Octave /2" to "square wave one octave below PLL VCO"
+                3 -> return "Loop Filter CV" to "smoothed pitch-tracking control voltage"
+                4 -> return "Lock Gate" to "+10V gate while PLL is locked to input"
+            }
+            ModuleKind.NOIS_SH -> if (isOut) when (portIdx) {
+                0 -> return "White Noise" to "flat full-spectrum random audio/CV"
+                1 -> return "Pink Noise" to "warm -3dB/oct filtered noise"
+                2 -> return "Red Noise" to "deep bassy -6dB/oct Brownian rumble"
+                3 -> return "Metallic Noise" to "6 inharmonic square oscillators for hats/cymbals"
+                4 -> return "Sample & Hold A" to "latches In A (or white noise) on rising Clk A"
+                5 -> return "Track/Sample B" to "tracks while gate high, holds when low (or S&H)"
+            }
+            ModuleKind.FFB_4 -> if (isOut) when (portIdx) {
+                1 -> return "Odd Bands (1+3)" to "sum of 140Hz + 1.5kHz bands (stereo split)"
+                2 -> return "Even Bands (2+4)" to "sum of 480Hz + 4.2kHz bands (stereo split)"
+            }
+            ModuleKind.LFSR_REG -> if (isOut) when (portIdx) {
+                0 -> return "Stepped DAC CV" to "8-bit weighted stepped melody/noise (±5V)"
+                1, 2, 3 -> return "Register Bit Gate" to "+10V rhythmic gate tapped from shift register bit"
+                4 -> return "1-Bit Digital Noise" to "bipolar ±5V clocked shift-register bit stream"
+            }
+            ModuleKind.SW_MULT -> if (!isOut && portIdx >= 2) return "Toggle Gate ${portIdx - 1}" to "flips or gates channel ${portIdx - 1} switch"
+            ModuleKind.MIC_ENV -> when {
+                !isOut -> return "External Override" to "patch any signal here to use as envelope follower without mic"
+                portIdx == 0 -> return "Preamp Audio" to "gained mic or external audio (±5V)"
+                portIdx == 1 -> return "Envelope Follower" to "0..+10V CV tracking input loudness"
+                portIdx == 2 -> return "Extracted Gate" to "+10V trigger whenever loudness crosses threshold"
+            }
+            ModuleKind.BRST_1 -> if (isOut) when (portIdx) {
+                0 -> return "Burst Triggers" to "+10V ratcheting / bouncing-ball trigger pulses"
+                1 -> return "End of Burst" to "fires +10V trigger after final burst hit"
+                2 -> return "Burst Decay Env" to "0..+10V stepped decay ramp across the burst"
+            }
+            ModuleKind.SHFT_4 -> if (isOut) when (portIdx) {
+                in 0..3 -> return "Shift Stage ${portIdx + 1}" to "input CV delayed by ${portIdx + 1} clock pulse(s)"
+                4 -> return "Stage Average" to "average voltage across all 4 shift stages"
+            }
+            else -> {}
+        }
+
+        // General Eurorack jack dictionary by standardized short label
+        val name = jackName(kind, portIdx, isOut)
+        return when (name) {
+            "V/OCT" -> "1V/Oct Pitch" to if (isOut) "pitch CV (1V per octave, 0V = C4)" else "tracks 1 volt per octave (0V = C4)"
+            "MOD V/O" -> "Modulator 1V/Oct" to "independent modulator pitch (normals to carrier V/OCT)"
+            "FM", "EXT FM" -> "FM Input" to "frequency modulation input (±5V)"
+            "TZFM" -> "Thru-Zero FM" to "linear phase-reversing FM input (±5V)"
+            "SYNC" -> "Hard Sync" to "resets oscillator/LFO phase on rising edge"
+            "PWM" -> "Pulse Width CV" to "modulates square/pulse duty cycle"
+            "FOLD", "FLD CV", "FOLD CV" -> if (isOut) "Wavefolder Out" to "harmonically folded audio (±5V)" else "Wavefold CV" to "modulates wavefolding drive"
+            "TIMBRE" -> "Timbre Out" to "carrier oscillator through West Coast wavefolder (±5V)"
+            "CAR" -> "Carrier Sine" to "pure carrier sine output (±5V)"
+            "MOD" -> if (isOut) "Modulator Out" to "modulator oscillator output (±5V)" else "Time/Mod CV" to "modulates rise/fall speed or depth"
+            "RING" -> "Ring Mod Out" to "4-quadrant X×Y ring modulation (±5V)"
+            "OUT", "MAIN" -> "Audio/Signal Out" to "main module output (±5V)"
+            "SUB" -> "Sub-Octave Out" to "square wave one octave down (±5V)"
+            "SIN" -> "Sine Out" to "pure fundamental sine wave (±5V)"
+            "PLS" -> "Pulse Out" to "variable pulse/square wave (±5V)"
+            "LP" -> "Low-Pass Out" to "12dB low-pass filtered output"
+            "HP", "HP OUT" -> "High-Pass Out" to "high-pass filtered output"
+            "BP" -> "Band-Pass Out" to "resonant band-pass output"
+            "MORPH" -> "Morph Filter Out" to "continuous LP ↔ Notch ↔ HP output"
+            "IN", "IN 1", "IN 2", "IN 3", "IN 4", "IN A", "IN B", "IN X", "IN Y", "SIG IN" ->
+                "Signal Input" to "audio or CV input (±5V nominal)"
+            "IN L", "IN R" -> "Stereo Input" to "stereo audio input (R normals to L)"
+            "OUT L", "OUT R" -> "Stereo Output" to "left/right stereo output (±5V)"
+            "THRU", "THRU L", "THRU R" -> "Pass-Through" to "buffered copy of input signal"
+            "CV", "CV 1", "CV 2", "CV A", "CV B", "HP CV", "LP CV", "FREQ CV", "MORPH CV", "SHIFT CV", "SR CV", "TIME CV", "FDBK CV", "MIX CV", "RATE CV", "CNT CV", "FM CV", "X CV", "Y CV" ->
+                "Control Voltage In" to "modulates parameter from LFO, envelope, or sequencer"
+            "RES" -> "Resonance CV" to "modulates filter resonance/Q peak"
+            "ACCENT" -> if (isOut) "Accent Out" to "fires +10V when 2+ Euclidean tracks hit together" else "Accent CV" to "boosts filter cutoff, resonance & punch"
+            "GATE", "GAT" -> "Gate" to if (isOut) "+10V gate held high during note" else "holds envelope/circuit active while > +2V"
+            "TRIG", "TRG 1", "TRG 2", "TRG 3", "TRG 4", "RETRIG", "REC TRG" ->
+                "Trigger" to if (isOut) "+10V short trigger pulse" else "fires cycle on rising edge (> +2V)"
+            "CLK", "CLK IN", "CLK A", "CLK B" ->
+                "Clock" to if (isOut) "+10V clock pulse output" else "advances step or samples on rising edge"
+            "RST" -> "Reset Input" to "resets counter/pattern to step 1 on rising edge"
+            "ENV", "ENV 1", "ENV 2", "ENV 3", "ENV 4" -> "Envelope Out" to "0..+10V unipolar modulation contour"
+            "INV" -> "Inverted Out" to "polarity-inverted copy of output"
+            "MIX" -> "Summed Mix Out" to "combined output of all active channels"
+            "SUM" -> "Precision Sum Out" to "exact summed voltage of active inputs"
+            "DIFF" -> "Difference Out" to "Channel A minus Channel B"
+            "PITCH" -> "Pitch CV Out" to "1V/oct quantized note voltage (0V = C4)"
+            "Q1", "Q2" -> "Quantized Pitch" to "1V/oct CV snapped cleanly to active musical scale"
+            "CHG TRG" -> "Note Change Trig" to "fires +10V trigger whenever quantized note changes"
+            "/2", "/4", "/8" -> "Clock Divider $name" to "+10V clock divided by ${name.drop(1)}"
+            "LOGIC" -> "Logic Gate Out" to "+10V AND/XOR gate combination"
+            "CH A", "CH B" -> "Bernoulli Out" to "probabilistic trigger routed by PROB knob"
+            "COM IN", "COM OUT" -> "Common Switch I/O" to "shared bus routed sequentially across CH1..4"
+            "MULT IN" -> "Buffered Mult In" to "splits input identically to MULT 1..3 (normals to Out A)"
+            "MULT 1", "MULT 2", "MULT 3" -> "Buffered Mult Out" to "exact 1:1 copy of Mult input"
+            "PAD X", "PAD Y" -> "Touch Pad Axis" to "expressive modulation from XY touch pad"
+            "SLEW" -> "Slew Input" to "smooths incoming CV using Rise & Fall knobs"
+            "DATA" -> "Bit Inject In" to "flips shift register input bit when > +2V"
+            "NOISE" -> "White Noise Out" to "random full-spectrum ±5V audio/CV"
+            "S&H" -> "Sample & Hold Out" to "stepped random voltage updated each cycle"
+            "AUX 3", "AUX 4" -> "Aux Mix Input" to "extra mixer channel summed directly into MIX"
+            else -> name to (if (isOut) "module output jack" else "module input jack")
+        }
+    }
+
+    /** Formats a jack focus readout into (short, medium, full) tiers for dynamic footer display! */
+    fun jackStatusTiers(
+        modLabel: String,
+        kind: ModuleKind,
+        portIdx: Int,
+        isOut: Boolean,
+        peerSummary: String? = null,
+    ): Triple<String, String, String> {
+        val jName = jackName(kind, portIdx, isOut)
+        val (fullName, desc) = jackMeta(kind, portIdx, isOut)
+        val dir = if (isOut) "OUT" else "IN"
+        return if (peerSummary != null) {
+            val short = "$modLabel $jName $peerSummary"
+            val medium = "$modLabel $jName $peerSummary · $fullName"
+            val full = "$modLabel $jName $peerSummary · $fullName (B:UNPLUG)"
+            Triple(short, medium, full)
+        } else {
+            val short = "$modLabel $jName ($dir)"
+            val medium = "$jName ($dir) · $fullName"
+            val full = "$jName ($dir) · $fullName - $desc"
+            Triple(short, medium, full)
+        }
+    }
+
     private fun panStr(v: Float): String {
         val n = ((v - 0.5f) * 200f).roundToInt()
         return when {

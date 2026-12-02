@@ -104,7 +104,7 @@ class RackViewport(
 class RackSession(
     val dsp: DspBridge,
     val storage: PatchStorage = MemoryPatchStorage,
-    var doc: PatchDocument = PatchDocument.defaultFenixPatch(),
+    var doc: PatchDocument = PatchDocument.studioStarterUnpatchedPatch(),
 ) {
     val viewports = arrayOf(
         RackViewport(displayIndex = 0, caseIndex = 0),
@@ -808,7 +808,7 @@ class RackSession(
     fun menuItemCount(): Int = when (menuKind) {
         MenuKind.ADD_MODULE -> modulesInMenuCategory().size + 2 // + ADD ROW, + ADD CASE
         MenuKind.PATCHES -> 1 + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + Presets + 4 Load + 4 Save
-        MenuKind.MODULE_EDIT -> 3 + moduleEditTuneActions().size // Move L, Move R, Delete + Auto-Tune actions!
+        MenuKind.MODULE_EDIT -> 6 + moduleEditTuneActions().size // Left, Right, Up Row, Down Row, Next Skiff, Delete + Auto-Tune!
         MenuKind.INFO -> 6 // Theme, Haptics, Notches, Master Mute, Undo, Redo
         MenuKind.HELP, MenuKind.NONE -> 0
     }
@@ -864,6 +864,33 @@ class RackSession(
                     index == 1 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, +1); setStatus("MOVED $lbl RIGHT", nowMs) }
                     index == 2 -> {
                         pushUndoSnapshot()
+                        val dst = doc.moveModuleRow(mid, -1)
+                        setStatus(if (dst != null) "MOVED $lbl → ROW ${dst + 1}" else "$lbl ALREADY ON TOP ROW", nowMs)
+                    }
+                    index == 3 -> {
+                        pushUndoSnapshot()
+                        val dst = doc.moveModuleRow(mid, +1)
+                        if (dst != null) {
+                            vp.activeRowIndex = dst
+                            setStatus("MOVED $lbl → ROW ${dst + 1}", nowMs)
+                        }
+                    }
+                    index == 4 -> {
+                        pushUndoSnapshot()
+                        val moved = doc.moveModuleToNextSkiff(mid)
+                        if (moved != null) {
+                            val (dstCaseIdx, dstName) = moved
+                            vp.focusTargetId = -1
+                            if (!dualDisplayActive) {
+                                vp.caseIndex = dstCaseIdx
+                                vp.scrollX = 0; vp.scrollY = 0
+                            }
+                            menuKind = MenuKind.NONE
+                            setStatus("MOVED $lbl → $dstName", nowMs)
+                        }
+                    }
+                    index == 5 -> {
+                        pushUndoSnapshot()
                         if (doc.removeModuleById(mid)) {
                             dsp.syncFullPatch(doc)
                             vp.focusTargetId = -1
@@ -872,10 +899,9 @@ class RackSession(
                             setStatus("DELETED $lbl", nowMs)
                         }
                     }
-                    index - 3 in tuneActions.indices && m != null -> {
-                        val act = tuneActions[index - 3]
-                        if (m.kind == ModuleKind.CXO_DUAL && index - 3 == 2) {
-                            // Cycle CXO·1 modulator musical ratios: 1:1 -> 3:2 -> 2:1 -> 1:2
+                    index - 6 in tuneActions.indices && m != null -> {
+                        val act = tuneActions[index - 6]
+                        if (m.kind == ModuleKind.CXO_DUAL && index - 6 == 2) {
                             val ratios = floatArrayOf(0.5000f, 0.6170f, 0.7000f, 0.3000f)
                             val names = arrayOf("1:1 UNISON", "3:2 FIFTH", "2:1 +1 OCT", "1:2 -1 OCT")
                             val cur = doc.param(mid, 1)
@@ -1046,6 +1072,7 @@ class RackSession(
                 }
             }
             TargetId.KIND_JACK_IN, TargetId.KIND_JACK_OUT -> {
+                describeTarget(hit, nowMs)
                 if (vp.pendingJackId > 0) {
                     handleJackAction(vp, hit, nowMs)
                 } else {
@@ -1565,20 +1592,19 @@ class RackSession(
             TargetId.KIND_BTN -> setStatus("${m.label} BUTTON", nowMs, "${m.label} · ${m.kind.fullName}")
             TargetId.KIND_JACK_IN, TargetId.KIND_JACK_OUT -> {
                 val isOut = TargetId.kind(id) == TargetId.KIND_JACK_OUT
-                val jName = ParamFormat.jackName(m.kind, sub, isOut)
                 val cable = doc.cables.lastOrNull {
                     if (isOut) it.fromModule == modId && it.fromPort == sub
                     else it.toModule == modId && it.toPort == sub
                 }
-                if (cable != null) {
+                val peerSummary = if (cable != null) {
                     val peerMod = doc.moduleById(if (isOut) cable.toModule else cable.fromModule)
                     val peerPort = if (isOut) cable.toPort else cable.fromPort
                     val peerJack = if (peerMod != null) "${peerMod.label} ${ParamFormat.jackName(peerMod.kind, peerPort, !isOut)}" else "?"
                     val arrow = if (isOut) "→" else "←"
-                    setStatus("${m.label} $jName $arrow $peerJack (B:UNPLUG)", nowMs)
-                } else {
-                    setStatus("${m.label} $jName (${if (isOut) "OUT" else "IN"})", nowMs)
-                }
+                    "$arrow $peerJack"
+                } else null
+                val (short, med, full) = ParamFormat.jackStatusTiers(m.label, m.kind, sub, isOut, peerSummary)
+                setStatus(short, nowMs, med, full)
             }
             TargetId.KIND_SEQ_STEP -> setStatus("${m.label} ${ParamFormat.formatParam(m.kind, 2 + sub, doc.param(modId, 2 + sub))}", nowMs)
             TargetId.KIND_KEY -> setStatus("${m.label} KEY", nowMs)

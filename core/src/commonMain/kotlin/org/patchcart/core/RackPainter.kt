@@ -489,19 +489,24 @@ class RackPainter(val session: RackSession) {
             val actions = mutableListOf(
                 "← MOVE MODULE LEFT" to Cart.BONE,
                 "→ MOVE MODULE RIGHT" to Cart.BONE,
+                "↑ MOVE UP A ROW" to Cart.lane(6),
+                "↓ MOVE DOWN A ROW (+NEW ROW)" to Cart.lane(6),
+                "⇄ MOVE TO NEXT SKIFF / RACK" to Cart.GOLD,
                 "× DELETE MODULE & CABLES" to Cart.ERROR,
             )
             for (t in session.moduleEditTuneActions()) {
                 actions += (t.label to Cart.lane(0))
             }
-            for ((idx, pair) in actions.withIndex()) {
-                if (y + 16 > my + mh - 4) break
+            val visible = ((my + mh - 6 - y) / 15).coerceAtLeast(4)
+            val start = (session.menuCursor - visible / 2).coerceIn(0, (actions.size - visible).coerceAtLeast(0))
+            for (idx in start until minOf(actions.size, start + visible)) {
+                val pair = actions[idx]
                 val sel = idx == session.menuCursor
-                px.rect(mx + 12, y, mw - 24, 16, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 11, y - 1, mw - 22, 18, Cart.GOLD)
-                px.text(pair.first, mx + 18, y + 5, if (sel) Cart.WHITE else pair.second)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 12, y, mw - 24, 16)
-                y += 18
+                px.rect(mx + 10, y, mw - 20, 14, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 9, y - 1, mw - 18, 16, Cart.GOLD)
+                px.text(pair.first, mx + 16, y + 3, if (sel) Cart.WHITE else pair.second)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 14)
+                y += 15
             }
         } else if (session.menuKind == MenuKind.HELP) {
             val binds = if (session.gamepadConnected) arrayOf(

@@ -198,6 +198,53 @@ data class PatchDocument(
         return false
     }
 
+    /** Moves [modId] up (-1) or down (+1) one 3U row inside its current skiff (creating a new row if needed). */
+    fun moveModuleRow(modId: Int, deltaRow: Int): Int? {
+        if (deltaRow == 0) return null
+        for (c in cases) {
+            for (rIdx in c.rows.indices) {
+                val r = c.rows[rIdx]
+                val idx = r.moduleIds.indexOf(modId)
+                if (idx >= 0) {
+                    val dstRow = rIdx + deltaRow
+                    if (dstRow < 0) return null
+                    r.moduleIds.removeAt(idx)
+                    while (c.rows.size <= dstRow) c.rows += RackRow()
+                    val targetRow = c.rows[dstRow]
+                    targetRow.moduleIds.add(idx.coerceAtMost(targetRow.moduleIds.size), modId)
+                    // Clean up trailing empty rows beyond the target row
+                    while (c.rows.size > 1 && c.rows.last().moduleIds.isEmpty() && c.rows.lastIndex > dstRow) {
+                        c.rows.removeAt(c.rows.lastIndex)
+                    }
+                    return dstRow
+                }
+            }
+        }
+        return null
+    }
+
+    /** Moves [modId] to the next RackCase / Skiff (creating SKIFF 2 if only one exists). Returns destination name. */
+    fun moveModuleToNextSkiff(modId: Int): Pair<Int, String>? {
+        for (ci in cases.indices) {
+            val c = cases[ci]
+            for (r in c.rows) {
+                val idx = r.moduleIds.indexOf(modId)
+                if (idx >= 0) {
+                    if (cases.size < 2) {
+                        cases += RackCase(cases.size, "SKIFF ${cases.size + 1}")
+                    }
+                    val dstCaseIdx = (ci + 1) % cases.size
+                    r.moduleIds.removeAt(idx)
+                    val dstCase = cases[dstCaseIdx]
+                    if (dstCase.rows.isEmpty()) dstCase.rows += RackRow()
+                    dstCase.rows[0].moduleIds += modId
+                    return dstCaseIdx to dstCase.name
+                }
+            }
+        }
+        return null
+    }
+
     fun defaultParamsFor(kind: ModuleKind): MutableList<Float> = when (kind) {
         ModuleKind.VCO_COMPLEX -> mutableListOf(0.50f, 0.50f, 0.0f, 0.35f, 0.25f, 0.50f)
         ModuleKind.VCF_SVF     -> mutableListOf(0.56f, 0.48f, 0.62f, 0.0f, 0.25f)
@@ -269,6 +316,7 @@ data class PatchDocument(
         )
 
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
+            "STUDIO STARTER (UNPATCHED)" to ::studioStarterUnpatchedPatch,
             "ACID DRIFT" to ::defaultFenixPatch,
             "IMPROV LIVE RIG" to ::improvLiveRigPatch,
             "VECTOR ALIAS LAB" to ::vectorAliasLabPatch,
@@ -277,6 +325,45 @@ data class PatchDocument(
             "CLASSIC CV LAB" to ::doepferA100Patch,
             "CHAOS TAPE DRONE" to ::chaosTapeDronePatch,
         )
+
+        /**
+         * Default startup rig: restrained, classic 2-skiff starter system, completely UNPATCHED (silent on boot!)
+         * with 6 pre-bound MACR macros ready the moment you plug in your first cables.
+         */
+        fun studioStarterUnpatchedPatch(): PatchDocument {
+            val doc = PatchDocument(name = "STUDIO STARTER")
+            doc.cases += RackCase(0, "SKIFF A · VOICE+OUT", mutableListOf(RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · CV+SEQ", mutableListOf(RackRow()))
+
+            // Skiff A: Classic subtractive voice + stereo delay + CRT scope + Bus + Master Out
+            val vco  = doc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 0, "VCO·1").id
+            val vcf  = doc.addModuleToRow(ModuleKind.VCF_SVF,     0, 0, "VCF·1").id
+            val env  = doc.addModuleToRow(ModuleKind.ENV_ADSR,    0, 0, "ENV·2").id
+            val vca  = doc.addModuleToRow(ModuleKind.VCA_MIX,     0, 0, "VCA·2").id
+            val dly  = doc.addModuleToRow(ModuleKind.DLY_BBD,     0, 0, "DLY·1").id
+            doc.addModuleToRow(ModuleKind.SCOP_CRT,               0, 0, "SCOP·2")
+            doc.addModuleToRow(ModuleKind.BUS_6,                  0, 0, "BUS↔B")
+            doc.addModuleToRow(ModuleKind.OUT_MASTER,             0, 0, "OUT·M")
+
+            // Skiff B: Classic modular CV & sequencing bench (unpatched!)
+            val seq  = doc.addModuleToRow(ModuleKind.SEQ_8,       1, 0, "SEQ·8").id
+            doc.addModuleToRow(ModuleKind.CLK_LOGIC,              1, 0, "CLK·D")
+            doc.addModuleToRow(ModuleKind.LFO_NOISE,              1, 0, "LFO·1")
+            doc.addModuleToRow(ModuleKind.A156_QUANT,             1, 0, "QNT·2")
+            doc.addModuleToRow(ModuleKind.A170_SLEW,              1, 0, "SLW·2")
+            doc.addModuleToRow(ModuleKind.SW_MULT,                1, 0, "SM·4")
+            doc.addModuleToRow(ModuleKind.UTIL_ATTEN,             1, 0, "UTIL·1")
+            doc.addModuleToRow(ModuleKind.BUS_6,                  1, 0, "BUS↔A")
+
+            // Pre-bound macros so MACR is immediately useful once patched!
+            doc.macros[0].apply { name = "CUTOFF"; value = 0.56f; bindings += MacroBinding(vcf, 0, 0.08f, 0.96f) }
+            doc.macros[1].apply { name = "RESO";   value = 0.48f; bindings += MacroBinding(vcf, 1, 0.0f, 0.90f) }
+            doc.macros[2].apply { name = "FOLD";   value = 0.35f; bindings += MacroBinding(vco, 3, 0.0f, 0.95f) }
+            doc.macros[3].apply { name = "DECAY";  value = 0.38f; bindings += MacroBinding(env, 1, 0.05f, 0.85f); bindings += MacroBinding(env, 3, 0.05f, 0.85f) }
+            doc.macros[4].apply { name = "DELAY";  value = 0.34f; bindings += MacroBinding(dly, 2, 0.0f, 0.80f); bindings += MacroBinding(dly, 1, 0.10f, 0.80f) }
+            doc.macros[5].apply { name = "TEMPO";  value = 0.45f; bindings += MacroBinding(seq, 0, 0.10f, 0.90f) }
+            return doc
+        }
 
         /** Clean blank starter skiff with just BUS·6 and OUT·M so users can patch from scratch. */
         fun blankPatch(): PatchDocument {
