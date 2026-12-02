@@ -56,6 +56,16 @@ enum class ModuleType : int32_t {
     COMP_RECT   = 28, // COMP·1 Window Comparator + Rectifier
     POL_SCALE   = 29, // POL·2 Dual Scaler / Polarizer
     MIC_ENV     = 30, // MIC·1 Mic / Ext Input + Env Follower + Gate
+    MIX_4       = 31, // MIX·4 4-Ch Stereo Panning Mixer + Mutes
+    EUCL_4      = 32, // EUCL·4 Quad Euclidean Rhythm Generator
+    NOIS_SH     = 33, // NOIS·1 Multi-Color Noise + Dual S&H / T&H
+    XFAD_2      = 34, // XFAD·2 Dual CV Crossfader / Morph Switch
+    BOOL_4      = 35, // BOOL·4 Analog & Gate Logic (AND/OR/XOR/MIN/MAX/AVG)
+    FFB_4       = 36, // FFB·4 4-Band Resonant Fixed Filter Bank
+    VCF_JUNE    = 37, // JUN·6 Warm 24dB OTA Low-Pass + HPF + Stereo Chorus
+    VCF_SK20    = 38, // SK·20 Dual Sallen-Key HP+LP Diode Screamer
+    PLL_SYNC    = 39, // PLL·1 Analog Phase-Locked Loop (Audio & CV)
+    PHS_VC      = 40, // PHS·1 DC-Coupled VC Resonant Phaser (Audio & CV)
 };
 
 struct CableSpec {

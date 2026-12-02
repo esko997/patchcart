@@ -190,11 +190,12 @@ void VcfSvf::process(const ProcessContext& ctx) noexcept {
 // 3. ENV·1 — Dual Function / Slew Generator
 // ============================================================================
 EnvFunction::EnvFunction(int32_t id)
-    : Module(id, ModuleType::ENV_FUNC, /*in*/3, /*out*/2, /*params*/4) {
+    : Module(id, ModuleType::ENV_FUNC, /*in*/3, /*out*/2, /*params*/5) {
     setParam(0, 0.08f); // RISE
     setParam(1, 0.44f); // FALL
     setParam(2, 0.0f);  // LOOP
     setParam(3, 0.55f); // CURVE (0=lin..1=exp)
+    setParam(4, 0.0f);  // MANUAL_TRIG (incremented on UI PING tap for Krell kickstarts!)
     reset(48000.0f);
 }
 
@@ -202,6 +203,7 @@ void EnvFunction::reset(float /*sampleRate*/) noexcept {
     stage_ = Stage::IDLE;
     level_ = 0.0f;
     eocSamples_ = 0;
+    lastTrigPulse_ = getParam(4);
     trig_.reset();
 }
 
@@ -210,6 +212,12 @@ void EnvFunction::process(const ProcessContext& ctx) noexcept {
     const float fallParam = std::clamp(getParam(1), 0.0f, 1.0f);
     const bool loop       = getParam(2) >= 0.5f;
     const float curve     = std::clamp(getParam(3), 0.0f, 1.0f);
+    const float trigPulse = getParam(4);
+    bool manualTrig = false;
+    if (trigPulse != lastTrigPulse_) {
+        lastTrigPulse_ = trigPulse;
+        manualTrig = true;
+    }
 
     const float* inTrig = ctx.inputs[0];
     const float* inSlew = ctx.inputs[1];
@@ -237,6 +245,10 @@ void EnvFunction::process(const ProcessContext& ctx) noexcept {
             else                 level_ = std::max(target, level_ - fStep);
         } else {
             // Triggered / looping AR function generator
+            if (manualTrig) {
+                stage_ = Stage::RISE;
+                manualTrig = false;
+            }
             if (ctx.inputConnected[0] && trig_.process(inTrig[i])) {
                 stage_ = Stage::RISE;
             }
@@ -552,6 +564,16 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::COMP_RECT:   return std::make_unique<ComparatorRect>(id);
         case ModuleType::POL_SCALE:   return std::make_unique<DualPolarizer>(id);
         case ModuleType::MIC_ENV:     return std::make_unique<MicEnvFollower>(id);
+        case ModuleType::MIX_4:       return std::make_unique<StereoMixer4>(id);
+        case ModuleType::EUCL_4:      return std::make_unique<Euclidean4>(id);
+        case ModuleType::NOIS_SH:     return std::make_unique<NoiseSampleHold>(id);
+        case ModuleType::XFAD_2:      return std::make_unique<DualCrossfader>(id);
+        case ModuleType::BOOL_4:      return std::make_unique<BoolAnalogLogic>(id);
+        case ModuleType::FFB_4:       return std::make_unique<FixedFilterBank4>(id);
+        case ModuleType::VCF_JUNE:    return std::make_unique<VcfJune>(id);
+        case ModuleType::VCF_SK20:    return std::make_unique<VcfSk20>(id);
+        case ModuleType::PLL_SYNC:    return std::make_unique<PllSynth>(id);
+        case ModuleType::PHS_VC:      return std::make_unique<VcPhaser>(id);
     }
     return nullptr;
 }

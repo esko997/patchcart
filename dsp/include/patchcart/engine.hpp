@@ -96,6 +96,10 @@ public:
     void setRecordingDir(const std::string& dir) { recorder_.setOutputDirectory(dir); }
     std::string lastSavedWavPath() const { return recorder_.lastSavedPath(); }
 
+    // Lock-free clickless master mute (kills all output immediately with ~3ms ramp).
+    void setMasterMute(bool muted) noexcept { masterMuted_.store(muted, std::memory_order_relaxed); }
+    bool masterMuted() const noexcept { return masterMuted_.load(std::memory_order_relaxed); }
+
     // --- Real-time audio thread API (ZERO allocations, ZERO locks!) ---
     // Pushes normalized [-1.0, +1.0] mono mic samples into a lock-free SPSC ring (safe from input callback).
     void pushMicSamples(const float* monoSamples, int count) noexcept;
@@ -149,6 +153,10 @@ private:
 
     // Shared lock-free 24-bit stereo WAV tape recorder (used by REC·1)
     WavRecorder recorder_;
+
+    // Clickless master mute state
+    std::atomic<bool> masterMuted_{ false };
+    float muteGain_ = 1.0f;
 };
 
 } // namespace patchcart

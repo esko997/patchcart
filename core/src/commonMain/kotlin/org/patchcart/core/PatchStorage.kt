@@ -7,11 +7,16 @@ interface PatchStorage {
     fun saveSlot(slot: Int, json: String): Boolean
     fun loadSlot(slot: Int): String?
     fun slotExists(slot: Int): Boolean
+    fun saveTheme(name: String) {}
+    fun loadTheme(): String? = null
 }
 
 object MemoryPatchStorage : PatchStorage {
     private val map = HashMap<Int, String>()
+    private var savedTheme: String? = null
     override fun saveSlot(slot: Int, json: String): Boolean { map[slot] = json; return true }
     override fun loadSlot(slot: Int): String? = map[slot]
     override fun slotExists(slot: Int): Boolean = map.containsKey(slot)
+    override fun saveTheme(name: String) { savedTheme = name }
+    override fun loadTheme(): String? = savedTheme
 }

@@ -25,7 +25,7 @@ internal object ModulePaintersV2 {
             ModuleKind.COMP_RECT -> drawCompRect(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.POL_SCALE -> drawPolScale(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.MIC_ENV   -> drawMicEnv(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> ModulePaintersV3.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 

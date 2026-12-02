@@ -3,7 +3,9 @@ package org.patchcart.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.cartridgeui.Cart
 import org.cartridgeui.CartSurface
+import org.cartridgeui.CartTheme
 import org.cartridgeui.Px
 import kotlin.math.cos
 import kotlin.math.sin
@@ -156,10 +158,10 @@ class CoreTests {
     }
 
     @Test
-    fun all31ModulesBrandCleanCrtAndSteevioPerformanceSwitchboard() {
-        // 1. All 31 modules exist and contain no third-party trademarks in UI titles/names/presets
-        assertEquals(31, ModuleKind.entries.size)
-        val banned = listOf("DOEPFER", "BUCHLA", "FENIX", "A-151", "A-156", "A-170")
+    fun all41ModulesThemesMuteBlankPatchKrellAndHeaderNav() {
+        // 1. All 41 modules exist and contain zero third-party brand/artist trademarks
+        assertEquals(41, ModuleKind.entries.size)
+        val banned = listOf("DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "A-151", "A-156", "A-170")
         for (k in ModuleKind.entries) {
             val hay = "${k.title} ${k.fullName}".uppercase()
             for (b in banned) assertTrue("Trademark '$b' leaked in $hay", !hay.contains(b))
@@ -168,25 +170,34 @@ class CoreTests {
             for (b in banned) assertTrue("Trademark '$b' leaked in preset $presetName", !presetName.uppercase().contains(b))
         }
 
-        // 2. Load STEEVIO LIVE RIG preset, verify Switchboard pads, Macro control & Macro learn binding
+        // 2. Load IMPROV LIVE RIG & KRELL GARDEN presets, verify Switchboard pads, Macro control & Macro learn binding
         val session = RackSession(NullDspBridge, MemoryPatchStorage)
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
-        val steevioIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "STEEVIO LIVE RIG" }
-        assertTrue("STEEVIO LIVE RIG preset exists", steevioIdx >= 0)
-        session.loadFactoryPreset(steevioIdx, 100L)
+        val improvIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "IMPROV LIVE RIG" }
+        val krellIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "KRELL GARDEN" }
+        assertTrue("IMPROV LIVE RIG preset exists", improvIdx >= 0)
+        assertTrue("KRELL GARDEN preset exists", krellIdx >= 0)
 
-        val pads = session.collectPerfPads()
-        assertEquals(8, pads.size)
+        session.loadFactoryPreset(improvIdx, 100L)
+        assertEquals(8, session.collectPerfPads().size)
 
-        // Render Performance Switchboard across handheld & phone sizes
-        session.togglePerformMode(0, 110L)
-        assertEquals(ViewportMode.PERFORM, session.viewports[0].mode)
-        for ((w, h) in listOf(1920 to 1080, 1280 to 960, 1812 to 2176, 1440 to 3120)) {
-            px.begin(w, h, zoomOutSteps = 0, full = true, nowMs = 120L)
-            painter.draw(px, displayIndex = 0, nowMs = 120L)
-            px.end()
-            assertTrue("Perform mode should register pad + macro hits", session.viewports[0].hits.count >= 14)
+        // Render MACR deck across all 3 CartThemes (CARTRIDGE, DARK, LIGHT)
+        val origTheme = Cart.theme
+        try {
+            session.togglePerformMode(0, 110L)
+            assertEquals(ViewportMode.PERFORM, session.viewports[0].mode)
+            for (th in CartTheme.entries) {
+                Cart.theme = th
+                px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 120L)
+                painter.draw(px, displayIndex = 0, nowMs = 120L)
+                px.end()
+                assertTrue("MACR mode should register pad + macro + mute hits in $th", session.viewports[0].hits.count >= 14)
+            }
+            session.cycleTheme(125L)
+            assertEquals(Cart.theme.name, MemoryPatchStorage.loadTheme())
+        } finally {
+            Cart.theme = origTheme
         }
 
         // Turning Macro 0 ("TIMBRE") drives CXO·1 wavefolder smoothly
@@ -198,17 +209,37 @@ class CoreTests {
         session.bindMacroToDial(5, cxo.id, 4, 140L)
         assertTrue("Macro 5 now binds CXO symmetry", session.doc.macros[5].bindings.any { it.modId == cxo.id && it.paramIdx == 4 })
 
-        // SCOP·2 renders cleanly in both T-Y and X-Y Lissajous modes with populated CRT traces
+        // KRELL GARDEN preset loads & renders cleanly with CRT traces
+        session.loadFactoryPreset(krellIdx, 150L)
         for (i in 0 until 64) {
             session.telemetry.crtA[i] = sin(i * 0.2f).toFloat()
             session.telemetry.crtB[i] = cos(i * 0.3f).toFloat()
         }
         val scop = session.doc.modules.first { it.kind == ModuleKind.SCOP_CRT }
-        session.togglePerformMode(0, 150L) // back to RACK
         session.updateParam(scop.id, 2, 1.0f, 160L) // X-Y Lissajous mode!
         px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 160L)
         painter.draw(px, displayIndex = 0, nowMs = 160L)
         px.end()
+
+        // Blank patch + Undo
+        session.newBlankPatch(165L)
+        assertEquals("BLANK SKIFF", session.doc.name)
+        assertEquals(3, session.doc.modules.size)
+        session.undo(166L)
+        assertEquals("KRELL GARDEN", session.doc.name)
+
+        // Controller header chip activation (MACR, MUTE, INFO reachable via D-pad + A!)
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_MUTE)
+        session.onButtonADown(167L)
+        assertTrue("Pressing A on focused MUTE header chip should mute audio", session.masterMuted)
+        session.toggleMasterMute(168L)
+        assertTrue("Toggling mute restores live audio", !session.masterMuted)
+
+        // Dynamic 3-tier parameter descriptions
+        val (short, med, full) = ParamFormat.statusTiers("LFSR·1", ModuleKind.LFSR_REG, 1, 0.32f)
+        assertTrue(short.contains("PROB 32%"))
+        assertTrue(med.contains("Probability"))
+        assertTrue(full.length > med.length)
 
         // Touch-only 3-finger hold gesture shows Touch Gestures help sheet
         session.gamepadConnected = false

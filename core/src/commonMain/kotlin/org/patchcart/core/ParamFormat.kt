@@ -202,6 +202,74 @@ object ParamFormat {
                 4 -> if (v >= 0.5f) "MIC LIVE" else "MIC MUTE"
                 else -> pct
             }
+            ModuleKind.MIX_4 -> when (paramIdx) {
+                in 0..3 -> "CH${paramIdx + 1} $pct"
+                in 4..7 -> "PAN${paramIdx - 3} ${panStr(v)}"
+                in 8..11 -> "MUTE${paramIdx - 7} ${if (v >= 0.5f) "ON" else "OFF"}"
+                else -> pct
+            }
+            ModuleKind.EUCL_4 -> when (paramIdx) {
+                0 -> "BPM ${(40f + v * 180f).roundToInt()}"
+                1, 4, 7, 10 -> "CH${(paramIdx - 1) / 3 + 1} LEN ${1 + (v * 15f).roundToInt()}"
+                2, 5, 8, 11 -> "CH${(paramIdx - 2) / 3 + 1} HITS ${(v * 16f).roundToInt()}"
+                3, 6, 9, 12 -> "CH${(paramIdx - 3) / 3 + 1} ROT ${(v * 15f).roundToInt()}"
+                else -> pct
+            }
+            ModuleKind.NOIS_SH -> when (paramIdx) {
+                0 -> "RATE ${hzStr(0.25 * 160.0.pow(v.toDouble()))}"
+                1 -> "TUNE ${signedTenths((v - 0.5f) * 3f)} OCT"
+                2 -> "SLEW ${msStr(2.0 + v * v * 450.0)}"
+                3 -> if (v >= 0.5f) "CH B: T&H" else "CH B: S&H"
+                else -> pct
+            }
+            ModuleKind.XFAD_2 -> when (paramIdx) {
+                0 -> "MIX1 $pct"
+                1 -> "MIX2 $pct"
+                2 -> if (v >= 0.5f) "EQ-POWER" else "LINEAR"
+                else -> pct
+            }
+            ModuleKind.BOOL_4 -> "THR ${signedTenths(-2f + v * 7f)}V"
+            ModuleKind.FFB_4 -> when (paramIdx) {
+                0 -> "LOW $pct"; 1 -> "LMID $pct"; 2 -> "HMID $pct"; 3 -> "HIGH $pct"
+                4 -> "RES $pct"
+                5 -> "SHIFT ${signedTenths((v - 0.5f) * 3f)} OCT"
+                else -> pct
+            }
+            ModuleKind.VCF_JUNE -> when (paramIdx) {
+                0 -> "CUT ${hzStr(22.0 * 2.0.pow(v * 9.5))}"
+                1 -> "RES $pct"
+                2 -> "CV $pct"
+                3 -> "HPF ${arrayOf("OFF", "LOW", "MID", "HI")[v.roundToInt().coerceIn(0, 3)]}"
+                4 -> "CHR ${arrayOf("OFF", "I", "II")[v.roundToInt().coerceIn(0, 2)]}"
+                5 -> "DRIVE $pct"
+                else -> pct
+            }
+            ModuleKind.VCF_SK20 -> when (paramIdx) {
+                0 -> "HP ${hzStr(28.0 * 2.0.pow(v * 8.5))}"
+                1 -> "HP PK $pct"
+                2 -> "LP ${hzStr(35.0 * 2.0.pow(v * 8.8))}"
+                3 -> "LP PK $pct"
+                4 -> "CV $pct"
+                5 -> "DRIVE $pct"
+                else -> pct
+            }
+            ModuleKind.PLL_SYNC -> when (paramIdx) {
+                0 -> "LAG $pct"
+                1 -> "MULT ${1 + (v * 15f).roundToInt()}×"
+                2 -> "RANGE ${signedTenths((v - 0.5f) * 6f)} OCT"
+                3 -> if (v >= 0.5f) "COMP: PFD" else "COMP: XOR"
+                4 -> "WAVE ${arrayOf("SQR", "SAW", "TRI")[v.roundToInt().coerceIn(0, 2)]}"
+                else -> pct
+            }
+            ModuleKind.PHS_VC -> when (paramIdx) {
+                0 -> "FREQ ${hzStr(0.4 * 20000.0.pow(v.toDouble()))}"
+                1 -> "FDBK ${signedPct((v - 0.5f) * 184f)}"
+                2 -> "MIX $pct"
+                3 -> "${4 + v.roundToInt().coerceIn(0, 2) * 2} STAGES"
+                4 -> "LFO ${hzStr(0.04 * 2.0.pow(v * 8.0))}"
+                5 -> "DEPTH $pct"
+                else -> pct
+            }
             else -> pct
         }
     }
@@ -265,6 +333,301 @@ object ParamFormat {
                                   else arrayOf("IN A", "CV A", "IN B", "CV B").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.MIC_ENV     -> if (isOut) arrayOf("AUDIO", "ENV", "GATE").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("EXT IN").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MIX_4       -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN 1", "IN 2", "IN 3", "IN 4", "PAN1 CV", "PAN2 CV", "PAN3 CV", "PAN4 CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.EUCL_4      -> if (isOut) arrayOf("TRG 1", "TRG 2", "TRG 3", "TRG 4", "ACCENT").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK IN", "RST").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.NOIS_SH     -> if (isOut) arrayOf("WHITE", "PINK", "RED", "METAL", "S&H A", "T&H B").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK A", "IN A", "CLK B", "IN B").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.XFAD_2      -> if (isOut) arrayOf("OUT 1", "OUT 2").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("A1", "B1", "CV 1", "A2", "B2", "CV 2").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.BOOL_4      -> if (isOut) arrayOf("AND", "OR", "XOR", "MIN", "MAX", "AVG").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN A", "IN B").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FFB_4       -> if (isOut) arrayOf("MIX", "ODD", "EVEN").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN", "SHIFT CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VCF_JUNE    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN", "CV", "FM").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VCF_SK20    -> if (isOut) arrayOf("OUT", "HP OUT").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN", "HP CV", "LP CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.PLL_SYNC    -> if (isOut) arrayOf("VCO", "COMP", "SUB /2", "LPF CV", "LOCK").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("SIG IN", "FM CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.PHS_VC      -> if (isOut) arrayOf("OUT", "ALLPASS").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN", "FREQ CV").getOrElse(portIdx) { "I$portIdx" }
+    }
+
+    /** Returns (Full Parameter Name, concise help description) for discoverable footer readouts. */
+    fun paramMeta(kind: ModuleKind, paramIdx: Int): Pair<String, String> = when (kind) {
+        ModuleKind.VCO_COMPLEX -> when (paramIdx) {
+            0 -> "Pitch" to "base oscillator frequency (1V/oct)"
+            1 -> "Fine Tune" to "detune in semitones"
+            2 -> "Waveform" to "saw, triangle, or pulse core"
+            3 -> "Wavefold" to "harmonic folding drive"
+            4 -> "FM Depth" to "frequency modulation index"
+            5 -> "Pulse Width" to "duty cycle of pulse wave"
+            else -> "Param" to ""
+        }
+        ModuleKind.VCF_SVF -> when (paramIdx) {
+            0 -> "Cutoff" to "filter corner frequency"
+            1 -> "Resonance" to "peak emphasis & self-oscillation"
+            2 -> "Env Amount" to "CV modulation depth"
+            3 -> "Filter Mode" to "low-pass, band-pass, or high-pass"
+            4 -> "Drive" to "input saturation warmth"
+            else -> "Param" to ""
+        }
+        ModuleKind.ENV_FUNC -> when (paramIdx) {
+            0 -> "Rise Time" to "attack / upward slew speed"
+            1 -> "Fall Time" to "decay / downward slew speed"
+            2 -> "Cycle Mode" to "loop as LFO or trigger once"
+            3 -> "Curve" to "linear to exponential slope"
+            4 -> "Manual Ping" to "fires one cycle (great for Krell)"
+            else -> "Param" to ""
+        }
+        ModuleKind.LFO_NOISE -> when (paramIdx) {
+            0 -> "LFO Rate" to "modulation speed in Hz"
+            1 -> "Output Level" to "CV amplitude up to ±5V"
+            2 -> "LFO Shape" to "sine, tri, saw, square, or S&H"
+            else -> "Param" to ""
+        }
+        ModuleKind.SEQ_8 -> when (paramIdx) {
+            0 -> "Tempo" to "internal 16th-note clock BPM"
+            1 -> "Transport" to "run or stop sequence"
+            in 2..9 -> "Step Pitch" to "note offset from C4"
+            in 10..17 -> "Step Gate" to "enable or mute trigger"
+            else -> "Param" to ""
+        }
+        ModuleKind.OUT_MASTER -> "Master Level" to "final stereo output volume"
+        ModuleKind.VCA_MIX -> when (paramIdx) {
+            in 0..3 -> "Channel Level" to "VCA/aux gain into mix"
+            4 -> "Response" to "exponential or linear VCA curve"
+            else -> "Param" to ""
+        }
+        ModuleKind.DLY_BBD -> when (paramIdx) {
+            0 -> "Delay Time" to "echo spacing (15ms to 1.1s)"
+            1 -> "Feedback" to "repeat decay amount"
+            2 -> "Wet Mix" to "dry vs echoed signal"
+            3 -> "Tape Tone" to "darkens repeat highs"
+            4 -> "Stereo Spread" to "left/right echo offset"
+            else -> "Param" to ""
+        }
+        ModuleKind.KEYS_PAD -> when (paramIdx) {
+            3 -> "Glide" to "portamento slide between notes"
+            else -> "Keyboard" to "playable 1V/oct pitch & gate"
+        }
+        ModuleKind.VCO_TZFM -> when (paramIdx) {
+            0 -> "Pitch" to "carrier base frequency"
+            1 -> "Thru-Zero FM" to "linear phase-reversing FM depth"
+            2 -> "Waveform" to "sine, saw, or pulse carrier"
+            3 -> "Fine Tune" to "fine pitch offset"
+            else -> "Param" to ""
+        }
+        ModuleKind.VCF_LADDER -> when (paramIdx) {
+            0 -> "Cutoff" to "24dB ladder or phaser center"
+            1 -> "Resonance" to "feedback peak emphasis"
+            2 -> "CV Depth" to "cutoff modulation amount"
+            3 -> "Topology" to "24dB ladder or 4-stage phaser"
+            4 -> "Drive" to "transistor saturation"
+            else -> "Param" to ""
+        }
+        ModuleKind.ENV_ADSR -> when (paramIdx) {
+            0 -> "Attack" to "rise time to peak"
+            1 -> "Decay" to "fall time to sustain"
+            2 -> "Sustain" to "held level while gate is high"
+            3 -> "Release" to "fade time after gate off"
+            else -> "Param" to ""
+        }
+        ModuleKind.FOLD_RING -> when (paramIdx) {
+            0 -> "Fold Drive" to "multi-stage wavefolding depth"
+            1 -> "Symmetry" to "adds even harmonics bias"
+            2 -> "Ring Mix" to "4-quadrant X×Y ring modulation"
+            else -> "Param" to ""
+        }
+        ModuleKind.REV_SPRING -> when (paramIdx) {
+            0 -> "Decay" to "reverb tail length"
+            1 -> "Damping" to "high-frequency absorption"
+            2 -> "Wet Mix" to "dry vs reverberant blend"
+            3 -> "Tank Mode" to "metallic spring or lush space"
+            else -> "Param" to ""
+        }
+        ModuleKind.CLK_LOGIC -> when (paramIdx) {
+            0 -> "Master Clock" to "internal tempo in BPM"
+            1 -> "Probability" to "% chance pulse routes to CH1 vs CH2"
+            2 -> "Logic Gate" to "AND or XOR combination"
+            else -> "Param" to ""
+        }
+        ModuleKind.UTIL_ATTEN -> when (paramIdx) {
+            0, 2 -> "Attenuverter" to "scales & inverts CV (-100%..+100%)"
+            1, 3 -> "DC Offset" to "adds fixed voltage (-5V..+5V)"
+            else -> "Param" to ""
+        }
+        ModuleKind.A151_SWITCH -> "Switch Steps" to "cycles 2, 3, or 4 active routes"
+        ModuleKind.A156_QUANT -> when (paramIdx) {
+            0 -> "Musical Scale" to "snaps incoming CV to scale tones"
+            1 -> "Root Key" to "tonic note of active scale"
+            2 -> "Octave Shift" to "transposes output in ±1V steps"
+            else -> "Param" to ""
+        }
+        ModuleKind.A170_SLEW -> when (paramIdx) {
+            0 -> "Slew Time" to "symmetric glide/portamento speed"
+            1 -> "Rise Slew" to "upward smoothing time"
+            2 -> "Fall Slew" to "downward smoothing time"
+            else -> "Param" to ""
+        }
+        ModuleKind.ADD_PREC -> when (paramIdx) {
+            0 -> "Octave" to "exact ±1V octave transposition"
+            1 -> "Semitones" to "calibrated 1/12V transpose"
+            in 2..5 -> "Input Polarity" to "add (+) or subtract (-) input"
+            else -> "Param" to ""
+        }
+        ModuleKind.SW_MULT -> when (paramIdx) {
+            in 0..3 -> "Route Switch" to "mutes or opens signal branch"
+            4 -> "Switch Mode" to "toggle latch or hold momentary"
+            else -> "Param" to ""
+        }
+        ModuleKind.LFSR_REG -> when (paramIdx) {
+            0 -> "Clock Rate" to "slow generative CV to pitched noise"
+            1 -> "Probability" to "% chance feedback bit flips each step"
+            2 -> "Register Length" to "loop pattern size (4 to 16 bits)"
+            3 -> "Tap Matrix" to "XOR feedback polynomial preset"
+            4 -> "DAC Scale" to "stepped CV voltage range"
+            else -> "Param" to ""
+        }
+        ModuleKind.CXO_DUAL -> when (paramIdx) {
+            0 -> "Carrier Pitch" to "main oscillator frequency"
+            1 -> "Modulator Ratio" to "mod oscillator pitch offset"
+            2 -> "FM Index" to "thru-zero FM modulation depth"
+            3 -> "Timbre Fold" to "West Coast wavefolder harmonics"
+            4 -> "Symmetry" to "biases wavefolder for even overtones"
+            5 -> "Mod Range" to "audio-rate FM or slow LFO"
+            else -> "Param" to ""
+        }
+        ModuleKind.LPG_DUAL -> when (paramIdx) {
+            0, 3 -> "Gate Offset" to "resting openness without CV"
+            1, 4 -> "Vactrol Decay" to "organic photoresistor ring tail"
+            2, 5 -> "Gate Mode" to "low-pass, combo LPG, or VCA"
+            else -> "Param" to ""
+        }
+        ModuleKind.QAD_ENV -> when (paramIdx) {
+            0, 2, 4, 6 -> "Attack" to "envelope rise speed"
+            1, 3, 5, 7 -> "Decay" to "envelope fall tail"
+            8 -> "Cascade" to "chains EOC of each env to next"
+            9 -> "Cycle Loop" to "retriggers Ch1 after Ch4 finishes"
+            else -> "Param" to ""
+        }
+        ModuleKind.SCOP_CRT -> when (paramIdx) {
+            0 -> "Timebase" to "horizontal sweep decimation"
+            1 -> "Vertical Gain" to "trace zoom scale"
+            2 -> "Display Mode" to "dual T-Y waveform or X-Y Lissajous"
+            3 -> "Trigger Sync" to "locks trace on rising zero-cross"
+            else -> "Param" to ""
+        }
+        ModuleKind.COMP_RECT -> when (paramIdx) {
+            0 -> "Threshold" to "voltage trip point (-5V..+5V)"
+            1 -> "Window Width" to "gate range around threshold"
+            else -> "Param" to ""
+        }
+        ModuleKind.POL_SCALE -> when (paramIdx) {
+            0, 2 -> "Bipolar Gain" to "scales & inverts up to ±2×"
+            1, 3 -> "DC Offset" to "shifts voltage up to ±5V"
+            else -> "Param" to ""
+        }
+        ModuleKind.MIC_ENV -> when (paramIdx) {
+            0 -> "Preamp Gain" to "boosts mic or external input"
+            1 -> "Follower Attack" to "envelope transient response"
+            2 -> "Follower Release" to "envelope decay smoothness"
+            3 -> "Gate Threshold" to "level required to fire gate"
+            4 -> "Mic Live" to "enables live device microphone"
+            else -> "Param" to ""
+        }
+        ModuleKind.MIX_4 -> when (paramIdx) {
+            in 0..3 -> "Channel Level" to "fader gain into stereo bus"
+            in 4..7 -> "Stereo Pan" to "left-to-right placement"
+            in 8..11 -> "Channel Mute" to "silences channel cleanly"
+            else -> "Param" to ""
+        }
+        ModuleKind.EUCL_4 -> when (paramIdx) {
+            0 -> "Tempo" to "internal 16th-note clock BPM"
+            1, 4, 7, 10 -> "Pattern Steps" to "loop length (1 to 16 steps)"
+            2, 5, 8, 11 -> "Euclidean Hits" to "evenly spaced triggers in loop"
+            3, 6, 9, 12 -> "Rotation" to "shifts rhythm start phase"
+            else -> "Param" to ""
+        }
+        ModuleKind.NOIS_SH -> when (paramIdx) {
+            0 -> "Internal Rate" to "fallback S&H clock if unpatched"
+            1 -> "Metal Pitch" to "tunes 6-osc metallic cymbal noise"
+            2 -> "S&H Slew" to "glides stepped random voltages"
+            3 -> "Ch B Mode" to "sample-and-hold or track-and-hold"
+            else -> "Param" to ""
+        }
+        ModuleKind.XFAD_2 -> when (paramIdx) {
+            0, 1 -> "Crossfade" to "morphs smoothly from A to B"
+            2 -> "Fade Law" to "linear for CV or equal-power audio"
+            else -> "Param" to ""
+        }
+        ModuleKind.BOOL_4 -> "Logic Threshold" to "voltage trip point for AND/OR/XOR"
+        ModuleKind.FFB_4 -> when (paramIdx) {
+            0 -> "Low Band" to "140 Hz resonant band gain"
+            1 -> "Low-Mid Band" to "480 Hz resonant band gain"
+            2 -> "High-Mid Band" to "1.5 kHz resonant band gain"
+            3 -> "High Band" to "4.2 kHz resonant band gain"
+            4 -> "Band Q" to "resonator sharpness / ring"
+            5 -> "Spectral Shift" to "shifts all 4 bands together"
+            else -> "Param" to ""
+        }
+        ModuleKind.VCF_JUNE -> when (paramIdx) {
+            0 -> "Cutoff" to "warm 24dB OTA low-pass corner"
+            1 -> "Resonance" to "smooth self-oscillating peak"
+            2 -> "CV Amount" to "cutoff modulation depth"
+            3 -> "Static HPF" to "4-step bass rolloff switch"
+            4 -> "BBD Chorus" to "lush stereo triangle chorus I/II"
+            5 -> "Drive" to "OTA input warmth"
+            else -> "Param" to ""
+        }
+        ModuleKind.VCF_SK20 -> when (paramIdx) {
+            0 -> "HP Cutoff" to "resonant high-pass corner"
+            1 -> "HP Peak" to "diode-clipped high-pass scream"
+            2 -> "LP Cutoff" to "resonant low-pass corner"
+            3 -> "LP Peak" to "diode-clipped low-pass scream"
+            4 -> "CV Depth" to "modulation amount to cutoffs"
+            5 -> "Input Drive" to "pre-filter overdrive grit"
+            else -> "Param" to ""
+        }
+        ModuleKind.PLL_SYNC -> when (paramIdx) {
+            0 -> "Loop Lag" to "tracking slew (glitchy to smooth)"
+            1 -> "Multiplier" to "divides feedback for 1×..16× pitch"
+            2 -> "VCO Range" to "internal VCO center octave"
+            3 -> "Comparator" to "XOR ring-like or wide-lock PFD"
+            4 -> "VCO Wave" to "square, saw, or triangle output"
+            else -> "Param" to ""
+        }
+        ModuleKind.PHS_VC -> when (paramIdx) {
+            0 -> "Center Freq" to "all-pass corner (0.4Hz CV to 8kHz)"
+            1 -> "Feedback" to "bipolar notch/peak resonance"
+            2 -> "Phaser Mix" to "blend dry with phase-shifted wet"
+            3 -> "All-Pass Stages" to "4, 6, or 8 cascaded poles"
+            4 -> "Sweep LFO" to "internal modulation speed"
+            5 -> "LFO Depth" to "set 0% for pure external CV"
+            else -> "Param" to ""
+        }
+        else -> kind.title to kind.fullName
+    }
+
+    /** Formats a parameter readout into (short, medium, full) strings so the footer picks the richest fit! */
+    fun statusTiers(modLabel: String, kind: ModuleKind, paramIdx: Int, v: Float): Triple<String, String, String> {
+        val valStr = formatParam(kind, paramIdx, v)
+        val (fullName, desc) = paramMeta(kind, paramIdx)
+        val short = "$modLabel $valStr"
+        val medium = if (fullName.isNotEmpty()) "$valStr · $fullName" else short
+        val full = if (desc.isNotEmpty()) "$valStr · $fullName - $desc" else medium
+        return Triple(short, medium, full)
+    }
+
+    private fun panStr(v: Float): String {
+        val n = ((v - 0.5f) * 200f).roundToInt()
+        return when {
+            n in -4..4 -> "C"
+            n < 0 -> "L${-n}"
+            else -> "R$n"
+        }
     }
 
     private fun hzStr(hz: Double): String = when {

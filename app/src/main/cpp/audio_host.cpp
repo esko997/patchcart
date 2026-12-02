@@ -254,6 +254,10 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeStopMic(JNIEnv
     getHost().stopMicStream();
 }
 
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetMasterMute(JNIEnv*, jobject, jboolean muted) {
+    getHost().engine.setMasterMute(muted == JNI_TRUE);
+}
+
 JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeClearPatch(JNIEnv*, jobject) {
     getHost().engine.clearPatch();
 }

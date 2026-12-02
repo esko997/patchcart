@@ -43,6 +43,7 @@ private:
     Stage stage_ = Stage::IDLE;
     float level_ = 0.0f;
     int eocSamples_ = 0;
+    float lastTrigPulse_ = 0.0f;
     SchmittTrigger trig_;
 };
 
@@ -441,6 +442,148 @@ public:
 private:
     float env_ = 0.0f;
     bool gate_ = false;
+};
+
+// ============================================================================
+// Wave 3 Bread-and-Butter, Classic Filters, PLL & DC-Coupled Phaser (31..40)
+// ============================================================================
+
+// 31. MIX·4 — 4-Ch Stereo Panning Mixer + Mutes
+class StereoMixer4 final : public Module {
+public:
+    explicit StereoMixer4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    ParamSmoother lvlSm_[4];
+    float peaks_[4]{};
+};
+
+// 32. EUCL·4 — Quad Euclidean Rhythm Generator
+class Euclidean4 final : public Module {
+public:
+    explicit Euclidean4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    uint32_t stepCount_ = 0;
+    float phase_ = 0.0f;
+    int pulseLeft_[5]{};
+    SchmittTrigger clk_, rst_;
+};
+
+// 33. NOIS·1 — Multi-Color Noise + External-Clocked Dual S&H / Track & Hold
+class NoiseSampleHold final : public Module {
+public:
+    explicit NoiseSampleHold(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    uint32_t rng_[4]{ 0x243F6A88u, 0x85A308D3u, 0x13198A2Eu, 0x03707344u };
+    float p0_ = 0.0f, p1_ = 0.0f, p2_ = 0.0f;
+    float red_ = 0.0f;
+    float mPh_[6]{};
+    float clkPhase_ = 0.0f;
+    float shA_ = 0.0f, shASlew_ = 0.0f, shB_ = 0.0f;
+    SchmittTrigger clkA_, clkB_;
+    float nextWhite() noexcept;
+};
+
+// 34. XFAD·2 — Dual CV Crossfader / Morph Switch
+class DualCrossfader final : public Module {
+public:
+    explicit DualCrossfader(int32_t id);
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float lastPos_[2]{ 0.5f, 0.5f };
+};
+
+// 35. BOOL·4 — Analog & Gate Logic (AND/OR/XOR/MIN/MAX/AVG)
+class BoolAnalogLogic final : public Module {
+public:
+    explicit BoolAnalogLogic(int32_t id);
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float lastGates_[3]{};
+};
+
+// 36. FFB·4 — 4-Band Resonant Fixed Filter Bank
+class FixedFilterBank4 final : public Module {
+public:
+    explicit FixedFilterBank4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float ic1_[4]{};
+    float ic2_[4]{};
+    ParamSmoother gainSm_[4];
+};
+
+// 37. JUN·6 — Warm 24dB OTA Low-Pass + Static HPF + Stereo Chorus
+class VcfJune final : public Module {
+public:
+    explicit VcfJune(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    static constexpr int CH_LEN = 2048;
+    float s_[4]{};
+    float hpPrevIn_ = 0.0f, hpPrevOut_ = 0.0f;
+    std::vector<float> chBuf_;
+    int chWrite_ = 0;
+    float chPhase_ = 0.0f;
+    ParamSmoother cutSm_, resSm_;
+};
+
+// 38. SK·20 — Dual Sallen-Key HP + LP Diode-Clipped Screamer
+class VcfSk20 final : public Module {
+public:
+    explicit VcfSk20(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float hp1_ = 0.0f, hp2_ = 0.0f;
+    float lp1_ = 0.0f, lp2_ = 0.0f;
+    ParamSmoother hpSm_, lpSm_;
+};
+
+// 39. PLL·1 — Analog Phase-Locked Loop (4046-style Audio & CV Synth)
+class PllSynth final : public Module {
+public:
+    explicit PllSynth(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float vcoPhase_ = 0.0f;
+    int divCount_ = 0;
+    bool fbSq_ = false;
+    bool inSq_ = false;
+    int pfdState_ = 0; // -1, 0, +1
+    float lpfCv_ = 0.0f;
+    float errAvg_ = 0.0f;
+    bool locked_ = false;
+    bool subSq_ = false;
+    SchmittTrigger inEdge_, fbEdge_;
+};
+
+// 40. PHS·1 — DC-Coupled 4/6/8-Stage VC Resonant Phaser (Audio & CV!)
+class VcPhaser final : public Module {
+public:
+    explicit VcPhaser(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float x1_[8]{};
+    float y1_[8]{};
+    float fb_ = 0.0f;
+    float lfoPhase_ = 0.0f;
+    ParamSmoother freqSm_, fbSm_;
 };
 
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);

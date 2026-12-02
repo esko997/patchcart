@@ -50,6 +50,7 @@ interface DspBridge {
     fun readTelemetry(out: TelemetryFrame)
     fun readDiagnostics(out: AudioDiagnostics) {}
     fun setMicEnabled(enabled: Boolean) {}
+    fun setMasterMute(muted: Boolean) {}
 }
 
 /** No-op bridge for headless UI/layout tests on JVM. */

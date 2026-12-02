@@ -18,6 +18,9 @@ class NativeDsp : DspBridge {
     override fun setMicEnabled(enabled: Boolean) {
         if (enabled) nativeStartMic() else nativeStopMic()
     }
+    override fun setMasterMute(muted: Boolean) {
+        nativeSetMasterMute(muted)
+    }
     fun setRecordingDir(path: String) {
         recordDirPath = path
         nativeSetRecordDir(path)
@@ -95,6 +98,7 @@ class NativeDsp : DspBridge {
     private external fun nativeStop()
     private external fun nativeStartMic(): Boolean
     private external fun nativeStopMic()
+    private external fun nativeSetMasterMute(muted: Boolean)
     private external fun nativeClearPatch()
     private external fun nativeAddModule(typeOrd: Int, reqId: Int): Int
     private external fun nativeSetParam(modId: Int, paramIdx: Int, value: Float)

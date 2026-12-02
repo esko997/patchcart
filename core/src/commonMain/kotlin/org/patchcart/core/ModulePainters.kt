@@ -127,7 +127,8 @@ internal object ModulePainters {
         val lvlH = (rp.session.telemetry.auxVal(m.id, 0).coerceIn(0f, 1f) * (dh - 8)).roundToInt()
         if (lvlH > 0) px.rect(dx + dw - 6, dy + dh - 4 - lvlH, 3, lvlH, Cart.GOLD)
 
-        rp.drawBtn(px, vp, m.id, 0, x + 10, y + 47, w - 20, 12, if (loop) "LOOP:ON" else "ONE-SHT", loop, Cart.lane(2))
+        rp.drawBtn(px, vp, m.id, 0, x + 6,  y + 47, 36, 12, if (loop) "LOOP" else "1-SH", loop, Cart.lane(2))
+        rp.drawBtn(px, vp, m.id, 1, x + 44, y + 47, 28, 12, "PING", false, Cart.GOLD)
         rp.drawDial(px, vp, m.id, 0, "RISE", x + w / 2, y + 80, 10, Cart.lane(2), nowMs)
         rp.drawDial(px, vp, m.id, 1, "FALL", x + w / 2, y + 122, 10, Cart.lane(2), nowMs)
 

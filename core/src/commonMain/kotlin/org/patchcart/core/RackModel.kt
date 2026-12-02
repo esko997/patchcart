@@ -15,7 +15,7 @@ enum class ModuleCategory(val label: String) {
     CV("CV"),
 }
 
-/** All 31 PatchCart modules matching C++20 `patchcart::ModuleType` ordinals 1:1. */
+/** All 41 PatchCart modules matching C++20 `patchcart::ModuleType` ordinals 1:1. */
 @Serializable
 enum class ModuleKind(
     val nativeId: Int,
@@ -30,7 +30,7 @@ enum class ModuleKind(
 ) {
     VCO_COMPLEX(0,  "VCO·1",  "Complex Analog VCO",      ModuleCategory.OSC,    92,  0, 4, 3, 6),
     VCF_SVF(1,      "VCF·1",  "ZDF State-Var Filter",    ModuleCategory.FILTER, 88,  1, 4, 3, 5),
-    ENV_FUNC(2,     "ENV·1",  "Dual Function / Slew",    ModuleCategory.ENV,    78,  2, 3, 2, 4),
+    ENV_FUNC(2,     "ENV·1",  "Dual Function / Slew",    ModuleCategory.ENV,    78,  2, 3, 2, 5),
     LFO_NOISE(3,    "LFO·1",  "Dual LFO + Noise / S&H",  ModuleCategory.MOD,    82,  4, 2, 4, 3),
     SEQ_8(4,        "SEQ·8",  "8-Step Sequencer",        ModuleCategory.SEQ,    148, 3, 2, 3, 18),
     BUS_6(5,        "BUS·6",  "6-Ch Inter-Display Bus",  ModuleCategory.MOD,    58,  6, 6, 6, 0),
@@ -58,13 +58,22 @@ enum class ModuleKind(
     SCOP_CRT(27,    "SCOP·2", "Dual-Trace + XY CRT",     ModuleCategory.PLAY,   134, 6, 2, 2, 4),
     COMP_RECT(28,   "COMP·1", "Window Comp + Rectifier", ModuleCategory.CV,     84,  7, 2, 5, 2),
     POL_SCALE(29,   "POL·2",  "Dual Scaler / Polarizer", ModuleCategory.CV,     88,  7, 4, 4, 4),
-    MIC_ENV(30,     "MIC·1",  "Mic + Env Follower/Gate", ModuleCategory.PLAY,   90,  2, 1, 3, 5);
+    MIC_ENV(30,     "MIC·1",  "Mic + Env Follower/Gate", ModuleCategory.PLAY,   90,  2, 1, 3, 5),
+    MIX_4(31,       "MIX·4",  "4-Ch Stereo Pan Mixer",   ModuleCategory.PLAY,   116, 0, 8, 2, 12),
+    EUCL_4(32,      "EUCL·4", "Quad Euclidean Rhythm",   ModuleCategory.SEQ,    122, 3, 2, 5, 13),
+    NOIS_SH(33,     "NOIS·1", "Color Noise + Dual S&H",  ModuleCategory.MOD,    96,  4, 4, 6, 4),
+    XFAD_2(34,      "XFAD·2", "Dual CV Crossfader",      ModuleCategory.CV,     84,  6, 6, 2, 3),
+    BOOL_4(35,      "BOOL·4", "Analog & Gate Logic",     ModuleCategory.CV,     82,  3, 2, 6, 1),
+    FFB_4(36,       "FFB·4",  "4-Band Fixed Filter",     ModuleCategory.FILTER, 108, 5, 2, 3, 6),
+    VCF_JUNE(37,    "JUN·6",  "June 6 Warm OTA Filter",  ModuleCategory.FILTER, 96,  1, 3, 2, 6),
+    VCF_SK20(38,    "SK·20",  "Key-20 Dual HP/LP Filt",  ModuleCategory.FILTER, 96,  2, 3, 2, 6),
+    PLL_SYNC(39,    "PLL·1",  "Analog Phase-Lock Loop",  ModuleCategory.OSC,    96,  6, 2, 5, 5),
+    PHS_VC(40,      "PHS·1",  "DC-Coupled VC Phaser",    ModuleCategory.FX,     94,  5, 2, 2, 6);
 
     fun accentColor(): Int = when (this) {
-        OUT_MASTER -> Cart.GOLD
-        REC_WAV, MIC_ENV -> Cart.ERROR
-        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE -> Cart.BONE
-        SW_MULT -> Cart.GOLD
+        OUT_MASTER, SW_MULT -> Cart.GOLD
+        REC_WAV, MIC_ENV, VCF_SK20 -> Cart.ERROR
+        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4 -> Cart.BONE
         else -> Cart.lane(accentLane)
     }
 }
@@ -180,7 +189,7 @@ data class PatchDocument(
     fun defaultParamsFor(kind: ModuleKind): MutableList<Float> = when (kind) {
         ModuleKind.VCO_COMPLEX -> mutableListOf(0.42f, 0.50f, 0.0f, 0.35f, 0.25f, 0.50f)
         ModuleKind.VCF_SVF     -> mutableListOf(0.56f, 0.48f, 0.62f, 0.0f, 0.25f)
-        ModuleKind.ENV_FUNC    -> mutableListOf(0.08f, 0.44f, 0.0f, 0.55f)
+        ModuleKind.ENV_FUNC    -> mutableListOf(0.08f, 0.44f, 0.0f, 0.55f, 0.0f)
         ModuleKind.LFO_NOISE   -> mutableListOf(0.34f, 0.55f, 0.0f)
         ModuleKind.SEQ_8       -> mutableListOf(
             0.45f, 1.0f,
@@ -213,6 +222,16 @@ data class PatchDocument(
         ModuleKind.COMP_RECT   -> mutableListOf(0.50f, 0.25f)
         ModuleKind.POL_SCALE   -> mutableListOf(0.75f, 0.50f, 0.25f, 0.50f)
         ModuleKind.MIC_ENV     -> mutableListOf(0.45f, 0.15f, 0.35f, 0.25f, 0.0f)
+        ModuleKind.MIX_4       -> mutableListOf(0.75f, 0.75f, 0.75f, 0.75f, 0.50f, 0.50f, 0.50f, 0.50f, 0.0f, 0.0f, 0.0f, 0.0f)
+        ModuleKind.EUCL_4      -> mutableListOf(0.45f, 1.0f, 0.25f, 0.0f, 1.0f, 0.31f, 0.12f, 0.73f, 0.42f, 0.0f, 0.47f, 0.38f, 0.20f)
+        ModuleKind.NOIS_SH     -> mutableListOf(0.35f, 0.50f, 0.0f, 1.0f)
+        ModuleKind.XFAD_2      -> mutableListOf(0.50f, 0.50f, 0.0f)
+        ModuleKind.BOOL_4      -> mutableListOf(0.45f)
+        ModuleKind.FFB_4       -> mutableListOf(0.70f, 0.80f, 0.75f, 0.65f, 0.55f, 0.50f)
+        ModuleKind.VCF_JUNE    -> mutableListOf(0.62f, 0.38f, 0.55f, 0.0f, 1.0f, 0.25f)
+        ModuleKind.VCF_SK20    -> mutableListOf(0.12f, 0.35f, 0.65f, 0.60f, 0.55f, 0.45f)
+        ModuleKind.PLL_SYNC    -> mutableListOf(0.45f, 0.0f, 0.50f, 1.0f, 0.0f)
+        ModuleKind.PHS_VC      -> mutableListOf(0.45f, 0.72f, 0.55f, 1.0f, 0.28f, 0.35f)
     }
 
     companion object {
@@ -227,11 +246,23 @@ data class PatchDocument(
 
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
             "ACID DRIFT" to ::defaultFenixPatch,
-            "STEEVIO LIVE RIG" to ::steevioLiveRigPatch,
+            "IMPROV LIVE RIG" to ::improvLiveRigPatch,
+            "KRELL GARDEN" to ::krellGardenPatch,
             "WEST COAST PLUCK" to ::westCoastBuchlaPatch,
             "CLASSIC CV LAB" to ::doepferA100Patch,
             "CHAOS TAPE DRONE" to ::chaosTapeDronePatch,
         )
+
+        /** Clean blank starter skiff with just BUS·6 and OUT·M so users can patch from scratch. */
+        fun blankPatch(): PatchDocument {
+            val doc = PatchDocument(name = "BLANK SKIFF")
+            doc.cases += RackCase(0, "SKIFF A", mutableListOf(RackRow()))
+            doc.cases += RackCase(1, "SKIFF B", mutableListOf(RackRow()))
+            doc.addModuleToRow(ModuleKind.BUS_6, 0, 0, "BUS↔B")
+            doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0, "OUT·M")
+            doc.addModuleToRow(ModuleKind.BUS_6, 1, 0, "BUS↔A")
+            return doc
+        }
 
         private fun wire(doc: PatchDocument, fm: Int, fp: Int, tm: Int, tp: Int, lane: Int) {
             doc.cables += PatchCable(doc.nextCableId++, fm, fp, tm, tp, lane)
@@ -415,9 +446,9 @@ data class PatchDocument(
             return doc
         }
 
-        /** Preset 5: Steevio Live Rig — interconnected subsystems routed via SM·4 Switched Mults + Macros + CRT Scope. */
-        fun steevioLiveRigPatch(): PatchDocument {
-            val doc = PatchDocument(name = "STEEVIO LIVE RIG")
+        /** Preset 2: Improv Live Rig — interconnected subsystems routed via SM·4 Switched Mults + Macros + CRT Scope. */
+        fun improvLiveRigPatch(): PatchDocument {
+            val doc = PatchDocument(name = "IMPROV LIVE RIG")
             doc.cases += RackCase(0, "SKIFF A · VOICES+CRT", mutableListOf(RackRow()))
             doc.cases += RackCase(1, "SKIFF B · SYSTEMS+SM4", mutableListOf(RackRow(), RackRow()))
 
@@ -500,6 +531,69 @@ data class PatchDocument(
             doc.macros[3].apply { name = "MUTATE";  value = 0.12f; bindings += MacroBinding(lfsr, 1, 0.0f, 0.65f) }
             doc.macros[4].apply { name = "DELAY";   value = 0.34f; bindings += MacroBinding(dly, 2, 0.0f, 0.80f); bindings += MacroBinding(dly, 1, 0.15f, 0.82f) }
             doc.macros[5].apply { name = "SPACE";   value = 0.38f; bindings += MacroBinding(rev, 2, 0.05f, 0.85f) }
+            return doc
+        }
+
+        /** Preset 3: Krell Garden — self-generating feedback patch (ENV EOC -> NOIS S&H -> Pitch, Filter, Rise/Fall + Retrig!). */
+        fun krellGardenPatch(): PatchDocument {
+            val doc = PatchDocument(name = "KRELL GARDEN")
+            doc.cases += RackCase(0, "SKIFF A · KRELL VOICE", mutableListOf(RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · SELF-GEN CV", mutableListOf(RackRow()))
+
+            val cxo  = doc.addModuleToRow(ModuleKind.CXO_DUAL,  0, 0, "CXO·1").id
+            val jun  = doc.addModuleToRow(ModuleKind.VCF_JUNE,  0, 0, "JUN·6").id
+            val lpg  = doc.addModuleToRow(ModuleKind.LPG_DUAL,  0, 0, "LPG·2").id
+            val scop = doc.addModuleToRow(ModuleKind.SCOP_CRT,  0, 0, "SCOP·2").id
+            val rev  = doc.addModuleToRow(ModuleKind.REV_SPRING,0, 0, "REV·1").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,     0, 0, "BUS↔B").id
+            val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER,0, 0, "OUT·M").id
+
+            val env  = doc.addModuleToRow(ModuleKind.ENV_FUNC,  1, 0, "ENV·1").id
+            val nois = doc.addModuleToRow(ModuleKind.NOIS_SH,   1, 0, "NOIS·1").id
+            val qnt  = doc.addModuleToRow(ModuleKind.A156_QUANT,1, 0, "QNT·2").id
+            val phs  = doc.addModuleToRow(ModuleKind.PHS_VC,    1, 0, "PHS·1").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,     1, 0, "BUS↔A").id
+
+            // Kickstart ENV·1 cleanly on load via param 4 + self-retrigger via EOC -> TRIG!
+            doc.setParam(env, 0, 0.16f)
+            doc.setParam(env, 1, 0.38f)
+            doc.setParam(env, 2, 0.0f)
+            doc.setParam(env, 4, 1.0f) // triggers first cycle immediately!
+            doc.setParam(qnt, 0, 3.0f) // Minor pentatonic
+            doc.setParam(phs, 0, 0.12f) // Slow CV-rate all-pass phase shift!
+            doc.setParam(jun, 4, 2.0f) // Chorus II stereo sheen
+            doc.setParam(rev, 3, 1.0f) // Space reverb
+            doc.setParam(rev, 2, 0.45f)
+
+            wire(doc, env,  1, nois, 0, 2) // EOC -> NOIS CLK_A (samples fresh random voltage each note!)
+            wire(doc, env,  1, env,  0, 3) // EOC -> ENV TRIG (1-block safe Krell feedback loop!)
+            wire(doc, nois, 4, qnt,  0, 4) // S&H A -> Quantizer pitch
+            wire(doc, nois, 5, env,  2, 4) // T&H B -> Modulates ENV rise/fall duration!
+            wire(doc, nois, 4, phs,  0, 5) // S&H A -> DC-coupled CV Phaser!
+            wire(doc, qnt,  0, busB, 0, 1) // Pitch -> B1
+            wire(doc, env,  0, busB, 1, 2) // Env -> B2
+            wire(doc, phs,  1, busB, 2, 5) // Phase-shifted CV -> B3
+
+            wire(doc, busA, 0, cxo,  0, 1) // B1 -> CXO Pitch
+            wire(doc, busA, 2, cxo,  3, 5) // B3 -> CXO Wavefold CV
+            wire(doc, cxo,  0, jun,  0, 0) // CXO -> June 6 Filter + Chorus
+            wire(doc, busA, 1, jun,  1, 2) // B2 -> June 6 Cutoff CV
+            wire(doc, jun,  0, lpg,  0, 1)
+            wire(doc, jun,  1, lpg,  2, 1)
+            wire(doc, busA, 1, lpg,  1, 2) // B2 -> Dual LPG strike
+            wire(doc, lpg,  0, scop, 0, 6)
+            wire(doc, lpg,  1, scop, 1, 0)
+            wire(doc, scop, 0, rev,  0, 5)
+            wire(doc, scop, 1, rev,  1, 5)
+            wire(doc, rev,  0, outM, 0, 5)
+            wire(doc, rev,  1, outM, 1, 5)
+
+            doc.macros[0].apply { name = "RISE";   value = 0.16f; bindings += MacroBinding(env, 0, 0.02f, 0.65f) }
+            doc.macros[1].apply { name = "FALL";   value = 0.38f; bindings += MacroBinding(env, 1, 0.08f, 0.85f) }
+            doc.macros[2].apply { name = "CUTOFF"; value = 0.62f; bindings += MacroBinding(jun, 0, 0.15f, 0.92f) }
+            doc.macros[3].apply { name = "FOLD";   value = 0.30f; bindings += MacroBinding(cxo, 3, 0.0f, 0.90f) }
+            doc.macros[4].apply { name = "CV PHS"; value = 0.12f; bindings += MacroBinding(phs, 0, 0.02f, 0.55f) }
+            doc.macros[5].apply { name = "SPACE";  value = 0.45f; bindings += MacroBinding(rev, 2, 0.05f, 0.85f) }
             return doc
         }
     }

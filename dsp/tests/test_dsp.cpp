@@ -308,5 +308,98 @@ int main() {
                   << " CRT_A/B active\n";
     }
 
+    // 7. Wave 3 modules (31..40) + Krell self-feedback patch + Master Mute kill switch!
+    {
+        // 7a. Classic Krell self-generating feedback loop (ENV EOC -> NOIS S&H -> VCO + ENV MOD + ENV TRIG!)
+        Engine eng(SR);
+        int32_t env  = eng.addModule(ModuleType::ENV_FUNC);
+        int32_t nois = eng.addModule(ModuleType::NOIS_SH);
+        int32_t vco  = eng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t jun  = eng.addModule(ModuleType::VCF_JUNE);
+        int32_t vca  = eng.addModule(ModuleType::VCA_MIX);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        eng.setParam(env, 0, 0.08f); // fast rise
+        eng.setParam(env, 1, 0.25f); // crisp fall
+        eng.setParam(env, 2, 0.0f);  // ONE-SHOT (driven purely by EOC -> TRIG feedback!)
+        eng.addCable(env,  1, nois, 0); // EOC -> NOIS CLK_A
+        eng.addCable(env,  1, env,  0); // EOC -> ENV TRIG (self-retriggering 1-block feedback!)
+        eng.addCable(nois, 4, vco,  0); // S&H A -> VCO pitch
+        eng.addCable(nois, 4, env,  2); // S&H A -> ENV Rise/Fall time mod!
+        eng.addCable(vco,  0, jun,  0); // VCO -> JUN·6
+        eng.addCable(env,  0, jun,  1); // ENV -> JUN·6 CV
+        eng.addCable(jun,  0, vca,  0);
+        eng.addCable(env,  0, vca,  1);
+        eng.addCable(vca,  2, out,  0);
+        eng.commit();
+
+        // Kickstart via manual TRIG pulse param 4!
+        eng.setParam(env, 4, 1.0f);
+        std::vector<float> buf(48000 * 2, 0.0f);
+        eng.render(buf.data(), 48000);
+        double lateEnergy = 0.0;
+        for (int i = 24000 * 2; i < 48000 * 2; ++i) {
+            if (!std::isfinite(buf[i])) return fail("Krell feedback loop produced NaN/Inf");
+            lateEnergy += buf[i] * buf[i];
+        }
+        if (lateEnergy < 0.5) return fail("Krell EOC->TRIG feedback loop stalled");
+        std::cout << "[PASS] Krell self-retriggering feedback patch (ENV EOC -> S&H + TRIG): alive & bounded\n";
+
+        // Test clickless Master Mute kill switch!
+        eng.setMasterMute(true);
+        std::vector<float> muteBuf(1024 * 2, 0.0f);
+        eng.render(muteBuf.data(), 1024);
+        double tailEnergy = 0.0;
+        for (int i = 512 * 2; i < 1024 * 2; ++i) tailEnergy += muteBuf[i] * muteBuf[i];
+        if (tailEnergy > 1e-6) return fail("Master Mute failed to silence output");
+        std::cout << "[PASS] Clickless Master Mute silenced output cleanly\n";
+    }
+    {
+        // 7b. All 10 Wave 3 modules (31..40) patched together (incl. DC-coupled CV Phaser & PLL!)
+        Engine eng(SR);
+        int32_t eucl = eng.addModule(ModuleType::EUCL_4);
+        int32_t nois = eng.addModule(ModuleType::NOIS_SH);
+        int32_t b4   = eng.addModule(ModuleType::BOOL_4);
+        int32_t xfad = eng.addModule(ModuleType::XFAD_2);
+        int32_t ffb  = eng.addModule(ModuleType::FFB_4);
+        int32_t jun  = eng.addModule(ModuleType::VCF_JUNE);
+        int32_t sk20 = eng.addModule(ModuleType::VCF_SK20);
+        int32_t pll  = eng.addModule(ModuleType::PLL_SYNC);
+        int32_t phs  = eng.addModule(ModuleType::PHS_VC);
+        int32_t mix  = eng.addModule(ModuleType::MIX_4);
+        int32_t vco  = eng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t lfo  = eng.addModule(ModuleType::LFO_NOISE);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        eng.addCable(eucl, 0, b4,   0); // EUCL T1 -> BOOL A
+        eng.addCable(eucl, 1, b4,   1); // EUCL T2 -> BOOL B
+        eng.addCable(b4,   2, nois, 0); // XOR -> S&H CLK
+        eng.addCable(vco,  0, pll,  0); // VCO -> PLL tracking!
+        eng.addCable(pll,  0, sk20, 0); // PLL VCO -> SK·20 screamer
+        eng.addCable(nois, 3, ffb,  0); // Metallic noise -> FFB·4
+        eng.addCable(lfo,  0, phs,  0); // LFO CV -> DC-coupled PHS·1!
+        eng.addCable(phs,  1, jun,  1); // Phase-shifted CV -> JUN·6 cutoff CV!
+        eng.addCable(vco,  0, jun,  0); // VCO -> JUN·6
+        eng.addCable(jun,  0, xfad, 0); // JUN·6 -> XFAD A1
+        eng.addCable(sk20, 0, xfad, 1); // SK·20 -> XFAD B1
+        eng.addCable(xfad, 0, mix,  0); // XFAD -> MIX Ch1
+        eng.addCable(ffb,  0, mix,  1); // FFB -> MIX Ch2
+        eng.addCable(jun,  1, mix,  2); // JUN Chorus R -> MIX Ch3
+        eng.addCable(mix,  0, out,  0);
+        eng.addCable(mix,  1, out,  1);
+        eng.commit();
+
+        std::vector<float> buf(24000 * 2, 0.0f);
+        eng.render(buf.data(), 24000);
+        double energy = 0.0;
+        for (float s : buf) {
+            if (!std::isfinite(s)) return fail("Wave 3 10-module patch produced NaN/Inf");
+            energy += s * s;
+        }
+        if (std::sqrt(energy / buf.size()) < 0.05) return fail("Wave 3 10-module patch silent");
+        std::cout << "[PASS] All 10 Wave 3 modules (31..40) verified: RMS="
+                  << std::sqrt(energy / buf.size()) << "\n";
+    }
+
     return 0;
 }

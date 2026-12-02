@@ -2,6 +2,8 @@ package org.patchcart.core
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.cartridgeui.Cart
+import org.cartridgeui.CartTheme
 import org.cartridgeui.HitMap
 import kotlin.math.PI
 import kotlin.math.hypot
@@ -49,6 +51,7 @@ object TargetId {
     const val HDR_MOD_TITLE = 110 // modId holds the target module ID!
     const val HDR_PERF = 111
     const val HDR_CANCEL_BIND = 112
+    const val HDR_MUTE = 113
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Performance Switchboard virtual module IDs
@@ -127,8 +130,10 @@ class RackSession(
     var menuCursor: Int = 0
     var menuTargetModId: Int = -1
 
-    // Stage 3 Steevio Performance Switchboard macro learn state & Mic permission callback
+    // Stage 3 Improv Macro Switchboard learn state, Master Mute & Mic permission callback
     var macroLearnIdx: Int = -1
+    var masterMuted: Boolean = false
+        private set
     var onMicRequested: ((wantLive: Boolean) -> Unit)? = null
 
     val diagnostics = AudioDiagnostics()
@@ -136,6 +141,10 @@ class RackSession(
     private val redoStack = ArrayDeque<String>(24)
 
     var statusMessage: String = "PATCH READY"
+        private set
+    var statusMedium: String = "PATCH READY"
+        private set
+    var statusFull: String = "PATCH READY"
         private set
     var statusTimeMs: Long = 0L
         private set
@@ -173,12 +182,45 @@ class RackSession(
     private var lastStickAngle = 0.0
 
     init {
+        storage.loadTheme()?.let { Cart.theme = CartTheme.byNameOrDefault(it) }
         dsp.syncFullPatch(doc)
     }
 
-    fun setStatus(msg: String, nowMs: Long) {
+    fun setStatus(msg: String, nowMs: Long, medium: String = msg, full: String = medium) {
         statusMessage = msg.uppercase()
+        statusMedium = medium
+        statusFull = full
         statusTimeMs = nowMs
+    }
+
+    fun toggleMasterMute(nowMs: Long) {
+        masterMuted = !masterMuted
+        dsp.setMasterMute(masterMuted)
+        setStatus(
+            if (masterMuted) "AUDIO MUTED" else "AUDIO LIVE",
+            nowMs,
+            if (masterMuted) "MASTER MUTE ON · All sound silenced" else "MASTER MUTE OFF · Output restored",
+        )
+    }
+
+    fun cycleTheme(nowMs: Long) {
+        Cart.theme = Cart.theme.next()
+        storage.saveTheme(Cart.theme.name)
+        setStatus("THEME: ${Cart.theme.displayName}", nowMs)
+    }
+
+    fun panRackHorizontal(deltaPx: Int, nowMs: Long) {
+        if (menuKind == MenuKind.ADD_MODULE) {
+            val n = ModuleCategory.entries.size
+            menuCategory = (menuCategory + (if (deltaPx > 0) 1 else -1) + n) % n
+            menuCursor = 0
+            return
+        }
+        val vp = activeViewport()
+        if (vp.mode != ViewportMode.RACK) return
+        val before = vp.scrollX
+        vp.scrollX = (vp.scrollX + deltaPx).coerceIn(0, vp.maxScrollX)
+        if (vp.scrollX != before) setStatus("PAN RACK (${vp.scrollX}px)", nowMs)
     }
 
     fun markFlash(modId: Int, paramIdx: Int, nowMs: Long) {
@@ -236,6 +278,10 @@ class RackSession(
     }
 
     fun toggleOverviewOnSecondary(nowMs: Long) {
+        if (!dualDisplayActive) {
+            togglePerformMode(0, nowMs)
+            return
+        }
         val vp = viewports[1]
         vp.mode = when (vp.mode) {
             ViewportMode.RACK -> ViewportMode.PERFORM
@@ -243,7 +289,8 @@ class RackSession(
             ViewportMode.OVERVIEW -> ViewportMode.RACK
         }
         vp.focusTargetId = -1
-        setStatus("BOTTOM: ${vp.mode.name}", nowMs)
+        val lbl = if (vp.mode == ViewportMode.PERFORM) "MACR" else vp.mode.name
+        setStatus("BOTTOM: $lbl", nowMs)
     }
 
     fun togglePerformMode(displayIndex: Int, nowMs: Long) {
@@ -251,10 +298,10 @@ class RackSession(
         vp.mode = if (vp.mode == ViewportMode.PERFORM) ViewportMode.RACK else ViewportMode.PERFORM
         vp.focusTargetId = -1
         if (vp.mode == ViewportMode.PERFORM) macroLearnIdx = -1
-        setStatus(if (vp.mode == ViewportMode.PERFORM) "PERFORMANCE SWITCHBOARD" else "RACK VIEW", nowMs)
+        setStatus(if (vp.mode == ViewportMode.PERFORM) "MACRO SWITCHBOARD" else "RACK VIEW", nowMs)
     }
 
-    /** Collects up to 8 live switchboard pads from SM·4 Switched Mults + transport/live toggles. */
+    /** Collects up to 8 live switchboard pads from SM·4 Switched Mults + MIX·4 Mutes + transport/live toggles. */
     fun collectPerfPads(): List<PerfPadBinding> {
         val pads = mutableListOf<PerfPadBinding>()
         for (m in doc.modules) {
@@ -263,6 +310,14 @@ class RackSession(
                 for (ch in 0..3) {
                     if (pads.size >= 8) break
                     pads += PerfPadBinding(m.id, ch, m.label, "CH${ch + 1}", ch, mom)
+                }
+            }
+        }
+        for (m in doc.modules) {
+            if (m.kind == ModuleKind.MIX_4) {
+                for (ch in 0..3) {
+                    if (pads.size >= 8) break
+                    pads += PerfPadBinding(m.id, 8 + ch, m.label, "MUTE${ch + 1}", ch, false)
                 }
             }
         }
@@ -433,6 +488,14 @@ class RackSession(
         setStatus("REDO (${redoStack.size} LEFT)", nowMs)
     }
 
+    fun newBlankPatch(nowMs: Long) {
+        pushUndoSnapshot()
+        doc = PatchDocument.blankPatch()
+        resetViewportsAndSync()
+        menuKind = MenuKind.NONE
+        setStatus("NEW BLANK SKIFF", nowMs, "NEW BLANK SKIFF · Tap +MOD to add modules")
+    }
+
     fun loadFactoryPreset(index: Int, nowMs: Long) {
         val preset = PatchDocument.FACTORY_PRESETS.getOrNull(index) ?: return
         pushUndoSnapshot()
@@ -451,7 +514,7 @@ class RackSession(
     fun loadUserSlot(slot: Int, nowMs: Long) {
         val raw = storage.loadSlot(slot)
         if (raw == null) {
-            setStatus("SLOT ${slot + 1} IS EMPTY", nowMs)
+            setStatus("SLOT ${slot + 1} EMPTY", nowMs, "SLOT ${slot + 1} EMPTY · Use SAVE TO SLOT below")
             return
         }
         loadJson(raw, nowMs)
@@ -635,6 +698,7 @@ class RackSession(
                 setStatus("NOTE +$sub ST", nowMs)
             }
             TargetId.KIND_JACK_IN, TargetId.KIND_JACK_OUT -> handleJackAction(vp, id, nowMs)
+            TargetId.KIND_HEADER -> invokeHeaderAction(vp, modId, sub, nowMs)
         }
     }
 
@@ -680,9 +744,9 @@ class RackSession(
 
     fun menuItemCount(): Int = when (menuKind) {
         MenuKind.ADD_MODULE -> modulesInMenuCategory().size + 2 // + ADD ROW, + ADD CASE
-        MenuKind.PATCHES -> PatchDocument.FACTORY_PRESETS.size + 8 // 4 Load slots + 4 Save slots
+        MenuKind.PATCHES -> 1 + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + Presets + 4 Load + 4 Save
         MenuKind.MODULE_EDIT -> 3 // Move Left, Move Right, Delete
-        MenuKind.INFO -> 2 // Undo, Redo
+        MenuKind.INFO -> 4 // Theme, Master Mute, Undo, Redo
         MenuKind.HELP, MenuKind.NONE -> 0
     }
 
@@ -721,9 +785,10 @@ class RackSession(
             MenuKind.PATCHES -> {
                 val nFact = PatchDocument.FACTORY_PRESETS.size
                 when {
-                    index in 0 until nFact -> loadFactoryPreset(index, nowMs)
-                    index in nFact until nFact + 4 -> loadUserSlot(index - nFact, nowMs)
-                    index in nFact + 4 until nFact + 8 -> saveUserSlot(index - nFact - 4, nowMs)
+                    index == 0 -> newBlankPatch(nowMs)
+                    index in 1..nFact -> loadFactoryPreset(index - 1, nowMs)
+                    index in (nFact + 1)..(nFact + 4) -> loadUserSlot(index - nFact - 1, nowMs)
+                    index in (nFact + 5)..(nFact + 8) -> saveUserSlot(index - nFact - 5, nowMs)
                 }
             }
             MenuKind.MODULE_EDIT -> {
@@ -746,8 +811,10 @@ class RackSession(
             }
             MenuKind.INFO -> {
                 when (index) {
-                    0 -> { menuKind = MenuKind.NONE; undo(nowMs) }
-                    1 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                    0 -> cycleTheme(nowMs)
+                    1 -> toggleMasterMute(nowMs)
+                    2 -> { menuKind = MenuKind.NONE; undo(nowMs) }
+                    3 -> { menuKind = MenuKind.NONE; redo(nowMs) }
                 }
             }
             MenuKind.HELP, MenuKind.NONE -> {}
@@ -804,34 +871,7 @@ class RackSession(
         val sub = TargetId.subIdx(hit)
 
         if (kind == TargetId.KIND_HEADER) {
-            when {
-                sub == TargetId.HDR_ADD -> openMenu(MenuKind.ADD_MODULE, nowMs)
-                sub == TargetId.HDR_PATCH -> openMenu(MenuKind.PATCHES, nowMs)
-                sub == TargetId.HDR_EDIT -> openMenu(MenuKind.MODULE_EDIT, nowMs)
-                sub == TargetId.HDR_ZOOM -> cycleZoom(activeDisplay, nowMs)
-                sub == TargetId.HDR_HELP -> openMenu(MenuKind.HELP, nowMs)
-                sub == TargetId.HDR_INFO -> openMenu(MenuKind.INFO, nowMs)
-                sub == TargetId.HDR_CABLES -> cycleCables(nowMs)
-                sub == TargetId.HDR_UNDO -> undo(nowMs)
-                sub == TargetId.HDR_REDO -> redo(nowMs)
-                sub == TargetId.HDR_NEXT_SKIFF -> switchDisplayOrCase(nowMs)
-                sub == TargetId.HDR_PERF -> togglePerformMode(activeDisplay, nowMs)
-                sub == TargetId.HDR_CANCEL_BIND -> {
-                    macroLearnIdx = -1
-                    setStatus("MACRO BIND CANCELLED", nowMs)
-                }
-                sub == TargetId.HDR_MOD_TITLE && modId > 0 -> {
-                    // Tapping title focuses module; long-press opens EDIT directly
-                    vp.focusTargetId = TargetId.pack(TargetId.KIND_DIAL, modId, 0)
-                    setStatus("${doc.moduleById(modId)?.label ?: "MOD"} · HOLD TITLE TO EDIT", nowMs)
-                }
-                sub >= TargetId.HDR_TAB_BASE -> {
-                    val ci = (sub - TargetId.HDR_TAB_BASE).coerceIn(0, doc.cases.lastIndex)
-                    vp.caseIndex = ci; vp.scrollX = 0; vp.scrollY = 0
-                    vp.focusTargetId = -1; vp.pendingJackId = -1
-                    setStatus("VIEW: ${doc.cases[ci].name}", nowMs)
-                }
-            }
+            invokeHeaderAction(vp, modId, sub, nowMs)
             return
         }
 
@@ -1033,13 +1073,47 @@ class RackSession(
 
     // ---- Patch Mutations & Module Buttons ----------------------------------
 
+    private fun invokeHeaderAction(vp: RackViewport, modId: Int, sub: Int, nowMs: Long) {
+        when {
+            sub == TargetId.HDR_ADD -> openMenu(MenuKind.ADD_MODULE, nowMs)
+            sub == TargetId.HDR_PATCH -> openMenu(MenuKind.PATCHES, nowMs)
+            sub == TargetId.HDR_EDIT -> openMenu(MenuKind.MODULE_EDIT, nowMs)
+            sub == TargetId.HDR_ZOOM -> cycleZoom(activeDisplay, nowMs)
+            sub == TargetId.HDR_HELP -> openMenu(MenuKind.HELP, nowMs)
+            sub == TargetId.HDR_INFO -> openMenu(MenuKind.INFO, nowMs)
+            sub == TargetId.HDR_CABLES -> cycleCables(nowMs)
+            sub == TargetId.HDR_UNDO -> undo(nowMs)
+            sub == TargetId.HDR_REDO -> redo(nowMs)
+            sub == TargetId.HDR_NEXT_SKIFF -> switchDisplayOrCase(nowMs)
+            sub == TargetId.HDR_PERF -> togglePerformMode(activeDisplay, nowMs)
+            sub == TargetId.HDR_MUTE -> toggleMasterMute(nowMs)
+            sub == TargetId.HDR_CANCEL_BIND -> {
+                macroLearnIdx = -1
+                setStatus("MACRO BIND CANCELLED", nowMs)
+            }
+            sub == TargetId.HDR_MOD_TITLE && modId > 0 -> {
+                menuTargetModId = modId
+                menuKind = MenuKind.MODULE_EDIT
+                menuCursor = 0
+                setStatus("EDIT ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs)
+            }
+            sub >= TargetId.HDR_TAB_BASE -> {
+                val ci = (sub - TargetId.HDR_TAB_BASE).coerceIn(0, doc.cases.lastIndex)
+                vp.caseIndex = ci; vp.scrollX = 0; vp.scrollY = 0
+                vp.focusTargetId = -1; vp.pendingJackId = -1
+                setStatus("VIEW: ${doc.cases[ci].name}", nowMs)
+            }
+        }
+    }
+
     fun updateParam(modId: Int, paramIdx: Int, value: Float, nowMs: Long) {
         doc.setParam(modId, paramIdx, value)
         dsp.setParam(modId, paramIdx, value)
         markFlash(modId, paramIdx, nowMs)
         val m = doc.moduleById(modId)
         if (m != null && m.kind != ModuleKind.KEYS_PAD) {
-            setStatus("${m.label} ${ParamFormat.formatParam(m.kind, paramIdx, value)}", nowMs)
+            val (short, med, full) = ParamFormat.statusTiers(m.label, m.kind, paramIdx, value)
+            setStatus(short, nowMs, med, full)
         }
     }
 
@@ -1083,9 +1157,15 @@ class RackSession(
                 setStatus("${m.label} MODE: ${arrayOf("LP", "BP", "HP")[sub.coerceIn(0, 2)]}", nowMs)
             }
             ModuleKind.ENV_FUNC -> {
-                val nv = if (doc.param(modId, 2) >= 0.5f) 0f else 1f
-                updateParam(modId, 2, nv, nowMs)
-                setStatus("${m.label} LOOP ${if (nv > 0.5f) "ON" else "OFF"}", nowMs)
+                if (sub == 0) {
+                    val nv = if (doc.param(modId, 2) >= 0.5f) 0f else 1f
+                    updateParam(modId, 2, nv, nowMs)
+                } else {
+                    // Manual PING button to kickstart one-shot / Krell feedback loops!
+                    val next = doc.param(modId, 4) + 1f
+                    updateParam(modId, 4, next, nowMs)
+                    setStatus("${m.label} PING!", nowMs, "${m.label} PING · Triggered manual cycle")
+                }
             }
             ModuleKind.LFO_NOISE -> {
                 val next = ((doc.param(modId, 2).roundToInt() + 1) % 5).toFloat()
@@ -1205,6 +1285,42 @@ class RackSession(
                 updateParam(modId, 4, nv, nowMs)
                 syncMicFromDoc()
             }
+            ModuleKind.MIX_4 -> {
+                if (sub in 0..3) {
+                    val nv = if (doc.param(modId, 8 + sub) >= 0.5f) 0f else 1f
+                    updateParam(modId, 8 + sub, nv, nowMs)
+                }
+            }
+            ModuleKind.NOIS_SH -> {
+                val nv = if (doc.param(modId, 3) >= 0.5f) 0f else 1f
+                updateParam(modId, 3, nv, nowMs)
+            }
+            ModuleKind.XFAD_2 -> {
+                val nv = if (doc.param(modId, 2) >= 0.5f) 0f else 1f
+                updateParam(modId, 2, nv, nowMs)
+            }
+            ModuleKind.VCF_JUNE -> {
+                if (sub == 0) {
+                    val next = ((doc.param(modId, 3).roundToInt() + 1) % 4).toFloat()
+                    updateParam(modId, 3, next, nowMs)
+                } else {
+                    val next = ((doc.param(modId, 4).roundToInt() + 1) % 3).toFloat()
+                    updateParam(modId, 4, next, nowMs)
+                }
+            }
+            ModuleKind.PLL_SYNC -> {
+                if (sub == 0) {
+                    val nv = if (doc.param(modId, 3) >= 0.5f) 0f else 1f
+                    updateParam(modId, 3, nv, nowMs)
+                } else {
+                    val next = ((doc.param(modId, 4).roundToInt() + 1) % 3).toFloat()
+                    updateParam(modId, 4, next, nowMs)
+                }
+            }
+            ModuleKind.PHS_VC -> {
+                val next = ((doc.param(modId, 3).roundToInt() + 1) % 3).toFloat()
+                updateParam(modId, 3, next, nowMs)
+            }
             else -> {}
         }
     }
@@ -1283,10 +1399,29 @@ class RackSession(
             setStatus(if (sub < 10) "BIND MACRO ${sub + 1} TO ANY DIAL" else "CLEAR MACRO ${sub - 9}", nowMs)
             return
         }
+        if (TargetId.kind(id) == TargetId.KIND_HEADER) {
+            val lbl = when {
+                sub == TargetId.HDR_ADD -> "+MOD · Add modules, rows, or skiffs"
+                sub == TargetId.HDR_PATCH -> "PATCH · Blank patch, presets & save slots"
+                sub == TargetId.HDR_EDIT -> "EDIT · Move or delete focused module"
+                sub == TargetId.HDR_PERF -> "MACR · Macro dials & live switchboard"
+                sub == TargetId.HDR_MUTE -> if (masterMuted) "MUTE ON · Tap or L3 to unmute audio" else "MUTE · Kill all sound output (L3)"
+                sub == TargetId.HDR_ZOOM -> "ZOOM · Step integer pixel magnification"
+                sub == TargetId.HDR_INFO -> "INFO · Theme, Mute, Audio Engine & WAV takes"
+                sub == TargetId.HDR_HELP -> "HELP · Keybinds & touch gestures"
+                sub == TargetId.HDR_MOD_TITLE -> "${doc.moduleById(modId)?.label ?: "MOD"} · Press A to move or delete"
+                else -> "HEADER ACTION"
+            }
+            setStatus(lbl.substringBefore(" · "), nowMs, lbl, lbl)
+            return
+        }
         val m = doc.moduleById(modId) ?: return
         when (TargetId.kind(id)) {
-            TargetId.KIND_DIAL -> setStatus("${m.label} ${ParamFormat.formatParam(m.kind, sub, doc.param(modId, sub))}", nowMs)
-            TargetId.KIND_BTN -> setStatus("${m.label} BUTTON", nowMs)
+            TargetId.KIND_DIAL -> {
+                val (short, med, full) = ParamFormat.statusTiers(m.label, m.kind, sub, doc.param(modId, sub))
+                setStatus(short, nowMs, med, full)
+            }
+            TargetId.KIND_BTN -> setStatus("${m.label} BUTTON", nowMs, "${m.label} · ${m.kind.fullName}")
             TargetId.KIND_JACK_IN, TargetId.KIND_JACK_OUT -> {
                 val isOut = TargetId.kind(id) == TargetId.KIND_JACK_OUT
                 val jName = ParamFormat.jackName(m.kind, sub, isOut)

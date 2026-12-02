@@ -535,10 +535,14 @@ void Engine::render(float* interleavedOut, int numFrames) noexcept {
         }
         const int avail = BLOCK_SIZE - leftoverRead_;
         const int take  = std::min(avail, numFrames - written);
+        const float targetGain = masterMuted_.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
+        const float rampStep = 1.0f / 144.0f; // ~3 ms clickless ramp @ 48 kHz
         for (int i = 0; i < take; ++i) {
+            if (muteGain_ < targetGain) muteGain_ = std::min(targetGain, muteGain_ + rampStep);
+            else if (muteGain_ > targetGain) muteGain_ = std::max(targetGain, muteGain_ - rampStep);
             const int dst = (written + i) * 2;
-            interleavedOut[dst]     = std::clamp(leftoverL_[leftoverRead_ + i], -1.0f, 1.0f);
-            interleavedOut[dst + 1] = std::clamp(leftoverR_[leftoverRead_ + i], -1.0f, 1.0f);
+            interleavedOut[dst]     = std::clamp(leftoverL_[leftoverRead_ + i], -1.0f, 1.0f) * muteGain_;
+            interleavedOut[dst + 1] = std::clamp(leftoverR_[leftoverRead_ + i], -1.0f, 1.0f) * muteGain_;
         }
         leftoverRead_ += take;
         written += take;

@@ -24,4 +24,15 @@ class AndroidPatchStorage(context: Context) : PatchStorage {
     }
 
     override fun slotExists(slot: Int): Boolean = slotFile(slot).exists()
+
+    override fun saveTheme(name: String) {
+        try { File(dir, "theme.txt").writeText(name) } catch (_: Exception) {}
+    }
+
+    override fun loadTheme(): String? = try {
+        val f = File(dir, "theme.txt")
+        if (f.exists()) f.readText().trim() else null
+    } catch (_: Exception) {
+        null
+    }
 }

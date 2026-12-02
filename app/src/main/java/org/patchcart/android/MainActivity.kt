@@ -270,13 +270,28 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 refreshAll()
                 return true
             }
-            KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_TAB -> {
+            KeyEvent.KEYCODE_BUTTON_THUMBR, KeyEvent.KEYCODE_TAB -> {
                 if (down && event.repeatCount == 0) session.switchDisplayOrCase(now)
                 refreshAll()
                 return true
             }
+            KeyEvent.KEYCODE_BUTTON_THUMBL -> {
+                if (down && event.repeatCount == 0) session.toggleMasterMute(now)
+                refreshAll()
+                return true
+            }
+            KeyEvent.KEYCODE_BUTTON_L1 -> {
+                if (down) session.panRackHorizontal(-110, now)
+                refreshAll()
+                return true
+            }
+            KeyEvent.KEYCODE_BUTTON_R1 -> {
+                if (down) session.panRackHorizontal(+110, now)
+                refreshAll()
+                return true
+            }
             KeyEvent.KEYCODE_BUTTON_SELECT -> {
-                if (down && event.repeatCount == 0 && session.dualDisplayActive) {
+                if (down && event.repeatCount == 0) {
                     session.toggleOverviewOnSecondary(now)
                 }
                 refreshAll()

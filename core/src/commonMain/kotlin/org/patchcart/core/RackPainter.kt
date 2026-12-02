@@ -97,20 +97,24 @@ class RackPainter(val session: RackSession) {
         px.textRight(busTxt, rx, 6, if (activeBus > 0) Cart.lane(6) else Cart.FOG)
         rx -= px.textWidth(busTxt) + 7
 
-        // Compact Cartridge header action chips: +MOD, PATCH, EDIT, Z
+        // Compact Cartridge header action chips (reachable by touch OR D-pad UP!)
         fun hdrChip(label: String, subIdx: Int, lit: Boolean, accent: Int) {
             val w = px.textWidth(label) + 6
             rx -= w
+            val tid = TargetId.pack(TargetId.KIND_HEADER, 0, subIdx)
+            val foc = isFocused(vp, tid)
             px.rect(rx, 3, w, 12, if (lit) accent else Cart.DEEP)
-            px.text(label, rx + 3, 6, if (lit) Cart.INK else Cart.BONE)
-            vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, subIdx), TargetId.KIND_HEADER, rx, 0, w, Cart.HEADER)
+            px.text(label, rx + 3, 6, if (lit) Cart.ON_ACCENT else if (foc) Cart.GOLD else Cart.BONE)
+            if (foc) px.corners(rx - 1, 2, w + 2, 14, Cart.GOLD)
+            vp.hits.add(tid, TargetId.KIND_HEADER, rx, 0, w, Cart.HEADER)
             rx -= 3
         }
 
         hdrChip("?", TargetId.HDR_HELP, session.menuKind == MenuKind.HELP, Cart.GOLD)
         hdrChip("INFO", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
         hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
-        hdrChip("PERF", TargetId.HDR_PERF, vp.mode == ViewportMode.PERFORM, Cart.lane(2))
+        hdrChip("MUTE", TargetId.HDR_MUTE, session.masterMuted, Cart.ERROR)
+        hdrChip("MACR", TargetId.HDR_PERF, vp.mode == ViewportMode.PERFORM, Cart.lane(2))
         hdrChip("EDIT", TargetId.HDR_EDIT, session.menuKind == MenuKind.MODULE_EDIT, Cart.lane(3))
         hdrChip("PATCH", TargetId.HDR_PATCH, session.menuKind == MenuKind.PATCHES, Cart.lane(1))
         hdrChip("+MOD", TargetId.HDR_ADD, session.menuKind == MenuKind.ADD_MODULE, Cart.lane(0))
@@ -163,15 +167,23 @@ class RackPainter(val session: RackSession) {
         val pad = 6
         val innerW = px.w - pad * 2
 
-        // Top Strip: Performance title + compact Master Scope + Stereo VU
+        // Top Strip: Macro Switchboard title + Master MUTE kill button + compact Master Scope + Stereo VU
         val stripH = 26
         px.frame(pad, top, innerW, stripH, Cart.DUSK, Cart.SLATE)
-        px.text("LIVE SWITCHBOARD · ${session.doc.name}", pad + 6, top + 5, Cart.GOLD)
-        px.text("SM·4 ROUTING + 6 MACROS", pad + 6, top + 15, Cart.FOG)
+        px.text("MACRO SWITCHBOARD · ${session.doc.name}", pad + 6, top + 5, Cart.GOLD)
+        px.text("SM·4 / MIX MUTES + 6 MACROS", pad + 6, top + 15, Cart.FOG)
 
-        val scopeW = (innerW / 3).coerceIn(72, 140)
-        val sx = pad + innerW - scopeW - 56
-        if (sx > pad + 120) {
+        // Direct kill-all-sound button inside MACR deck (also bound to L3!)
+        val muteW = 46
+        val muteX = pad + innerW - muteW - 56
+        val muteTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_MUTE)
+        val muteFoc = isFocused(vp, muteTid)
+        px.button(muteX, top + 5, muteW, 16, if (session.masterMuted) "MUTED" else "MUTE", session.masterMuted, Cart.ERROR, muteFoc, false)
+        vp.hits.add(muteTid, TargetId.KIND_HEADER, muteX, top + 4, muteW, 18)
+
+        val scopeW = (innerW / 4).coerceIn(58, 120)
+        val sx = muteX - scopeW - 6
+        if (sx > pad + 128) {
             px.frame(sx, top + 3, scopeW, stripH - 6, Cart.INK, Cart.lane(6))
             val midY = top + stripH / 2
             px.rect(sx + 2, midY, scopeW - 4, 1, Cart.BAND)
@@ -451,6 +463,7 @@ class RackPainter(val session: RackSession) {
             }
         } else if (session.menuKind == MenuKind.PATCHES) {
             val rows = mutableListOf<Pair<String, Int>>()
+            rows += ("+ NEW BLANK PATCH" to Cart.GOLD)
             for ((name, _) in PatchDocument.FACTORY_PRESETS) rows += ("PRESET · $name" to Cart.lane(0))
             for (s in 0 until 4) {
                 val tag = if (session.storage.slotExists(s)) "SAVED" else "EMPTY"
@@ -486,18 +499,18 @@ class RackPainter(val session: RackSession) {
             }
         } else if (session.menuKind == MenuKind.HELP) {
             val binds = if (session.gamepadConnected) arrayOf(
-                "D-PAD"      to "Snap cursor / auto-scroll rack",
+                "D-PAD"      to "Snap cursor (UP reaches top bar!)",
                 "HOLD A+LS"  to "Rotate knob CW/CCW (L2: fine)",
                 "A ON JACK"  to "Pick up / plug cable",
                 "B"          to "Cancel cable / unplug jack / gate",
                 "X / Y"      to "Cycle cables / integer zoom",
-                "L1 / R1"    to "Switch display or skiff",
-                "R2 / START" to "Add module / Patches & Presets",
-                "L2+B"       to "Edit focused module (move/del)",
+                "R3 / L3"    to "Switch display/skiff  ·  MUTE ALL",
+                "L1 / R1"    to "Quick-pan wide rack left / right",
+                "SELECT"     to "Toggle MACR deck / bottom nav",
+                "START"      to "Patches (+Blank) · L2+START: INFO",
+                "R2 / L2+B"  to "Add module  ·  Edit module",
                 "L2+X / Y"   to "Undo / Redo patch edit",
-                "SELECT"     to "Cycle bottom: RACK / PERF / NAV",
-                "R-STICK"    to "Pan wide / multi-row 3U rack",
-                "TOUCH"      to "Drag dial, jack-to-jack, or rail",
+                "R-STICK"    to "Smooth pan wide / multi-row rack",
             ) else arrayOf(
                 "DRAG DIAL"  to "Up/down turns · slide side = FINE",
                 "2× DIAL"    to "Double-tap dial resets to default",
@@ -507,13 +520,13 @@ class RackPainter(val session: RackSession) {
                 "2F DRAG"    to "Two-finger drag pans anywhere",
                 "2F PINCH"   to "Pinch steps integer zoom (1×..4×)",
                 "3F HOLD"    to "Hold 3 fingers to peek gestures",
-                "PERF"       to "Live Switchboard & Macro Learn",
-                "+MOD"       to "Add modules, rows, or new skiffs",
-                "PATCH"      to "Factory presets & 4 user slots",
+                "MACR/MUTE"  to "Macro Switchboard · Kill-all Mute",
+                "INFO"       to "Theme (Cart/Dark/Light) & WAVs",
+                "PATCH"      to "+Blank patch, presets & 4 slots",
             )
             for ((k, desc) in binds) {
                 if (y + 11 > my + mh - 4) break
-                px.cap(mx + 8, y, k, if (k.startsWith("A") || k.startsWith("HOLD") || k.startsWith("DRAG")) Cart.lane(0) else if (k == "B" || k == "2× DIAL") Cart.lane(2) else Cart.FOG)
+                px.cap(mx + 8, y, k, if (k.startsWith("A") || k.startsWith("HOLD") || k.startsWith("DRAG")) Cart.lane(0) else if (k == "B" || k == "2× DIAL" || k.startsWith("R3")) Cart.lane(2) else Cart.FOG)
                 px.text(desc, mx + 82, y + 1, Cart.BONE)
                 y += 12
             }
@@ -523,23 +536,28 @@ class RackPainter(val session: RackSession) {
             val latStr = "${(d.latencyMs * 10f).roundToInt() / 10f} ms"
             px.text("ENGINE: $modeStr · ${d.sampleRate} Hz", mx + 10, y, Cart.lane(0)); y += 11
             px.text("BURST: ${d.framesPerBurst} fr (~$latStr) · XRUNS: ${d.xRunCount}", mx + 10, y, Cart.BONE); y += 11
-            px.text("RACK: ${session.doc.modules.size} MODS · ${session.doc.cables.size} CABLES · CPU ${session.telemetry.cpuLoadPct.roundToInt()}%", mx + 10, y, Cart.lane(6)); y += 14
+            px.text("RACK: ${session.doc.modules.size} MODS · ${session.doc.cables.size} CABLES · CPU ${session.telemetry.cpuLoadPct.roundToInt()}%", mx + 10, y, Cart.lane(6)); y += 13
 
-            val btns = arrayOf("UNDO LAST EDIT (L2+X)" to Cart.GOLD, "REDO EDIT (L2+Y)" to Cart.lane(1))
+            val btns = arrayOf(
+                "THEME: ${Cart.theme.displayName} (TAP TO SWITCH)" to Cart.GOLD,
+                (if (session.masterMuted) "MASTER MUTE: ON (TAP OR L3 TO UNMUTE)" else "MASTER MUTE: LIVE (TAP OR L3 TO SILENCE)") to Cart.ERROR,
+                "UNDO LAST EDIT (L2+X)" to Cart.lane(0),
+                "REDO EDIT (L2+Y)" to Cart.lane(1),
+            )
             for ((idx, pair) in btns.withIndex()) {
                 val sel = idx == session.menuCursor
-                px.rect(mx + 10, y, mw - 20, 14, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 9, y - 1, mw - 18, 16, Cart.GOLD)
+                px.rect(mx + 10, y, mw - 20, 13, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 9, y - 1, mw - 18, 15, Cart.GOLD)
                 px.text(pair.first, mx + 16, y + 3, if (sel) Cart.WHITE else pair.second)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 14)
-                y += 16
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 13)
+                y += 15
             }
-            y += 4
-            px.text("RECORDED 24-BIT WAV TAKES (${d.wavTakes.size}):", mx + 10, y, Cart.ERROR); y += 11
+            y += 3
+            px.text("RECORDED 24-BIT WAV TAKES (${d.wavTakes.size}):", mx + 10, y, Cart.ERROR); y += 10
             if (d.wavTakes.isEmpty()) {
                 px.text("  (None yet — arm REC·1 and hit SAVE)", mx + 10, y, Cart.FOG)
             } else {
-                for (take in d.wavTakes.take(4)) {
+                for (take in d.wavTakes.take(3)) {
                     if (y + 10 > my + mh - 4) break
                     px.text("  • $take", mx + 10, y, Cart.BONE)
                     y += 10
@@ -648,8 +666,13 @@ class RackPainter(val session: RackSession) {
         val age = (nowMs - session.statusTimeMs) / 700f
         val blinkCol = if (px.full && age < 1f && (age * 6f).toInt() % 2 == 0) Cart.WHITE else Cart.GOLD
         val maxChars = ((right - x - 4) / CartFont.ADVANCE).coerceAtLeast(4)
-        val msg = if (session.statusMessage.length <= maxChars) session.statusMessage
-        else session.statusMessage.substring(0, maxChars - 1) + "…"
-        px.textRight(msg, right, y + 3, blinkCol)
+        // Dynamically pick the richest parameter description that fits cleanly in the remaining footer width!
+        val chosen = when {
+            session.statusFull.length <= maxChars -> session.statusFull
+            session.statusMedium.length <= maxChars -> session.statusMedium
+            session.statusMessage.length <= maxChars -> session.statusMessage
+            else -> session.statusMessage.substring(0, (maxChars - 1).coerceAtLeast(1)) + "…"
+        }
+        px.textRight(chosen, right, y + 3, blinkCol)
     }
 }
