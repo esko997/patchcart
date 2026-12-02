@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.18)
+project(patchcart_dsp LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(patchcart_dsp STATIC
+    src/modules.cpp
+    src/engine.cpp
+)
+
+target_include_directories(patchcart_dsp PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+if (MSVC)
+    target_compile_options(patchcart_dsp PRIVATE /W4)
+else()
+    target_compile_options(patchcart_dsp PRIVATE -Wall -Wextra -O2 -fno-math-errno)
+endif()
+
+option(PATCHCART_BUILD_TESTS "Build native DSP test and benchmark binary" ON)
+if (PATCHCART_BUILD_TESTS AND NOT ANDROID)
+    add_executable(patchcart_dsp_test tests/test_dsp.cpp)
+    target_link_libraries(patchcart_dsp_test PRIVATE patchcart_dsp)
+endif()

@@ -1,0 +1,555 @@
+#include "patchcart/engine.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <queue>
+#include <set>
+
+#if defined(__aarch64__)
+#include <cstdint>
+#elif defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#include <pmmintrin.h>
+#endif
+
+namespace patchcart {
+
+namespace {
+
+inline void enableFlushToZero() noexcept {
+#if defined(__x86_64__) || defined(_M_X64)
+    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
+    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+#elif defined(__aarch64__)
+    uint64_t fpcr = 0;
+    asm volatile("mrs %0, fpcr" : "=r"(fpcr));
+    fpcr |= (1ULL << 24); // FZ bit
+    asm volatile("msr fpcr, %0" :: "r"(fpcr));
+#endif
+}
+
+} // namespace
+
+Engine::Engine(float sampleRate) {
+    sampleRate_.store(sampleRate, std::memory_order_relaxed);
+    commit();
+}
+
+Engine::~Engine() {
+    activePlan_.store(nullptr, std::memory_order_release);
+}
+
+void Engine::setSampleRate(float sampleRate) {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    sampleRate_.store(sampleRate, std::memory_order_relaxed);
+    for (auto& [id, mod] : modules_) {
+        mod->reset(sampleRate);
+    }
+}
+
+int32_t Engine::addModule(ModuleType type, int32_t requestedId) {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    if (modules_.size() >= MAX_MODULES) return -1;
+    int32_t id = (requestedId > 0) ? requestedId : nextModuleId_++;
+    if (id >= nextModuleId_) nextModuleId_ = id + 1;
+    auto mod = createModule(id, type);
+    if (!mod) return -1;
+    mod->reset(sampleRate_.load(std::memory_order_relaxed));
+    modules_[id] = std::shared_ptr<Module>(std::move(mod));
+    return id;
+}
+
+bool Engine::removeModule(int32_t moduleId) {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    auto it = modules_.find(moduleId);
+    if (it == modules_.end()) return false;
+    cables_.erase(std::remove_if(cables_.begin(), cables_.end(), [moduleId](const CableSpec& c) {
+        return c.fromModule == moduleId || c.toModule == moduleId;
+    }), cables_.end());
+    modules_.erase(it);
+    return true;
+}
+
+void Engine::setParam(int32_t moduleId, int paramIndex, float value) {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    auto it = modules_.find(moduleId);
+    if (it != modules_.end()) {
+        it->second->setParam(paramIndex, value);
+    }
+}
+
+float Engine::getParam(int32_t moduleId, int paramIndex) const {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    auto it = modules_.find(moduleId);
+    if (it != modules_.end()) {
+        return it->second->getParam(paramIndex);
+    }
+    return 0.0f;
+}
+
+int32_t Engine::addCable(int32_t fromMod, int32_t fromPort, int32_t toMod, int32_t toPort, int32_t requestedId) {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    if (cables_.size() >= MAX_CABLES) return -1;
+    auto itFrom = modules_.find(fromMod);
+    auto itTo   = modules_.find(toMod);
+    if (itFrom == modules_.end() || itTo == modules_.end()) return -1;
+    if (fromPort < 0 || fromPort >= itFrom->second->numOutputs()) return -1;
+    if (toPort < 0 || toPort >= itTo->second->numInputs()) return -1;
+
+    // Prevent duplicate exact cable
+    for (const auto& c : cables_) {
+        if (c.fromModule == fromMod && c.fromPort == fromPort && c.toModule == toMod && c.toPort == toPort) {
+            return c.id;
+        }
+    }
+    int32_t id = (requestedId > 0) ? requestedId : nextCableId_++;
+    if (id >= nextCableId_) nextCableId_ = id + 1;
+    cables_.push_back(CableSpec{ id, fromMod, fromPort, toMod, toPort });
+    return id;
+}
+
+bool Engine::removeCable(int32_t cableId) {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    auto it = std::find_if(cables_.begin(), cables_.end(), [cableId](const CableSpec& c) { return c.id == cableId; });
+    if (it == cables_.end()) return false;
+    cables_.erase(it);
+    return true;
+}
+
+bool Engine::removeCablesForPort(int32_t modId, int32_t portIdx, bool isOutput) {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    const size_t before = cables_.size();
+    cables_.erase(std::remove_if(cables_.begin(), cables_.end(), [=](const CableSpec& c) {
+        return isOutput ? (c.fromModule == modId && c.fromPort == portIdx)
+                        : (c.toModule == modId && c.toPort == portIdx);
+    }), cables_.end());
+    return cables_.size() != before;
+}
+
+void Engine::clearPatch() {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    modules_.clear();
+    cables_.clear();
+    nextModuleId_ = 1;
+    nextCableId_ = 1;
+}
+
+std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
+    auto plan = std::make_shared<CompiledPlan>();
+
+    // Separate non-BUS DSP modules from BUS_6 modules.
+    // BUS_6 channels (0..5) act as zero-latency virtual summing rails between any modules patched into them!
+    std::vector<int32_t> dspIds;
+    std::unordered_map<int32_t, bool> isBusMod;
+    for (const auto& [id, mod] : modules_) {
+        plan->keepAlive.push_back(mod);
+        if (mod->type() == ModuleType::BUS_6) {
+            isBusMod[id] = true;
+            plan->busModuleIds.push_back(id);
+        } else {
+            dspIds.push_back(id);
+        }
+    }
+    std::sort(dspIds.begin(), dspIds.end());
+    std::sort(plan->busModuleIds.begin(), plan->busModuleIds.end());
+
+    // Collect effective direct edges:
+    // 1) Normal module -> module cables
+    // 2) Virtual bus edges: any (src -> BUS_6.in[ch]) paired with any (BUS_6.out[ch] -> dst)
+    struct ResolvedEdge {
+        int32_t fromMod;
+        int32_t fromPort;
+        int32_t toMod;
+        int32_t toPort;
+        int busChannel; // -1 if direct, 0..5 if via bus
+    };
+    std::vector<ResolvedEdge> resolvedEdges;
+    std::vector<std::pair<int32_t, int32_t>> busSenders[BUS_CHANNELS];   // (fromMod, fromPort)
+    std::vector<std::pair<int32_t, int32_t>> busReceivers[BUS_CHANNELS]; // (toMod, toPort)
+
+    for (const auto& c : cables_) {
+        const bool fromBus = isBusMod.count(c.fromModule) > 0;
+        const bool toBus   = isBusMod.count(c.toModule) > 0;
+        if (!fromBus && !toBus) {
+            resolvedEdges.push_back({ c.fromModule, c.fromPort, c.toModule, c.toPort, -1 });
+        } else if (!fromBus && toBus) {
+            if (c.toPort >= 0 && c.toPort < BUS_CHANNELS) {
+                busSenders[c.toPort].push_back({ c.fromModule, c.fromPort });
+            }
+        } else if (fromBus && !toBus) {
+            if (c.fromPort >= 0 && c.fromPort < BUS_CHANNELS) {
+                busReceivers[c.fromPort].push_back({ c.toModule, c.toPort });
+            }
+        }
+    }
+
+    for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
+        for (const auto& s : busSenders[ch]) {
+            for (const auto& r : busReceivers[ch]) {
+                resolvedEdges.push_back({ s.first, s.second, r.first, r.second, ch });
+            }
+        }
+    }
+
+    // Topological sort (Kahn's algorithm) with deterministic cycle breaking
+    std::unordered_map<int32_t, int> inDegree;
+    std::unordered_map<int32_t, std::vector<int32_t>> adj;
+    for (int32_t id : dspIds) inDegree[id] = 0;
+
+    std::set<std::pair<int32_t, int32_t>> uniqueDeps;
+    for (const auto& e : resolvedEdges) {
+        if (e.fromMod == e.toMod) continue; // self-loop -> always 1-block feedback
+        if (uniqueDeps.insert({ e.fromMod, e.toMod }).second) {
+            adj[e.fromMod].push_back(e.toMod);
+            inDegree[e.toMod]++;
+        }
+    }
+
+    std::vector<int32_t> sortedIds;
+    sortedIds.reserve(dspIds.size());
+    std::unordered_map<int32_t, bool> placed;
+
+    while (sortedIds.size() < dspIds.size()) {
+        // Pick lowest ID with inDegree == 0 (preferring sources over MasterOut)
+        int32_t next = -1;
+        for (int32_t id : dspIds) {
+            if (!placed[id] && inDegree[id] == 0) {
+                next = id;
+                break;
+            }
+        }
+        if (next < 0) {
+            // Cycle present: break cleanly by picking lowest remaining ID
+            for (int32_t id : dspIds) {
+                if (!placed[id]) {
+                    next = id;
+                    break;
+                }
+            }
+        }
+        placed[next] = true;
+        sortedIds.push_back(next);
+        for (int32_t dst : adj[next]) {
+            inDegree[dst] = std::max(0, inDegree[dst] - 1);
+        }
+    }
+
+    // Assign buffer slots for every module's inputs & outputs
+    std::unordered_map<int32_t, int> orderIndex;
+    int nextBuf = 0;
+    plan->order.reserve(sortedIds.size());
+
+    for (size_t i = 0; i < sortedIds.size(); ++i) {
+        int32_t id = sortedIds[i];
+        orderIndex[id] = static_cast<int>(i);
+        Module* mod = modules_.at(id).get();
+
+        CompiledPlan::Node node;
+        node.mod = mod;
+        node.moduleId = id;
+        node.numInputs = mod->numInputs();
+        node.numOutputs = mod->numOutputs();
+        for (int p = 0; p < node.numInputs; ++p) {
+            node.inBufIdx[p] = nextBuf++;
+            node.inConnected[p] = false;
+        }
+        for (int p = 0; p < node.numOutputs; ++p) {
+            node.outBufIdx[p] = nextBuf++;
+        }
+        plan->order.push_back(node);
+    }
+
+    // Reserve BUS_CHANNELS telemetry/summing buffers at the end
+    plan->busBufBase = nextBuf;
+    nextBuf += BUS_CHANNELS;
+    plan->totalBuffers = nextBuf;
+    plan->buffers.assign(static_cast<size_t>(nextBuf) * BLOCK_SIZE, 0.0f);
+    plan->prevBuffers.assign(static_cast<size_t>(nextBuf) * BLOCK_SIZE, 0.0f);
+
+    // Group copy operations to execute right before each target module
+    std::vector<std::vector<CompiledPlan::CopyOp>> perNodeCopies(plan->order.size());
+    for (const auto& e : resolvedEdges) {
+        const int srcOrd = orderIndex.at(e.fromMod);
+        const int dstOrd = orderIndex.at(e.toMod);
+        const int srcBuf = plan->order[srcOrd].outBufIdx[e.fromPort];
+        const int dstBuf = plan->order[dstOrd].inBufIdx[e.toPort];
+        const bool isFeedback = (srcOrd >= dstOrd);
+
+        plan->order[dstOrd].inConnected[e.toPort] = true;
+        perNodeCopies[dstOrd].push_back({ srcBuf, dstBuf, isFeedback });
+    }
+
+    // Also add copy ops from bus senders into busBufBase[ch] (executed at the end via a dummy pass in processBlock)
+    // Wait: we can populate busBufBase[ch] right in perNodeCopies or after all nodes run!
+    // Even cleaner: append bus-monitor copies in a trailing group!
+    plan->copyOffset.reserve(plan->order.size() + 2);
+    for (size_t i = 0; i < plan->order.size(); ++i) {
+        plan->copyOffset.push_back(static_cast<int>(plan->preModuleCopies.size()));
+        for (const auto& op : perNodeCopies[i]) {
+            plan->preModuleCopies.push_back(op);
+        }
+    }
+    // Final group [order.size()] = bus channel accumulation for telemetry / bus LEDs
+    plan->copyOffset.push_back(static_cast<int>(plan->preModuleCopies.size()));
+    for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
+        for (const auto& s : busSenders[ch]) {
+            const int srcOrd = orderIndex.at(s.first);
+            const int srcBuf = plan->order[srcOrd].outBufIdx[s.second];
+            plan->preModuleCopies.push_back({ srcBuf, plan->busBufBase + ch, false });
+        }
+    }
+    plan->copyOffset.push_back(static_cast<int>(plan->preModuleCopies.size()));
+
+    return plan;
+}
+
+void Engine::commit() {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    auto newPlan = buildPlanLocked();
+    if (currentOwnedPlan_) {
+        // Retain a few recent retired plans so the audio thread never reads freed memory during swap
+        retiredPlans_.push_back(currentOwnedPlan_);
+        if (retiredPlans_.size() > 8) {
+            retiredPlans_.erase(retiredPlans_.begin());
+        }
+    }
+    currentOwnedPlan_ = newPlan;
+    activePlan_.store(newPlan.get(), std::memory_order_release);
+}
+
+void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], float outR[BLOCK_SIZE]) noexcept {
+    const float sr = sampleRate_.load(std::memory_order_relaxed);
+    const float invSr = 1.0f / sr;
+
+    // Clear master block and bus accumulation buffers
+    std::memset(outL, 0, sizeof(float) * BLOCK_SIZE);
+    std::memset(outR, 0, sizeof(float) * BLOCK_SIZE);
+    if (plan.totalBuffers > 0) {
+        std::memset(plan.buffers.data() + static_cast<size_t>(plan.busBufBase) * BLOCK_SIZE,
+                    0, sizeof(float) * BUS_CHANNELS * BLOCK_SIZE);
+    }
+
+    const int nodeCount = static_cast<int>(plan.order.size());
+    float* const curBase  = plan.buffers.data();
+    float* const prevBase = plan.prevBuffers.data();
+
+    for (int ni = 0; ni < nodeCount; ++ni) {
+        const auto& node = plan.order[ni];
+
+        // Clear this module's input summing buffers
+        for (int p = 0; p < node.numInputs; ++p) {
+            std::memset(curBase + static_cast<size_t>(node.inBufIdx[p]) * BLOCK_SIZE, 0, sizeof(float) * BLOCK_SIZE);
+        }
+
+        // Actively sum all incoming cables (direct + bus)
+        const int cStart = plan.copyOffset[ni];
+        const int cEnd   = plan.copyOffset[ni + 1];
+        for (int ci = cStart; ci < cEnd; ++ci) {
+            const auto& op = plan.preModuleCopies[ci];
+            const float* src = (op.isFeedback ? prevBase : curBase) + static_cast<size_t>(op.srcBuf) * BLOCK_SIZE;
+            float* dst       = curBase + static_cast<size_t>(op.dstBuf) * BLOCK_SIZE;
+            if (op.isFeedback) {
+                for (int s = 0; s < BLOCK_SIZE; ++s) {
+                    dst[s] = sanitizeVolt(dst[s] + sanitizeVolt(src[s]));
+                }
+            } else {
+                for (int s = 0; s < BLOCK_SIZE; ++s) {
+                    dst[s] += src[s];
+                }
+            }
+        }
+
+        ProcessContext ctx;
+        ctx.sampleRate = sr;
+        ctx.invSampleRate = invSr;
+        ctx.blockSize = BLOCK_SIZE;
+        ctx.masterL = outL;
+        ctx.masterR = outR;
+        ctx.scopeOut = scopeRing_;
+        ctx.scopeWriteIdx = &scopeWriteIdx_;
+
+        for (int p = 0; p < node.numInputs; ++p) {
+            ctx.inputs[p] = curBase + static_cast<size_t>(node.inBufIdx[p]) * BLOCK_SIZE;
+            ctx.inputConnected[p] = node.inConnected[p];
+        }
+        for (int p = 0; p < node.numOutputs; ++p) {
+            ctx.outputs[p] = curBase + static_cast<size_t>(node.outBufIdx[p]) * BLOCK_SIZE;
+        }
+
+        node.mod->process(ctx);
+
+        // Sanitize outputs (NaN/Inf/rail guard)
+        for (int p = 0; p < node.numOutputs; ++p) {
+            float* outBuf = curBase + static_cast<size_t>(node.outBufIdx[p]) * BLOCK_SIZE;
+            for (int s = 0; s < BLOCK_SIZE; ++s) {
+                outBuf[s] = sanitizeVolt(outBuf[s]);
+            }
+        }
+    }
+
+    // Accumulate bus channel buffers for BUS_6 telemetry LEDs
+    const int bStart = plan.copyOffset[nodeCount];
+    const int bEnd   = plan.copyOffset[nodeCount + 1];
+    for (int ci = bStart; ci < bEnd; ++ci) {
+        const auto& op = plan.preModuleCopies[ci];
+        const float* src = curBase + static_cast<size_t>(op.srcBuf) * BLOCK_SIZE;
+        float* dst       = curBase + static_cast<size_t>(op.dstBuf) * BLOCK_SIZE;
+        for (int s = 0; s < BLOCK_SIZE; ++s) {
+            dst[s] = sanitizeVolt(dst[s] + src[s]);
+        }
+    }
+
+    // Save current buffers as previous block for any 1-block feedback edges next block
+    if (!plan.buffers.empty()) {
+        std::memcpy(prevBase, curBase, sizeof(float) * plan.buffers.size());
+    }
+
+    // Publish lock-free UI telemetry every 8 blocks (~187 Hz, super cheap!)
+    ++blockCounter_;
+    if ((blockCounter_ & 7u) == 0u) {
+        const int writeIdx = 1 - telemetryReadIdx_.load(std::memory_order_relaxed);
+        auto& tel = telemetryBuf_[writeIdx];
+        tel.frameCounter = blockCounter_;
+
+        float pkL = 0.0f, pkR = 0.0f;
+        for (int s = 0; s < BLOCK_SIZE; ++s) {
+            pkL = std::max(pkL, std::fabs(outL[s]));
+            pkR = std::max(pkR, std::fabs(outR[s]));
+        }
+        tel.masterPeakL = pkL;
+        tel.masterPeakR = pkR;
+
+        // Ordered scope slice ending at scopeWriteIdx_
+        for (int i = 0; i < SCOPE_SAMPLES; ++i) {
+            tel.scope[i] = scopeRing_[(scopeWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
+        }
+
+        // Bus channel signed peaks
+        for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
+            const float* b = curBase + static_cast<size_t>(plan.busBufBase + ch) * BLOCK_SIZE;
+            float best = 0.0f;
+            for (int s = 0; s < BLOCK_SIZE; ++s) {
+                if (std::fabs(b[s]) > std::fabs(best)) best = b[s];
+            }
+            tel.busPeak[ch] = best;
+        }
+
+        int mCount = 0;
+        for (int ni = 0; ni < nodeCount && mCount < MAX_MODULES; ++ni) {
+            const auto& node = plan.order[ni];
+            auto& mt = tel.modules[mCount++];
+            mt.moduleId = node.moduleId;
+            for (int p = 0; p < node.numInputs; ++p) {
+                const float* b = curBase + static_cast<size_t>(node.inBufIdx[p]) * BLOCK_SIZE;
+                float best = 0.0f;
+                for (int s = 0; s < BLOCK_SIZE; ++s) if (std::fabs(b[s]) > std::fabs(best)) best = b[s];
+                mt.inPeak[p] = best;
+            }
+            for (int p = 0; p < node.numOutputs; ++p) {
+                const float* b = curBase + static_cast<size_t>(node.outBufIdx[p]) * BLOCK_SIZE;
+                float best = 0.0f;
+                for (int s = 0; s < BLOCK_SIZE; ++s) if (std::fabs(b[s]) > std::fabs(best)) best = b[s];
+                mt.outPeak[p] = best;
+            }
+            node.mod->fillAuxTelemetry(mt.aux);
+        }
+        // Mirror bus peaks onto every BUS_6 module entry so UI jack LEDs glow in sync across displays
+        for (int32_t busId : plan.busModuleIds) {
+            if (mCount >= MAX_MODULES) break;
+            auto& mt = tel.modules[mCount++];
+            mt.moduleId = busId;
+            for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
+                mt.inPeak[ch]  = tel.busPeak[ch];
+                mt.outPeak[ch] = tel.busPeak[ch];
+            }
+        }
+        tel.moduleCount = mCount;
+        telemetryReadIdx_.store(writeIdx, std::memory_order_release);
+    }
+}
+
+void Engine::processBlock(float outL[BLOCK_SIZE], float outR[BLOCK_SIZE]) noexcept {
+    enableFlushToZero();
+    CompiledPlan* plan = activePlan_.load(std::memory_order_acquire);
+    if (!plan) {
+        std::memset(outL, 0, sizeof(float) * BLOCK_SIZE);
+        std::memset(outR, 0, sizeof(float) * BLOCK_SIZE);
+        return;
+    }
+    processBlockWithPlan(*plan, outL, outR);
+}
+
+void Engine::render(float* interleavedOut, int numFrames) noexcept {
+    enableFlushToZero();
+    const auto t0 = std::chrono::steady_clock::now();
+
+    CompiledPlan* plan = activePlan_.load(std::memory_order_acquire);
+    int written = 0;
+    while (written < numFrames) {
+        if (leftoverRead_ >= BLOCK_SIZE) {
+            if (plan) {
+                processBlockWithPlan(*plan, leftoverL_, leftoverR_);
+            } else {
+                std::memset(leftoverL_, 0, sizeof(float) * BLOCK_SIZE);
+                std::memset(leftoverR_, 0, sizeof(float) * BLOCK_SIZE);
+            }
+            leftoverRead_ = 0;
+        }
+        const int avail = BLOCK_SIZE - leftoverRead_;
+        const int take  = std::min(avail, numFrames - written);
+        for (int i = 0; i < take; ++i) {
+            const int dst = (written + i) * 2;
+            interleavedOut[dst]     = std::clamp(leftoverL_[leftoverRead_ + i], -1.0f, 1.0f);
+            interleavedOut[dst + 1] = std::clamp(leftoverR_[leftoverRead_ + i], -1.0f, 1.0f);
+        }
+        leftoverRead_ += take;
+        written += take;
+    }
+
+    const auto t1 = std::chrono::steady_clock::now();
+    const float elapsedUs = std::chrono::duration<float, std::micro>(t1 - t0).count();
+    const float budgetUs  = (static_cast<float>(numFrames) / sampleRate_.load(std::memory_order_relaxed)) * 1e6f;
+    if (budgetUs > 0.0f) {
+        const float pct = std::clamp((elapsedUs / budgetUs) * 100.0f, 0.0f, 99.9f);
+        const int idx = telemetryReadIdx_.load(std::memory_order_relaxed);
+        telemetryBuf_[idx].cpuLoadPct = telemetryBuf_[idx].cpuLoadPct * 0.85f + pct * 0.15f;
+    }
+}
+
+EngineTelemetry Engine::readTelemetry() const noexcept {
+    const int idx = telemetryReadIdx_.load(std::memory_order_acquire);
+    return telemetryBuf_[idx];
+}
+
+void Engine::loadDefaultFenixPatch() {
+    clearPatch();
+    // Skiff A modules (Voice + Filter + Env + Bus A + Master Out)
+    const int32_t vco  = addModule(ModuleType::VCO_COMPLEX, 1);
+    const int32_t vcf  = addModule(ModuleType::VCF_SVF,     2);
+    const int32_t env  = addModule(ModuleType::ENV_FUNC,    3);
+    const int32_t busA = addModule(ModuleType::BUS_6,       4);
+    const int32_t outM = addModule(ModuleType::OUT_MASTER,  5);
+
+    // Skiff B modules (Sequencer + LFO + Bus B)
+    const int32_t seq  = addModule(ModuleType::SEQ_8,       6);
+    const int32_t lfo  = addModule(ModuleType::LFO_NOISE,   7);
+    const int32_t busB = addModule(ModuleType::BUS_6,       8);
+
+    // Patch Skiff B -> Bus B (B1=Pitch, B2=Gate, B3=LFO)
+    addCable(seq, 0, busB, 0);
+    addCable(seq, 1, busB, 1);
+    addCable(lfo, 0, busB, 2);
+
+    // Patch Bus A -> Skiff A Voice -> Master Out
+    addCable(busA, 0, vco, 0);  // B1 Pitch -> VCO V/OCT
+    addCable(busA, 1, env, 0);  // B2 Gate  -> ENV TRIG
+    addCable(busA, 2, vcf, 2);  // B3 LFO   -> VCF FM
+    addCable(vco,  0, vcf, 0);  // VCO MAIN -> VCF IN
+    addCable(env,  0, vcf, 1);  // ENV OUT  -> VCF CV
+    addCable(vcf,  0, outM, 0); // VCF OUT  -> OUT L (R normalled)
+
+    commit();
+}
+
+} // namespace patchcart

@@ -1,0 +1,133 @@
+#pragma once
+
+#include "dsp_types.hpp"
+#include "module.hpp"
+#include "modules.hpp"
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
+namespace patchcart {
+
+// Compiled, immutable execution plan swapped atomically into the real-time audio thread.
+struct CompiledPlan {
+    struct Node {
+        Module* mod = nullptr;
+        int32_t moduleId = -1;
+        int numInputs = 0;
+        int numOutputs = 0;
+        // Flat index into Plan::portBuffers for each input and output port
+        int inBufIdx[MAX_PORTS]{};
+        int outBufIdx[MAX_PORTS]{};
+        bool inConnected[MAX_PORTS]{};
+    };
+
+    struct CopyOp {
+        int srcBuf = -1;
+        int dstBuf = -1;
+        bool isFeedback = false; // true = reads previous block's buffer with rail clamp
+    };
+
+    struct BusTap {
+        int busChannel = 0;      // 0..5
+        int srcBuf = -1;         // module output feeding this bus channel
+    };
+
+    struct BusRecv {
+        int busChannel = 0;      // 0..5
+        int dstBuf = -1;         // target input receiving this bus channel
+        bool isFeedback = false;
+    };
+
+    std::vector<Node> order;             // Modules in topological execution order
+    std::vector<CopyOp> preModuleCopies; // Organized by module step via offsets below
+    std::vector<int> copyOffset;         // size = order.size() + 1
+
+    // Backing buffers owned by this plan (no RT allocations!)
+    // Total buffers = total output ports + total input ports + BUS_CHANNELS
+    int totalBuffers = 0;
+    int busBufBase = 0;                  // indices [busBufBase .. busBufBase + BUS_CHANNELS - 1]
+    std::vector<float> buffers;          // size = totalBuffers * BLOCK_SIZE (current block)
+    std::vector<float> prevBuffers;      // size = totalBuffers * BLOCK_SIZE (previous block for feedback)
+
+    // Keep shared ownership of modules alive until plan is retired off the audio thread
+    std::vector<std::shared_ptr<Module>> keepAlive;
+    // Also map BUS_6 module IDs so telemetry can mirror bus channel LEDs onto every BUS_6 unit
+    std::vector<int32_t> busModuleIds;
+};
+
+class Engine {
+public:
+    explicit Engine(float sampleRate = 48000.0f);
+    ~Engine();
+
+    // Non-copyable
+    Engine(const Engine&) = delete;
+    Engine& operator=(const Engine&) = delete;
+
+    // --- Control / UI thread API (mutex-protected, never blocks RT audio!) ---
+    void setSampleRate(float sampleRate);
+    float sampleRate() const noexcept { return sampleRate_.load(std::memory_order_relaxed); }
+
+    int32_t addModule(ModuleType type, int32_t requestedId = -1);
+    bool removeModule(int32_t moduleId);
+    void setParam(int32_t moduleId, int paramIndex, float value);
+    float getParam(int32_t moduleId, int paramIndex) const;
+
+    int32_t addCable(int32_t fromMod, int32_t fromPort, int32_t toMod, int32_t toPort, int32_t requestedId = -1);
+    bool removeCable(int32_t cableId);
+    bool removeCablesForPort(int32_t modId, int32_t portIdx, bool isOutput);
+    void clearPatch();
+
+    // Compiles a new topological execution plan and atomically publishes it to the audio thread.
+    void commit();
+
+    // Loads the default Fenix Acid Drift patch (matching the Cartridge mockup).
+    void loadDefaultFenixPatch();
+
+    // Reads the latest lock-free UI telemetry snapshot (safe at 60 fps from UI thread).
+    EngineTelemetry readTelemetry() const noexcept;
+
+    // --- Real-time audio thread API (ZERO allocations, ZERO locks!) ---
+    // Renders `numFrames` interleaved stereo float samples [-1.0, +1.0] into `interleavedOut`.
+    void render(float* interleavedOut, int numFrames) noexcept;
+
+    // Helper for benchmarks / tests: process exactly one 32-sample internal block.
+    void processBlock(float outL[BLOCK_SIZE], float outR[BLOCK_SIZE]) noexcept;
+
+private:
+    std::shared_ptr<CompiledPlan> buildPlanLocked();
+    void processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], float outR[BLOCK_SIZE]) noexcept;
+
+    mutable std::mutex ctrlMutex_;
+    std::atomic<float> sampleRate_{ 48000.0f };
+
+    int32_t nextModuleId_ = 1;
+    int32_t nextCableId_  = 1;
+    std::unordered_map<int32_t, std::shared_ptr<Module>> modules_;
+    std::vector<CableSpec> cables_;
+
+    // Double-buffered atomic plan pointer (using atomic shared_ptr-like raw swap + retired list)
+    std::atomic<CompiledPlan*> activePlan_{ nullptr };
+    std::shared_ptr<CompiledPlan> currentOwnedPlan_;
+    std::vector<std::shared_ptr<CompiledPlan>> retiredPlans_;
+
+    // Leftover block accumulator when host callback size isn't a multiple of BLOCK_SIZE
+    float leftoverL_[BLOCK_SIZE]{};
+    float leftoverR_[BLOCK_SIZE]{};
+    int leftoverRead_ = BLOCK_SIZE;
+
+    // Oscilloscope ring buffer (audio thread writes, copied to telemetry)
+    float scopeRing_[SCOPE_SAMPLES]{};
+    int scopeWriteIdx_ = 0;
+
+    // Lock-free double-buffered telemetry (2 slots, audio writes inactive slot & flips index)
+    EngineTelemetry telemetryBuf_[2]{};
+    std::atomic<int> telemetryReadIdx_{ 0 };
+    uint64_t blockCounter_ = 0;
+};
+
+} // namespace patchcart

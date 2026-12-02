@@ -1,0 +1,88 @@
+#pragma once
+
+#include <cstdint>
+#include <cmath>
+#include <algorithm>
+
+namespace patchcart {
+
+// Eurorack voltage & block constants
+constexpr int BLOCK_SIZE = 32;            // 0.67 ms @ 48 kHz
+constexpr int MAX_PORTS = 16;             // Max inputs or outputs per module
+constexpr int MAX_PARAMS = 24;            // Max float parameters per module
+constexpr int MAX_MODULES = 128;          // Phase A/B rack ceiling (easily expandable)
+constexpr int MAX_CABLES = 512;
+constexpr int BUS_CHANNELS = 6;           // BUS·6 channels B1..B6
+constexpr int SCOPE_SAMPLES = 64;
+
+constexpr float AUDIO_NOMINAL_V = 5.0f;   // ±5V = 10 Vpp nominal audio
+constexpr float GATE_HIGH_V     = 10.0f;  // +10V gate/trig high
+constexpr float GATE_RISE_V     = 2.0f;   // Schmitt trigger rising threshold
+constexpr float GATE_FALL_V     = 0.5f;   // Schmitt trigger falling threshold
+constexpr float RAIL_CLAMP_V    = 15.0f;  // Feedback/rail saturation ceiling
+constexpr float C4_HZ           = 261.6255653005986f;
+constexpr float PI_F            = 3.14159265358979323846f;
+constexpr float TWO_PI_F        = 6.28318530717958647692f;
+
+enum class ModuleType : int32_t {
+    VCO_COMPLEX = 0, // VCO·1
+    VCF_SVF     = 1, // VCF·1
+    ENV_FUNC    = 2, // ENV·1
+    LFO_NOISE   = 3, // LFO·1
+    SEQ_8       = 4, // SEQ·8
+    BUS_6       = 5, // BUS·6
+    OUT_MASTER  = 6, // OUT·M
+};
+
+struct CableSpec {
+    int32_t id = 0;
+    int32_t fromModule = -1;
+    int32_t fromPort   = -1;
+    int32_t toModule   = -1;
+    int32_t toPort     = -1;
+};
+
+struct ModuleTelemetry {
+    int32_t moduleId = -1;
+    float inPeak[MAX_PORTS]{};   // signed peak voltage for bipolar jack LEDs
+    float outPeak[MAX_PORTS]{};
+    float aux[4]{};              // e.g. seq step, env level, etc.
+};
+
+struct EngineTelemetry {
+    uint64_t frameCounter = 0;
+    float masterPeakL = 0.0f;
+    float masterPeakR = 0.0f;
+    float cpuLoadPct  = 0.0f;
+    float scope[SCOPE_SAMPLES]{};
+    float busPeak[BUS_CHANNELS]{};
+    int32_t moduleCount = 0;
+    ModuleTelemetry modules[MAX_MODULES]{};
+};
+
+inline float sanitizeVolt(float v) noexcept {
+    if (!std::isfinite(v)) return 0.0f;
+    if (v > RAIL_CLAMP_V) return RAIL_CLAMP_V;
+    if (v < -RAIL_CLAMP_V) return -RAIL_CLAMP_V;
+    return v;
+}
+
+inline float fastTanh(float x) noexcept {
+    if (x < -3.0f) return -1.0f;
+    if (x >  3.0f) return  1.0f;
+    const float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+inline float softLimitAudio(float volts) noexcept {
+    // Clean up to ±4.5V, smooth analog knee into ±6.0V
+    const float norm = volts / AUDIO_NOMINAL_V;
+    return fastTanh(norm * 0.85f) * 1.17647f;
+}
+
+inline float voltsToHz(float vOct) noexcept {
+    const float clamped = std::clamp(vOct, -6.0f, 8.0f);
+    return C4_HZ * std::exp2(clamped);
+}
+
+} // namespace patchcart
