@@ -30,6 +30,9 @@ struct ProcessContext {
     // Scope ring write target (only used by OUT_MASTER)
     float* scopeOut = nullptr;
     int* scopeWriteIdx = nullptr;
+
+    // Shared lock-free WAV recorder (only used by REC_WAV)
+    class WavRecorder* recorder = nullptr;
 };
 
 struct SchmittTrigger {

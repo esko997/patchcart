@@ -3,14 +3,17 @@ package org.patchcart.core
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.patchcart.cartridge.HitMap
+import kotlin.math.PI
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 enum class CableVisibility { FULL, DIM, HIDE }
 enum class ViewportMode { RACK, OVERVIEW }
+enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT }
 
 /**
- * Target ID bit-packing so HitMap handles dials, buttons, seq steps, and jacks with zero allocations:
- * - kind bits [28..30]: 1=DIAL, 2=BUTTON, 3=JACK_IN, 4=JACK_OUT, 5=SEQ_STEP, 6=TAB
+ * Target ID bit-packing (zero allocation per frame):
+ * - kind bits [28..30]: 1=DIAL, 2=BTN, 3=JACK_IN, 4=JACK_OUT, 5=SEQ_STEP, 6=HEADER_ACTION, 7=KEY/PAD
  * - modId bits [12..27]
  * - subIdx bits [0..11]
  */
@@ -20,7 +23,20 @@ object TargetId {
     const val KIND_JACK_IN = 3
     const val KIND_JACK_OUT = 4
     const val KIND_SEQ_STEP = 5
-    const val KIND_TAB = 6
+    const val KIND_HEADER = 6
+    const val KIND_KEY = 7
+
+    // Header button subIdx constants (when kind == KIND_HEADER)
+    const val HDR_ADD = 100
+    const val HDR_PATCH = 101
+    const val HDR_EDIT = 102
+    const val HDR_ZOOM = 103
+    const val HDR_TAB_BASE = 200 // + caseIndex
+
+    // Menu item overlay targets (modId = 0xFF00, subIdx = row index)
+    const val MOD_MENU_ITEM = 0xFF00
+    const val MOD_MENU_CAT  = 0xFF01
+    const val MOD_MENU_CLOSE = 0xFF02
 
     fun pack(kind: Int, modId: Int, subIdx: Int): Int =
         ((kind and 0x7) shl 28) or ((modId and 0xFFFF) shl 12) or (subIdx and 0xFFF)
@@ -47,20 +63,17 @@ class RackViewport(
     var zoomOutSteps: Int = 0
     var focusTargetId: Int = -1
     var pendingJackId: Int = -1
+    var activeRowIndex: Int = 0
     val hits = HitMap()
 
-    // Cached jack coordinates for current frame (for cable rendering & magnetic touch snapping)
-    val jackX = HashMap<Int, Int>(64)
-    val jackY = HashMap<Int, Int>(64)
-    val jackColor = HashMap<Int, Int>(64)
+    val jackX = HashMap<Int, Int>(96)
+    val jackY = HashMap<Int, Int>(96)
+    val jackColor = HashMap<Int, Int>(96)
 }
 
-/**
- * Owns the live [PatchDocument], viewports for 1..2 displays, DSP synchronization, and both
- * touch and spatial snap-cursor controller interactions.
- */
 class RackSession(
     val dsp: DspBridge,
+    val storage: PatchStorage = MemoryPatchStorage,
     var doc: PatchDocument = PatchDocument.defaultFenixPatch(),
 ) {
     val viewports = arrayOf(
@@ -72,6 +85,12 @@ class RackSession(
     var fullJuice: Boolean = true
     var cableVisibility: CableVisibility = CableVisibility.FULL
     var heldAdjust: Boolean = false
+
+    // Cartridge modal menu state (drawn on activeDisplay)
+    var menuKind: MenuKind = MenuKind.NONE
+    var menuCategory: Int = 0
+    var menuCursor: Int = 0
+    var menuTargetModId: Int = -1
 
     var statusMessage: String = "PATCH READY"
         private set
@@ -93,7 +112,19 @@ class RackSession(
     var dragPointerY: Int = 0
     var dragPanActive: Boolean = false
     var dragPanStartX: Int = 0
-    var dragPanStartScroll: Int = 0
+    var dragPanStartY: Int = 0
+    var dragPanStartScrollX: Int = 0
+    var dragPanStartScrollY: Int = 0
+    var heldKeyModId: Int = -1
+    var dragPadModId: Int = -1
+    var dragPadX0: Int = 0
+    var dragPadY0: Int = 0
+    var dragPadW: Int = 1
+    var dragPadH: Int = 1
+
+    // Left-stick rotary knob tracking
+    private var stickRotaryActive = false
+    private var lastStickAngle = 0.0
 
     init {
         dsp.syncFullPatch(doc)
@@ -132,10 +163,18 @@ class RackSession(
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         vp.zoomOutSteps = (vp.zoomOutSteps + 1) % 3
         vp.scrollX = 0
+        vp.scrollY = 0
         setStatus("ZOOM STEP -${vp.zoomOutSteps}", nowMs)
     }
 
     fun switchDisplayOrCase(nowMs: Long) {
+        if (menuKind != MenuKind.NONE) {
+            if (menuKind == MenuKind.ADD_MODULE) {
+                menuCategory = (menuCategory + 1) % ModuleCategory.entries.size
+                menuCursor = 0
+            }
+            return
+        }
         if (dualDisplayActive) {
             activeDisplay = 1 - activeDisplay
             val vp = activeViewport()
@@ -144,11 +183,9 @@ class RackSession(
         } else {
             val vp = viewports[0]
             vp.caseIndex = (vp.caseIndex + 1) % doc.cases.size.coerceAtLeast(1)
-            vp.scrollX = 0
-            vp.focusTargetId = -1
-            vp.pendingJackId = -1
-            val name = doc.cases.getOrNull(vp.caseIndex)?.name ?: "CASE"
-            setStatus("VIEW: $name", nowMs)
+            vp.scrollX = 0; vp.scrollY = 0
+            vp.focusTargetId = -1; vp.pendingJackId = -1
+            setStatus("VIEW: ${doc.cases.getOrNull(vp.caseIndex)?.name ?: "CASE"}", nowMs)
         }
     }
 
@@ -158,20 +195,122 @@ class RackSession(
         setStatus("BOTTOM: ${vp.mode.name}", nowMs)
     }
 
-    fun resetPatch(nowMs: Long) {
-        doc = PatchDocument.defaultFenixPatch()
-        for (vp in viewports) {
-            vp.pendingJackId = -1
-            vp.focusTargetId = -1
-            vp.scrollX = 0
+    fun openMenu(kind: MenuKind, nowMs: Long) {
+        menuKind = if (menuKind == kind) MenuKind.NONE else kind
+        menuCursor = 0
+        if (menuKind == MenuKind.MODULE_EDIT) {
+            val foc = activeViewport().focusTargetId
+            menuTargetModId = if (foc > 0) TargetId.modId(foc) else -1
+            if (menuTargetModId <= 0 || doc.moduleById(menuTargetModId) == null) {
+                menuKind = MenuKind.NONE
+                setStatus("FOCUS A MODULE FIRST", nowMs)
+                return
+            }
         }
-        dsp.syncFullPatch(doc)
-        setStatus("PATCH RESET", nowMs)
+        setStatus(if (menuKind == MenuKind.NONE) "CLOSED MENU" else menuKind.name.replace('_', ' '), nowMs)
     }
 
-    // ---- Controller Spatial Snap Input -------------------------------------
+    fun loadFactoryPreset(index: Int, nowMs: Long) {
+        val preset = PatchDocument.FACTORY_PRESETS.getOrNull(index) ?: return
+        doc = preset.second()
+        resetViewportsAndSync()
+        menuKind = MenuKind.NONE
+        setStatus("LOADED: ${preset.first}", nowMs)
+    }
+
+    fun saveUserSlot(slot: Int, nowMs: Long) {
+        val ok = storage.saveSlot(slot, toJson())
+        menuKind = MenuKind.NONE
+        setStatus(if (ok) "SAVED USER SLOT ${slot + 1}" else "SAVE FAILED", nowMs)
+    }
+
+    fun loadUserSlot(slot: Int, nowMs: Long) {
+        val raw = storage.loadSlot(slot)
+        if (raw == null) {
+            setStatus("SLOT ${slot + 1} IS EMPTY", nowMs)
+            return
+        }
+        loadJson(raw, nowMs)
+        menuKind = MenuKind.NONE
+    }
+
+    fun resetPatch(nowMs: Long) = loadFactoryPreset(0, nowMs)
+
+    private fun resetViewportsAndSync() {
+        for (i in viewports.indices) {
+            viewports[i].caseIndex = i.coerceAtMost(doc.cases.lastIndex.coerceAtLeast(0))
+            viewports[i].scrollX = 0
+            viewports[i].scrollY = 0
+            viewports[i].focusTargetId = -1
+            viewports[i].pendingJackId = -1
+        }
+        dsp.syncFullPatch(doc)
+    }
+
+    // ---- Rotary Left-Stick Knob Turning (Hold A + rotate Left Stick CW/CCW!) ---
+
+    fun onLeftStick(lx: Float, ly: Float, fine: Boolean, nowMs: Long): Boolean {
+        if (!heldAdjust || menuKind != MenuKind.NONE) {
+            stickRotaryActive = false
+            return false
+        }
+        val mag = hypot(lx.toDouble(), ly.toDouble())
+        if (mag < 0.35) {
+            stickRotaryActive = false
+            return false
+        }
+        // On Android, +X is right and +Y is down, so clockwise rotation increases atan2(ly, lx)!
+        val angle = kotlin.math.atan2(ly.toDouble(), lx.toDouble())
+        if (!stickRotaryActive) {
+            stickRotaryActive = true
+            lastStickAngle = angle
+            return true
+        }
+        var dAngle = angle - lastStickAngle
+        while (dAngle > PI) dAngle -= 2.0 * PI
+        while (dAngle < -PI) dAngle += 2.0 * PI
+        lastStickAngle = angle
+
+        if (kotlin.math.abs(dAngle) < 0.004) return true
+        val revs = (dAngle / (2.0 * PI)).toFloat()
+        val vp = activeViewport()
+        val id = vp.focusTargetId
+        if (id <= 0) return false
+        val kind = TargetId.kind(id)
+        val modId = TargetId.modId(id)
+        val sub = TargetId.subIdx(id)
+
+        if (kind == TargetId.KIND_DIAL) {
+            val sens = if (fine) 0.12f else 0.45f
+            val nv = (doc.param(modId, sub) + revs * sens).coerceIn(0f, 1f)
+            updateParam(modId, sub, nv, nowMs)
+            return true
+        } else if (kind == TargetId.KIND_SEQ_STEP) {
+            val nv = (doc.param(modId, 2 + sub) + revs * 18f).coerceIn(-12f, 24f)
+            updateParam(modId, 2 + sub, nv, nowMs)
+            setStatus("STEP ${sub + 1}: ${if (nv >= 0) "+" else ""}${nv.roundToInt()} ST", nowMs)
+            return true
+        }
+        return false
+    }
+
+    // ---- Controller Spatial Snap & Menu Navigation -------------------------
 
     fun onDpad(dx: Int, dy: Int, fine: Boolean, nowMs: Long) {
+        if (menuKind != MenuKind.NONE) {
+            if (menuKind == MenuKind.ADD_MODULE && dx != 0) {
+                val n = ModuleCategory.entries.size
+                menuCategory = (menuCategory + dx + n) % n
+                menuCursor = 0
+                return
+            }
+            val count = menuItemCount()
+            if (count > 0 && dy != 0) {
+                menuCursor = (menuCursor + dy + count) % count
+            }
+            return
+        }
+
         val vp = activeViewport()
         if (heldAdjust && vp.focusTargetId > 0) {
             val kind = TargetId.kind(vp.focusTargetId)
@@ -197,6 +336,10 @@ class RackSession(
     }
 
     fun onButtonADown(nowMs: Long) {
+        if (menuKind != MenuKind.NONE) {
+            executeMenuItem(menuCursor, nowMs)
+            return
+        }
         val vp = activeViewport()
         val id = vp.focusTargetId
         if (id <= 0) {
@@ -207,17 +350,36 @@ class RackSession(
         val modId = TargetId.modId(id)
         val sub = TargetId.subIdx(id)
         when (kind) {
-            TargetId.KIND_DIAL, TargetId.KIND_SEQ_STEP -> heldAdjust = true
+            TargetId.KIND_DIAL, TargetId.KIND_SEQ_STEP -> {
+                heldAdjust = true
+                stickRotaryActive = false
+            }
             TargetId.KIND_BTN -> invokeButton(modId, sub, nowMs)
+            TargetId.KIND_KEY -> {
+                heldKeyModId = modId
+                updateParam(modId, 0, sub.toFloat(), nowMs)
+                updateParam(modId, 1, 1f, nowMs)
+                setStatus("NOTE +$sub ST", nowMs)
+            }
             TargetId.KIND_JACK_IN, TargetId.KIND_JACK_OUT -> handleJackAction(vp, id, nowMs)
         }
     }
 
-    fun onButtonAUp() {
+    fun onButtonAUp(nowMs: Long) {
         heldAdjust = false
+        stickRotaryActive = false
+        if (heldKeyModId > 0) {
+            updateParam(heldKeyModId, 1, 0f, nowMs)
+            heldKeyModId = -1
+        }
     }
 
     fun onButtonB(nowMs: Long) {
+        if (menuKind != MenuKind.NONE) {
+            menuKind = MenuKind.NONE
+            setStatus("CLOSED MENU", nowMs)
+            return
+        }
         val vp = activeViewport()
         if (vp.pendingJackId > 0) {
             vp.pendingJackId = -1
@@ -236,6 +398,78 @@ class RackSession(
         }
     }
 
+    // ---- Menu Logic --------------------------------------------------------
+
+    fun modulesInMenuCategory(): List<ModuleKind> {
+        val cat = ModuleCategory.entries[menuCategory.coerceIn(0, ModuleCategory.entries.lastIndex)]
+        return ModuleKind.entries.filter { it.category == cat }
+    }
+
+    fun menuItemCount(): Int = when (menuKind) {
+        MenuKind.ADD_MODULE -> modulesInMenuCategory().size + 2 // + ADD ROW, + ADD CASE
+        MenuKind.PATCHES -> PatchDocument.FACTORY_PRESETS.size + 8 // 4 Load slots + 4 Save slots
+        MenuKind.MODULE_EDIT -> 3 // Move Left, Move Right, Delete
+        MenuKind.NONE -> 0
+    }
+
+    fun executeMenuItem(index: Int, nowMs: Long) {
+        val vp = activeViewport()
+        when (menuKind) {
+            MenuKind.ADD_MODULE -> {
+                val mods = modulesInMenuCategory()
+                if (index in mods.indices) {
+                    val kind = mods[index]
+                    val inst = doc.addModuleToRow(kind, vp.caseIndex, vp.activeRowIndex)
+                    dsp.syncFullPatch(doc)
+                    menuKind = MenuKind.NONE
+                    setStatus("ADDED ${inst.label}", nowMs)
+                } else if (index == mods.size) {
+                    val c = doc.cases.getOrNull(vp.caseIndex)
+                    if (c != null) {
+                        c.rows += RackRow()
+                        vp.activeRowIndex = c.rows.lastIndex
+                        menuKind = MenuKind.NONE
+                        setStatus("ADDED ROW ${c.rows.size} TO ${c.name}", nowMs)
+                    }
+                } else if (index == mods.size + 1) {
+                    val id = doc.cases.size
+                    doc.cases += RackCase(id, "SKIFF ${id + 1}")
+                    vp.caseIndex = id
+                    vp.activeRowIndex = 0
+                    vp.scrollX = 0; vp.scrollY = 0
+                    menuKind = MenuKind.NONE
+                    setStatus("ADDED SKIFF ${id + 1}", nowMs)
+                }
+            }
+            MenuKind.PATCHES -> {
+                val nFact = PatchDocument.FACTORY_PRESETS.size
+                when {
+                    index in 0 until nFact -> loadFactoryPreset(index, nowMs)
+                    index in nFact until nFact + 4 -> loadUserSlot(index - nFact, nowMs)
+                    index in nFact + 4 until nFact + 8 -> saveUserSlot(index - nFact - 4, nowMs)
+                }
+            }
+            MenuKind.MODULE_EDIT -> {
+                val mid = menuTargetModId
+                val lbl = doc.moduleById(mid)?.label ?: "MOD"
+                when (index) {
+                    0 -> { doc.moveModuleInRow(mid, -1); setStatus("MOVED $lbl LEFT", nowMs) }
+                    1 -> { doc.moveModuleInRow(mid, +1); setStatus("MOVED $lbl RIGHT", nowMs) }
+                    2 -> {
+                        if (doc.removeModuleById(mid)) {
+                            dsp.syncFullPatch(doc)
+                            vp.focusTargetId = -1
+                            vp.pendingJackId = -1
+                            menuKind = MenuKind.NONE
+                            setStatus("DELETED $lbl", nowMs)
+                        }
+                    }
+                }
+            }
+            MenuKind.NONE -> {}
+        }
+    }
+
     // ---- Touch Input -------------------------------------------------------
 
     fun onTouchDown(displayIndex: Int, lx: Int, ly: Int, physY: Float, nowMs: Long) {
@@ -246,18 +480,36 @@ class RackSession(
         dragPointerY = ly
 
         // Overview mode click jumps primary display camera!
-        if (vp.mode == ViewportMode.OVERVIEW) {
+        if (vp.mode == ViewportMode.OVERVIEW && menuKind == MenuKind.NONE) {
             viewports[0].scrollX = ((lx - 80) * 2).coerceAtLeast(0)
             setStatus("JUMPED TOP VIEWPORT", nowMs)
             return
         }
 
         val hit = vp.hits.at(lx, ly)
+        if (menuKind != MenuKind.NONE) {
+            if (hit <= 0) {
+                menuKind = MenuKind.NONE
+                return
+            }
+            val modId = TargetId.modId(hit)
+            val sub = TargetId.subIdx(hit)
+            when (modId) {
+                TargetId.MOD_MENU_CAT -> { menuCategory = sub; menuCursor = 0 }
+                TargetId.MOD_MENU_ITEM -> { menuCursor = sub; executeMenuItem(sub, nowMs) }
+                TargetId.MOD_MENU_CLOSE -> { menuKind = MenuKind.NONE }
+                else -> { menuKind = MenuKind.NONE }
+            }
+            return
+        }
+
         if (hit <= 0) {
             vp.pendingJackId = -1
             dragPanActive = true
             dragPanStartX = lx
-            dragPanStartScroll = vp.scrollX
+            dragPanStartY = ly
+            dragPanStartScrollX = vp.scrollX
+            dragPanStartScrollY = vp.scrollY
             return
         }
 
@@ -265,12 +517,19 @@ class RackSession(
         val modId = TargetId.modId(hit)
         val sub = TargetId.subIdx(hit)
 
-        if (kind == TargetId.KIND_TAB) {
-            vp.caseIndex = sub.coerceIn(0, doc.cases.lastIndex)
-            vp.scrollX = 0
-            vp.focusTargetId = -1
-            vp.pendingJackId = -1
-            setStatus("VIEW: ${doc.cases[vp.caseIndex].name}", nowMs)
+        if (kind == TargetId.KIND_HEADER) {
+            when {
+                sub == TargetId.HDR_ADD -> openMenu(MenuKind.ADD_MODULE, nowMs)
+                sub == TargetId.HDR_PATCH -> openMenu(MenuKind.PATCHES, nowMs)
+                sub == TargetId.HDR_EDIT -> openMenu(MenuKind.MODULE_EDIT, nowMs)
+                sub == TargetId.HDR_ZOOM -> cycleZoom(activeDisplay, nowMs)
+                sub >= TargetId.HDR_TAB_BASE -> {
+                    val ci = (sub - TargetId.HDR_TAB_BASE).coerceIn(0, doc.cases.lastIndex)
+                    vp.caseIndex = ci; vp.scrollX = 0; vp.scrollY = 0
+                    vp.focusTargetId = -1; vp.pendingJackId = -1
+                    setStatus("VIEW: ${doc.cases[ci].name}", nowMs)
+                }
+            }
             return
         }
 
@@ -283,8 +542,21 @@ class RackSession(
                 dragStartVal = doc.param(modId, sub)
             }
             TargetId.KIND_BTN -> invokeButton(modId, sub, nowMs)
+            TargetId.KIND_KEY -> {
+                if (sub == 99) {
+                    // XY mod pad inside KEYS·1
+                    dragPadModId = modId
+                    val cx = vp.hits.cxOf(hit); val cy = vp.hits.cyOf(hit)
+                    dragPadX0 = cx - 26; dragPadY0 = cy - 22; dragPadW = 52; dragPadH = 44
+                    updatePadTouch(modId, lx, ly, nowMs)
+                } else {
+                    heldKeyModId = modId
+                    updateParam(modId, 0, sub.toFloat(), nowMs)
+                    updateParam(modId, 1, 1f, nowMs)
+                    setStatus("NOTE +$sub ST", nowMs)
+                }
+            }
             TargetId.KIND_SEQ_STEP -> {
-                // Bottom 12px toggles gate; upper bar sets pitch semitone!
                 val cy = vp.hits.cyOf(hit)
                 if (ly > cy + 20) {
                     val ng = if (doc.param(modId, 10 + sub) >= 0.5f) 0f else 1f
@@ -319,32 +591,33 @@ class RackSession(
             val dy = dragStartY - physY
             val nv = (dragStartVal + dy * 0.0032f).coerceIn(0f, 1f)
             updateParam(modId, sub, nv, nowMs)
+        } else if (dragPadModId > 0) {
+            updatePadTouch(dragPadModId, lx, ly, nowMs)
         } else if (dragPanActive) {
             val vp = viewports[displayIndex]
-            vp.scrollX = (dragPanStartScroll - (lx - dragPanStartX)).coerceAtLeast(0)
+            vp.scrollX = (dragPanStartScrollX - (lx - dragPanStartX)).coerceAtLeast(0)
+            vp.scrollY = (dragPanStartScrollY - (ly - dragPanStartY)).coerceAtLeast(0)
         }
     }
 
     fun onTouchUp(displayIndex: Int, lx: Int, ly: Int, nowMs: Long) {
         if (displayIndex != dragDisplay) return
         val vp = viewports[displayIndex]
-        if (dragDialTarget > 0) {
-            dragDialTarget = -1
-            heldAdjust = false
-        }
-        if (dragPanActive) {
-            dragPanActive = false
+        if (dragDialTarget > 0) { dragDialTarget = -1; heldAdjust = false }
+        if (dragPanActive) dragPanActive = false
+        if (dragPadModId > 0) dragPadModId = -1
+        if (heldKeyModId > 0) {
+            updateParam(heldKeyModId, 1, 0f, nowMs)
+            heldKeyModId = -1
         }
         if (dragCableFromTarget > 0) {
             val fromId = dragCableFromTarget
             dragCableFromTarget = -1
-            val dist = kotlin.math.hypot((lx - dragCableStartX).toDouble(), (ly - dragCableStartY).toDouble())
+            val dist = hypot((lx - dragCableStartX).toDouble(), (ly - dragCableStartY).toDouble())
             if (dist < 6.0) {
-                // Short tap -> tap-to-patch mode (thumb-friendly!)
                 vp.pendingJackId = fromId
                 setStatus("PICKED JACK · TAP TARGET", nowMs)
             } else {
-                // Magnetic snap to nearest jack within 16 canvas px
                 val targetIn = vp.hits.nearest(lx, ly, 16, TargetId.KIND_JACK_IN, fromId)
                 val targetOut = vp.hits.nearest(lx, ly, 16, TargetId.KIND_JACK_OUT, fromId)
                 val target = if (TargetId.kind(fromId) == TargetId.KIND_JACK_OUT) {
@@ -352,24 +625,28 @@ class RackSession(
                 } else {
                     if (targetOut > 0) targetOut else targetIn
                 }
-                if (target > 0) {
-                    connectJacks(fromId, target, nowMs)
-                } else {
-                    setStatus("CABLE DROPPED", nowMs)
-                }
+                if (target > 0) connectJacks(fromId, target, nowMs) else setStatus("CABLE DROPPED", nowMs)
             }
         }
         dragDisplay = -1
     }
 
-    // ---- Internal patch mutations ------------------------------------------
+    private fun updatePadTouch(modId: Int, lx: Int, ly: Int, nowMs: Long) {
+        val nx = ((lx - dragPadX0).toFloat() / dragPadW).coerceIn(0f, 1f)
+        val ny = (1f - (ly - dragPadY0).toFloat() / dragPadH).coerceIn(0f, 1f)
+        doc.setParam(modId, 4, nx); dsp.setParam(modId, 4, nx)
+        doc.setParam(modId, 5, ny); dsp.setParam(modId, 5, ny)
+        setStatus("XY: ${(nx * 100).roundToInt()} / ${(ny * 100).roundToInt()}", nowMs)
+    }
+
+    // ---- Patch Mutations & Module Buttons ----------------------------------
 
     fun updateParam(modId: Int, paramIdx: Int, value: Float, nowMs: Long) {
         doc.setParam(modId, paramIdx, value)
         dsp.setParam(modId, paramIdx, value)
         markFlash(modId, paramIdx, nowMs)
         val m = doc.moduleById(modId)
-        if (m != null && m.kind != ModuleKind.SEQ_8) {
+        if (m != null && m.kind != ModuleKind.SEQ_8 && m.kind != ModuleKind.KEYS_PAD) {
             setStatus("${m.label} P${paramIdx + 1}: ${(value * 100f).roundToInt()}%", nowMs)
         }
     }
@@ -379,13 +656,11 @@ class RackSession(
         when (m.kind) {
             ModuleKind.VCO_COMPLEX -> {
                 updateParam(modId, 2, sub.toFloat(), nowMs)
-                val names = arrayOf("SAW", "TRI", "PLS")
-                setStatus("${m.label} WAVE: ${names[sub.coerceIn(0, 2)]}", nowMs)
+                setStatus("${m.label} WAVE: ${arrayOf("SAW", "TRI", "PLS")[sub.coerceIn(0, 2)]}", nowMs)
             }
             ModuleKind.VCF_SVF -> {
                 updateParam(modId, 3, sub.toFloat(), nowMs)
-                val names = arrayOf("LP", "BP", "HP")
-                setStatus("${m.label} MODE: ${names[sub.coerceIn(0, 2)]}", nowMs)
+                setStatus("${m.label} MODE: ${arrayOf("LP", "BP", "HP")[sub.coerceIn(0, 2)]}", nowMs)
             }
             ModuleKind.ENV_FUNC -> {
                 val nv = if (doc.param(modId, 2) >= 0.5f) 0f else 1f
@@ -395,13 +670,70 @@ class RackSession(
             ModuleKind.LFO_NOISE -> {
                 val next = ((doc.param(modId, 2).roundToInt() + 1) % 5).toFloat()
                 updateParam(modId, 2, next, nowMs)
-                val names = arrayOf("SINE", "TRI", "SAW", "SQR", "S&H")
-                setStatus("${m.label} SHAPE: ${names[next.toInt()]}", nowMs)
+                setStatus("${m.label} SHAPE: ${arrayOf("SINE", "TRI", "SAW", "SQR", "S&H")[next.toInt()]}", nowMs)
             }
             ModuleKind.SEQ_8 -> {
                 val nv = if (doc.param(modId, 1) >= 0.5f) 0f else 1f
                 updateParam(modId, 1, nv, nowMs)
                 setStatus("${m.label} ${if (nv > 0.5f) "RUNNING" else "STOPPED"}", nowMs)
+            }
+            ModuleKind.VCA_MIX -> {
+                val nv = if (doc.param(modId, 4) >= 0.5f) 0f else 1f
+                updateParam(modId, 4, nv, nowMs)
+                setStatus("${m.label} ${if (nv > 0.5f) "EXP" else "LIN"} VCA", nowMs)
+            }
+            ModuleKind.KEYS_PAD -> {
+                val cur = doc.param(modId, 2).roundToInt()
+                val nv = (cur + if (sub == 0) -1 else 1).coerceIn(-2, 2).toFloat()
+                updateParam(modId, 2, nv, nowMs)
+                setStatus("KEYS OCT ${nv.roundToInt() + 4}", nowMs)
+            }
+            ModuleKind.REC_WAV -> {
+                if (sub == 0) {
+                    val nv = if (doc.param(modId, 0) >= 0.5f) 0f else 1f
+                    updateParam(modId, 0, nv, nowMs)
+                    setStatus(if (nv > 0.5f) "RECORDING 24-BIT WAV..." else "REC STOPPED", nowMs)
+                } else {
+                    updateParam(modId, 0, 0f, nowMs)
+                    updateParam(modId, 1, doc.param(modId, 1) + 1f, nowMs)
+                    setStatus("SAVED 24-BIT WAV TAKE", nowMs)
+                }
+            }
+            ModuleKind.VCO_TZFM -> {
+                updateParam(modId, 2, sub.toFloat(), nowMs)
+                setStatus("${m.label} ${arrayOf("SIN", "SAW", "PLS")[sub.coerceIn(0, 2)]}", nowMs)
+            }
+            ModuleKind.VCF_LADDER -> {
+                val nv = if (doc.param(modId, 3) >= 0.5f) 0f else 1f
+                updateParam(modId, 3, nv, nowMs)
+                setStatus("${m.label} ${if (nv > 0.5f) "PHASER" else "LADDER 24DB"}", nowMs)
+            }
+            ModuleKind.REV_SPRING -> {
+                val nv = if (doc.param(modId, 3) >= 0.5f) 0f else 1f
+                updateParam(modId, 3, nv, nowMs)
+                setStatus("${m.label} ${if (nv > 0.5f) "SPACE" else "SPRING"}", nowMs)
+            }
+            ModuleKind.CLK_LOGIC -> {
+                val nv = if (doc.param(modId, 2) >= 0.5f) 0f else 1f
+                updateParam(modId, 2, nv, nowMs)
+                setStatus("${m.label} LOGIC: ${if (nv > 0.5f) "XOR" else "AND"}", nowMs)
+            }
+            ModuleKind.A151_SWITCH -> {
+                val next = ((doc.param(modId, 0).roundToInt() + 1) % 3).toFloat()
+                updateParam(modId, 0, next, nowMs)
+                setStatus("A-151 STEPS: ${next.toInt() + 2}", nowMs)
+            }
+            ModuleKind.A156_QUANT -> {
+                if (sub == 0) {
+                    val next = ((doc.param(modId, 0).roundToInt() + 1) % 5).toFloat()
+                    updateParam(modId, 0, next, nowMs)
+                    setStatus("A-156: ${arrayOf("CHROM", "MAJOR", "MINOR", "PENT", "DORIAN")[next.toInt()]}", nowMs)
+                } else {
+                    val next = ((doc.param(modId, 1).roundToInt() + 1) % 12).toFloat()
+                    updateParam(modId, 1, next, nowMs)
+                    val notes = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+                    setStatus("A-156 ROOT: ${notes[next.toInt()]}", nowMs)
+                }
             }
             else -> {}
         }
@@ -469,6 +801,7 @@ class RackSession(
             TargetId.KIND_JACK_IN -> "IN"
             TargetId.KIND_JACK_OUT -> "OUT"
             TargetId.KIND_SEQ_STEP -> "STEP ${TargetId.subIdx(id) + 1}"
+            TargetId.KIND_KEY -> "KEY"
             else -> ""
         }
         setStatus("${m.label} $kindStr", nowMs)
@@ -478,7 +811,7 @@ class RackSession(
 
     fun loadJson(raw: String, nowMs: Long) {
         doc = json.decodeFromString(raw)
-        dsp.syncFullPatch(doc)
+        resetViewportsAndSync()
         setStatus("LOADED ${doc.name}", nowMs)
     }
 

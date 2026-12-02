@@ -11,6 +11,7 @@ class NativeDsp : DspBridge {
 
     fun startAudio(): Boolean = nativeStart()
     fun stopAudio() = nativeStop()
+    fun setRecordingDir(path: String) = nativeSetRecordDir(path)
 
     override fun syncFullPatch(doc: PatchDocument) {
         nativeClearPatch()
@@ -69,6 +70,7 @@ class NativeDsp : DspBridge {
     private external fun nativeAddCable(fm: Int, fp: Int, tm: Int, tp: Int, reqId: Int): Int
     private external fun nativeRemoveCable(cableId: Int)
     private external fun nativeCommit()
+    private external fun nativeSetRecordDir(dir: String)
     private external fun nativeReadTelemetry(outArr: FloatArray)
 
     companion object {

@@ -10,7 +10,7 @@ namespace patchcart {
 constexpr int BLOCK_SIZE = 32;            // 0.67 ms @ 48 kHz
 constexpr int MAX_PORTS = 16;             // Max inputs or outputs per module
 constexpr int MAX_PARAMS = 24;            // Max float parameters per module
-constexpr int MAX_MODULES = 128;          // Phase A/B rack ceiling (easily expandable)
+constexpr int MAX_MODULES = 128;
 constexpr int MAX_CABLES = 512;
 constexpr int BUS_CHANNELS = 6;           // BUS·6 channels B1..B6
 constexpr int SCOPE_SAMPLES = 64;
@@ -25,13 +25,27 @@ constexpr float PI_F            = 3.14159265358979323846f;
 constexpr float TWO_PI_F        = 6.28318530717958647692f;
 
 enum class ModuleType : int32_t {
-    VCO_COMPLEX = 0, // VCO·1
-    VCF_SVF     = 1, // VCF·1
-    ENV_FUNC    = 2, // ENV·1
-    LFO_NOISE   = 3, // LFO·1
-    SEQ_8       = 4, // SEQ·8
-    BUS_6       = 5, // BUS·6
-    OUT_MASTER  = 6, // OUT·M
+    VCO_COMPLEX = 0,  // VCO·1 Complex Analog VCO
+    VCF_SVF     = 1,  // VCF·1 Cytomic ZDF SVF
+    ENV_FUNC    = 2,  // ENV·1 Dual Function / Slew
+    LFO_NOISE   = 3,  // LFO·1 Dual LFO + Noise + S&H
+    SEQ_8       = 4,  // SEQ·8 8-Step Sequencer
+    BUS_6       = 5,  // BUS·6 Inter-Display Bus Link
+    OUT_MASTER  = 6,  // OUT·M Master Stereo Out + Scope
+    VCA_MIX     = 7,  // VCA·2 Dual VCA + 4-Ch Mixer
+    DLY_BBD     = 8,  // DLY·1 Stereo BBD / Tape Delay
+    KEYS_PAD    = 9,  // KEYS·1 Touch Plate / Pad Controller
+    REC_WAV     = 10, // REC·1 Stereo 24-bit WAV Tape Recorder
+    VCO_TZFM    = 11, // VCO·2 Thru-Zero FM / Hard Sync VCO
+    VCF_LADDER  = 12, // VCF·2 24dB Ladder + Resonant Phaser
+    ENV_ADSR    = 13, // ENV·2 Classic ADSR
+    FOLD_RING   = 14, // FOLD·1 Wavefolder + 4Q Ring Mod
+    REV_SPRING  = 15, // REV·1 Stereo Spring / Space Reverb
+    CLK_LOGIC   = 16, // CLK·D Clock Divider + Logic + Bernoulli
+    UTIL_ATTEN  = 17, // UTIL·1 Dual Attenuverter + Offset + Mult
+    A151_SWITCH = 18, // A-151 Doepfer Sequential Switch
+    A156_QUANT  = 19, // A-156 Doepfer Dual Scale Quantizer
+    A170_SLEW   = 20, // A-170 Doepfer Dual Slew Limiter
 };
 
 struct CableSpec {
@@ -44,9 +58,9 @@ struct CableSpec {
 
 struct ModuleTelemetry {
     int32_t moduleId = -1;
-    float inPeak[MAX_PORTS]{};   // signed peak voltage for bipolar jack LEDs
+    float inPeak[MAX_PORTS]{};
     float outPeak[MAX_PORTS]{};
-    float aux[4]{};              // e.g. seq step, env level, etc.
+    float aux[4]{};
 };
 
 struct EngineTelemetry {
@@ -75,7 +89,6 @@ inline float fastTanh(float x) noexcept {
 }
 
 inline float softLimitAudio(float volts) noexcept {
-    // Clean up to ±4.5V, smooth analog knee into ±6.0V
     const float norm = volts / AUDIO_NOMINAL_V;
     return fastTanh(norm * 0.85f) * 1.17647f;
 }

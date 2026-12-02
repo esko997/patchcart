@@ -43,6 +43,7 @@ Engine::~Engine() {
 void Engine::setSampleRate(float sampleRate) {
     std::lock_guard<std::mutex> lock(ctrlMutex_);
     sampleRate_.store(sampleRate, std::memory_order_relaxed);
+    recorder_.setSampleRate(static_cast<int>(sampleRate));
     for (auto& [id, mod] : modules_) {
         mod->reset(sampleRate);
     }
@@ -368,6 +369,7 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
         ctx.masterR = outR;
         ctx.scopeOut = scopeRing_;
         ctx.scopeWriteIdx = &scopeWriteIdx_;
+        ctx.recorder = &recorder_;
 
         for (int p = 0; p < node.numInputs; ++p) {
             ctx.inputs[p] = curBase + static_cast<size_t>(node.inBufIdx[p]) * BLOCK_SIZE;

@@ -3,20 +3,23 @@ package org.patchcart.core
 import org.patchcart.cartridge.Cart
 import org.patchcart.cartridge.CartFont
 import org.patchcart.cartridge.Px
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Cartridge pixel-art painter for PatchCart.
- * Draws any [RackViewport] (normal Rack or zoomed-out Overview/Navigator) with all 7 Phase A modules,
- * live DSP telemetry (oscilloscope, VU bars, active sequencer step, bipolar jack LEDs, mirrored BUS lanes),
- * pixel catenary cables, header/footer chrome, and dual-display focus border.
+ * Cartridge pixel-art rack painter with strict Eurorack fixed 3U row height ([ROW_HEIGHT_3U] = 228 px).
+ * Zooming out reveals wider horizontal racks and multiple stacked 3U rows rather than stretching modules vertically.
  */
-class RackPainter(private val session: RackSession) {
+class RackPainter(val session: RackSession) {
+
+    companion object {
+        /** Canonical fixed Eurorack 3U faceplate height in Cartridge pixels. */
+        const val ROW_HEIGHT_3U = 228
+        const val ROW_GAP = 4
+        const val MOD_GAP = 3
+    }
 
     fun draw(px: Px, displayIndex: Int, nowMs: Long, batteryPct: Int = 84) {
         val vp = session.viewports[displayIndex.coerceIn(0, 1)]
@@ -36,9 +39,13 @@ class RackPainter(private val session: RackSession) {
             drawRackCase(px, vp, case, nowMs)
         }
 
+        // Draw Cartridge modal menu overlay on the active display if open
+        if (session.menuKind != MenuKind.NONE && session.activeDisplay == displayIndex) {
+            drawMenuOverlay(px, vp)
+        }
+
         drawFooter(px, vp, batteryPct, nowMs)
 
-        // Gold focus border when dual display is active
         if (session.dualDisplayActive && session.activeDisplay == displayIndex) {
             px.rect(0, 0, px.w, 1, Cart.GOLD)
             px.rect(0, px.h - 1, px.w, 1, Cart.GOLD)
@@ -51,108 +58,160 @@ class RackPainter(private val session: RackSession) {
         px.frame(0, 0, px.w, Cart.HEADER, Cart.DUSK, Cart.SLATE)
         val title = case?.name ?: "PATCHCART"
         px.text(title, 6, 6, Cart.BONE)
-        val nx = 6 + px.textWidth(title) + 9
-        if (nx + px.textWidth(session.doc.name) < px.w - 120) {
-            px.text(session.doc.name, nx, 6, Cart.GOLD)
-        }
 
-        var rx = px.w - 6
-        val cpuTxt = "CPU ${session.telemetry.cpuLoadPct.roundToInt()}%"
+        var rx = px.w - 5
+        val cpuTxt = "${session.telemetry.cpuLoadPct.roundToInt()}%"
         px.textRight(cpuTxt, rx, 6, Cart.lane(0))
-        rx -= px.textWidth(cpuTxt) + 9
+        rx -= px.textWidth(cpuTxt) + 7
 
         var activeBus = 0
         for (i in 0 until 6) if (abs(session.telemetry.busPeak[i]) > 0.05f) activeBus++
-        val busTxt = "BUS:$activeBus/6"
+        val busTxt = "B:$activeBus"
         px.textRight(busTxt, rx, 6, if (activeBus > 0) Cart.lane(6) else Cart.FOG)
-        rx -= px.textWidth(busTxt) + 10
+        rx -= px.textWidth(busTxt) + 7
 
-        // Single-display skiff tabs in header
+        // Compact Cartridge header action chips: +MOD, PATCH, EDIT, Z
+        fun hdrChip(label: String, subIdx: Int, lit: Boolean, accent: Int) {
+            val w = px.textWidth(label) + 6
+            rx -= w
+            px.rect(rx, 3, w, 12, if (lit) accent else Cart.DEEP)
+            px.text(label, rx + 3, 6, if (lit) Cart.INK else Cart.BONE)
+            vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, subIdx), TargetId.KIND_HEADER, rx, 0, w, Cart.HEADER)
+            rx -= 3
+        }
+
+        hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
+        hdrChip("EDIT", TargetId.HDR_EDIT, session.menuKind == MenuKind.MODULE_EDIT, Cart.lane(3))
+        hdrChip("PATCH", TargetId.HDR_PATCH, session.menuKind == MenuKind.PATCHES, Cart.lane(1))
+        hdrChip("+MOD", TargetId.HDR_ADD, session.menuKind == MenuKind.ADD_MODULE, Cart.lane(0))
+
+        // Single-display skiff tabs if not dual display
         if (!session.dualDisplayActive && session.doc.cases.size > 1) {
             for (ci in session.doc.cases.lastIndex downTo 0) {
                 val lbl = "S${ci + 1}"
                 val tw = px.textWidth(lbl) + 6
+                if (rx - tw < 6 + px.textWidth(title) + 8) break
                 rx -= tw
                 val on = vp.caseIndex == ci
                 if (on) px.rect(rx, 3, tw, 12, Cart.SLATE)
                 px.text(lbl, rx + 3, 6, if (on) Cart.GOLD else Cart.FOG)
-                vp.hits.add(TargetId.pack(TargetId.KIND_TAB, 0, ci), TargetId.KIND_TAB, rx, 0, tw, Cart.HEADER)
+                vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_TAB_BASE + ci), TargetId.KIND_HEADER, rx, 0, tw, Cart.HEADER)
                 rx -= 3
             }
         }
     }
 
     private fun drawOverview(px: Px, vp: RackViewport) {
-        val top = Cart.HEADER + 4
-        val bottom = px.h - Cart.FOOTER - 4
+        val top = Cart.HEADER + 5
         val mainCase = session.doc.cases.firstOrNull() ?: return
         px.text("RACK NAVIGATOR · TAP TO PAN TOP DISPLAY", 8, top, Cart.FOG)
-        val y = top + 14
-        val rowH = (bottom - y - 6).coerceAtLeast(60)
-        var x = 8
-        for (modId in mainCase.rows.firstOrNull()?.moduleIds.orEmpty()) {
-            val m = session.doc.moduleById(modId) ?: continue
-            val mw = (m.kind.widthPx / 2).coerceAtLeast(28)
-            px.frame(x, y, mw, rowH, Cart.BAND, m.kind.accentColor())
-            px.textCenter(m.label, x + mw / 2, y + 6, m.kind.accentColor())
-            x += mw + 3
+        var y = top + 14
+        for (row in mainCase.rows) {
+            val rowH = 56
+            var x = 8
+            for (modId in row.moduleIds) {
+                val m = session.doc.moduleById(modId) ?: continue
+                val mw = (m.kind.widthPx / 2).coerceAtLeast(28)
+                px.frame(x, y, mw, rowH, Cart.BAND, m.kind.accentColor())
+                px.textCenter(m.label, x + mw / 2, y + 6, m.kind.accentColor())
+                x += mw + 2
+            }
+            val camX = 8 + session.viewports[0].scrollX / 2
+            val camW = (px.w / 2).coerceAtMost((x - 8).coerceAtLeast(40))
+            px.corners(camX, y - 2, camW, rowH + 4, Cart.GOLD)
+            y += rowH + 8
         }
-        // Highlight current Top Viewport camera window
-        val camX = 8 + session.viewports[0].scrollX / 2
-        val camW = (px.w / 2).coerceAtMost(x - 8).coerceAtLeast(40)
-        px.corners(camX, y - 2, camW, rowH + 4, Cart.GOLD)
     }
 
     private fun drawRackCase(px: Px, vp: RackViewport, case: RackCase, nowMs: Long) {
-        val top = Cart.HEADER + 3
-        val bottom = px.h - Cart.FOOTER - 3
-        val availH = bottom - top
+        val areaTop = Cart.HEADER + 2
+        val areaH = px.h - Cart.HEADER - Cart.FOOTER - 4
         val rowCount = case.rows.size.coerceAtLeast(1)
-        val rowH = ((availH - (rowCount - 1) * 3) / rowCount).coerceAtLeast(160)
+
+        // Compute total rack dimensions using STRICT fixed 3U row height!
+        var maxRowW = 0
+        for (row in case.rows) {
+            var rw = 0
+            for (i in row.moduleIds.indices) {
+                val m = session.doc.moduleById(row.moduleIds[i]) ?: continue
+                rw += m.kind.widthPx + if (i > 0) MOD_GAP else 0
+            }
+            if (rw > maxRowW) maxRowW = rw
+        }
+        val totalH = rowCount * ROW_HEIGHT_3U + (rowCount - 1) * ROW_GAP
+        val maxScrollX = (maxRowW + 8 - px.w).coerceAtLeast(0)
+        val maxScrollY = (totalH + 4 - areaH).coerceAtLeast(0)
+        vp.scrollX = vp.scrollX.coerceIn(0, maxScrollX)
+        vp.scrollY = vp.scrollY.coerceIn(0, maxScrollY)
 
         px.setClip(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER)
 
         for (rIdx in case.rows.indices) {
             val row = case.rows[rIdx]
-            val ry = top + rIdx * (rowH + 3) - vp.scrollY
+            val ry = areaTop + rIdx * (ROW_HEIGHT_3U + ROW_GAP) - vp.scrollY
+            if (ry + ROW_HEIGHT_3U < Cart.HEADER || ry > px.h - Cart.FOOTER) continue
 
-            var totalW = 0
+            // Crisp Eurorack aluminum-slate mounting rails behind each 3U row!
+            px.rect(0, ry, px.w, 2, Cart.BAR)
+            px.rect(0, ry + ROW_HEIGHT_3U - 2, px.w, 2, Cart.BAR)
+
+            var rw = 0
             for (i in row.moduleIds.indices) {
                 val m = session.doc.moduleById(row.moduleIds[i]) ?: continue
-                totalW += m.kind.widthPx + if (i > 0) 3 else 0
+                rw += m.kind.widthPx + if (i > 0) MOD_GAP else 0
             }
-            val maxScroll = (totalW + 8 - px.w).coerceAtLeast(0)
-            if (vp.scrollX > maxScroll) vp.scrollX = maxScroll
-
-            var x = if (totalW + 8 <= px.w) (px.w - totalW) / 2 else 4 - vp.scrollX
+            var x = if (rw + 8 <= px.w && maxScrollX == 0) (px.w - rw) / 2 else 4 - vp.scrollX
 
             for (modId in row.moduleIds) {
                 val mod = session.doc.moduleById(modId) ?: continue
                 val mw = mod.kind.widthPx
-                if (x + mw >= -16 && x <= px.w + 16) {
-                    drawModule(px, vp, mod, x, ry, mw, rowH, nowMs)
+                if (x + mw >= -20 && x <= px.w + 20) {
+                    drawModuleShell(px, x, ry, mw, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.A100)
+                    ModulePainters.drawBody(this, px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
                 }
-                x += mw + 3
+                x += mw + MOD_GAP
             }
         }
 
-        // Draw patch cables over modules inside this viewport
         drawCables(px, vp, nowMs)
+
+        // Subtle horizontal/vertical scrollbars when zoomed in on a wide or multi-row rack
+        if (maxScrollX > 0) {
+            val barW = ((px.w.toFloat() / (maxRowW + 8)) * (px.w - 16)).roundToInt().coerceAtLeast(24)
+            val barX = 8 + ((vp.scrollX.toFloat() / maxScrollX) * (px.w - 16 - barW)).roundToInt()
+            px.rect(barX, px.h - Cart.FOOTER - 3, barW, 2, Cart.FOG)
+        }
+        if (maxScrollY > 0) {
+            val trackH = areaH - 8
+            val barH = ((areaH.toFloat() / totalH) * trackH).roundToInt().coerceAtLeast(20)
+            val barY = areaTop + 4 + ((vp.scrollY.toFloat() / maxScrollY) * (trackH - barH)).roundToInt()
+            px.rect(px.w - 3, barY, 2, barH, Cart.FOG)
+        }
+
         px.resetClip()
     }
 
-    private fun drawModuleShell(px: Px, x: Int, y: Int, w: Int, h: Int, title: String, accent: Int) {
-        px.frame(x, y, w, h, Cart.NIGHT, Cart.SLATE)
+    private fun drawModuleShell(px: Px, x: Int, y: Int, w: Int, h: Int, title: String, accent: Int, isDoepfer: Boolean) {
+        val fill = if (isDoepfer) Cart.BAND else Cart.NIGHT
+        val edge = if (isDoepfer) Cart.FOG else Cart.SLATE
+        px.frame(x, y, w, h, fill, edge)
+        // Corner mounting screws
         px.rect(x + 3, y + 3, 2, 2, Cart.FOG)
         px.rect(x + w - 5, y + 3, 2, 2, Cart.FOG)
         px.rect(x + 3, y + h - 5, 2, 2, Cart.FOG)
         px.rect(x + w - 5, y + h - 5, 2, 2, Cart.FOG)
-        px.rect(x + 7, y + 2, w - 14, 11, Cart.BAR)
+        // Title plate
+        px.rect(x + 7, y + 2, w - 14, 11, if (isDoepfer) Cart.DUSK else Cart.BAR)
         px.rect(x + 7, y + 12, w - 14, 1, accent)
         px.textCenter(title, x + w / 2, y + 4, accent)
     }
 
-    private fun drawDial(px: Px, vp: RackViewport, modId: Int, paramIdx: Int, label: String, cx: Int, cy: Int, r: Int, accent: Int, nowMs: Long) {
+    // ---- Shared control drawing helpers used by ModulePainters -------------
+
+    fun isFocused(vp: RackViewport, tid: Int): Boolean =
+        session.menuKind == MenuKind.NONE && session.activeDisplay == vp.displayIndex && vp.focusTargetId == tid
+
+    fun drawDial(px: Px, vp: RackViewport, modId: Int, paramIdx: Int, label: String, cx: Int, cy: Int, r: Int, accent: Int, nowMs: Long) {
         val tid = TargetId.pack(TargetId.KIND_DIAL, modId, paramIdx)
         val foc = isFocused(vp, tid)
         val held = foc && session.heldAdjust
@@ -162,7 +221,7 @@ class RackPainter(private val session: RackSession) {
         vp.hits.add(tid, TargetId.KIND_DIAL, cx - r - 6, cy - r - 6, (r + 6) * 2 + 1, (r + 6) * 2 + 14, cx, cy)
     }
 
-    private fun drawJack(px: Px, vp: RackViewport, modId: Int, portIdx: Int, isOut: Boolean, label: String, cx: Int, cy: Int, color: Int) {
+    fun drawJack(px: Px, vp: RackViewport, modId: Int, portIdx: Int, isOut: Boolean, label: String, cx: Int, cy: Int, color: Int) {
         val kind = if (isOut) TargetId.KIND_JACK_OUT else TargetId.KIND_JACK_IN
         val tid = TargetId.pack(kind, modId, portIdx)
         val foc = isFocused(vp, tid)
@@ -183,250 +242,108 @@ class RackPainter(private val session: RackSession) {
         vp.jackColor[tid] = color
     }
 
-    private fun drawBtn(px: Px, vp: RackViewport, modId: Int, subIdx: Int, x: Int, y: Int, w: Int, h: Int, label: String, lit: Boolean, accent: Int) {
+    fun drawBtn(px: Px, vp: RackViewport, modId: Int, subIdx: Int, x: Int, y: Int, w: Int, h: Int, label: String, lit: Boolean, accent: Int) {
         val tid = TargetId.pack(TargetId.KIND_BTN, modId, subIdx)
         val foc = isFocused(vp, tid)
         px.button(x, y, w, h, label, lit, accent, foc, foc && session.heldAdjust)
         vp.hits.add(tid, TargetId.KIND_BTN, x, y, w, h)
     }
 
-    private fun isFocused(vp: RackViewport, tid: Int): Boolean =
-        session.activeDisplay == vp.displayIndex && vp.focusTargetId == tid
+    // ---- Modal Cartridge Menus (+MOD / PATCHES / MODULE EDIT) --------------
 
-    // ---- Individual Phase A Module Painters --------------------------------
+    private fun drawMenuOverlay(px: Px, vp: RackViewport) {
+        // Dim backdrop
+        px.rect(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER, Cart.withAlpha(Cart.INK, 190))
 
-    private fun drawModule(px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
-        val acc = m.kind.accentColor()
-        drawModuleShell(px, x, y, w, h, m.label, acc)
-        when (m.kind) {
-            ModuleKind.VCO_COMPLEX -> drawVco(px, vp, m, x, y, w, h, nowMs)
-            ModuleKind.VCF_SVF     -> drawVcf(px, vp, m, x, y, w, h, nowMs)
-            ModuleKind.ENV_FUNC    -> drawEnv(px, vp, m, x, y, w, h, nowMs)
-            ModuleKind.LFO_NOISE   -> drawLfo(px, vp, m, x, y, w, h, nowMs)
-            ModuleKind.SEQ_8       -> drawSeq(px, vp, m, x, y, w, h, nowMs)
-            ModuleKind.BUS_6       -> drawBus(px, vp, m, x, y, w, h)
-            ModuleKind.OUT_MASTER  -> drawMasterOut(px, vp, m, x, y, w, h, nowMs)
+        val mw = (px.w - 36).coerceIn(240, 340)
+        val mh = (px.h - Cart.HEADER - Cart.FOOTER - 18).coerceIn(150, 210)
+        val mx = (px.w - mw) / 2
+        val my = Cart.HEADER + (px.h - Cart.HEADER - Cart.FOOTER - mh) / 2
+
+        // Clear underlying hits so touches only target the modal menu
+        vp.hits.clear()
+        px.frame(mx, my, mw, mh, Cart.DUSK, Cart.GOLD)
+
+        val title = when (session.menuKind) {
+            MenuKind.ADD_MODULE -> "ADD MODULE TO RACK"
+            MenuKind.PATCHES -> "PATCHES & FACTORY PRESETS"
+            MenuKind.MODULE_EDIT -> "EDIT MODULE: ${session.doc.moduleById(session.menuTargetModId)?.label ?: ""}"
+            MenuKind.NONE -> ""
         }
-    }
+        px.rect(mx + 2, my + 2, mw - 4, 14, Cart.BAR)
+        px.text(title, mx + 8, my + 5, Cart.GOLD)
+        // Close [X]
+        val cx = mx + mw - 18
+        px.rect(cx, my + 3, 14, 12, Cart.DEEP)
+        px.text("X", cx + 4, my + 5, Cart.ERROR)
+        vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_CLOSE, 0), TargetId.KIND_BTN, cx - 2, my, 18, 18)
 
-    private fun drawVco(px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
-        val dx = x + 6; val dy = y + 16; val dw = w - 12; val dh = 28
-        px.frame(dx, dy, dw, dh, Cart.INK, Cart.SLATE)
-        val midY = dy + dh / 2
-        px.rect(dx + 3, midY, dw - 6, 1, Cart.BAND)
-        val wave = session.doc.param(m.id, 2).roundToInt().coerceIn(0, 2)
-        val fold = session.doc.param(m.id, 3)
-        val drive = 1f + fold * 4f
-        var prevY = midY
-        val innerW = dw - 6
-        val anim = if (px.full) (nowMs % 10000L) * 0.008f else 0f
-        for (i in 0 until innerW) {
-            val ph = (i.toFloat() / innerW) * (PI * 4).toFloat() + anim
-            val raw = when (wave) {
-                0 -> (((ph / PI.toFloat()) % 2f + 2f) % 2f) - 1f
-                1 -> 2f * abs((((ph / PI.toFloat()) % 2f + 2f) % 2f) - 1f) - 1f
-                else -> if (sin(ph) >= 0f) 0.85f else -0.85f
+        var y = my + 20
+        if (session.menuKind == MenuKind.ADD_MODULE) {
+            // Category strip
+            var tx = mx + 6
+            for ((ci, cat) in ModuleCategory.entries.withIndex()) {
+                val tw = px.textWidth(cat.label) + 6
+                val on = ci == session.menuCategory
+                px.rect(tx, y, tw, 12, if (on) Cart.GOLD else Cart.DEEP)
+                px.text(cat.label, tx + 3, y + 3, if (on) Cart.INK else Cart.BONE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_CAT, ci), TargetId.KIND_BTN, tx, y, tw, 13)
+                tx += tw + 2
             }
-            val shaped = sin(raw * drive * 1.25f)
-            val yy = (midY - shaped * 9f).roundToInt()
-            if (i > 0) px.line(dx + 2 + i, prevY, dx + 3 + i, yy, Cart.lane(0), 1)
-            prevY = yy
-        }
+            y += 16
 
-        val names = arrayOf("SAW", "TRI", "PLS")
-        for (i in 0..2) {
-            drawBtn(px, vp, m.id, i, x + 6 + i * 27, y + 47, 25, 12, names[i], wave == i, Cart.lane(0))
-        }
-        drawDial(px, vp, m.id, 0, "FREQ", x + w / 2, y + 80, 12, Cart.lane(0), nowMs)
-        drawDial(px, vp, m.id, 3, "FOLD", x + 24, y + 124, 8, Cart.lane(0), nowMs)
-        drawDial(px, vp, m.id, 4, "FM",   x + w - 24, y + 124, 8, Cart.lane(0), nowMs)
+            val mods = session.modulesInMenuCategory()
+            val items = mutableListOf<Triple<String, String, Int>>()
+            for (k in mods) items += Triple(k.title, k.fullName, k.accentColor())
+            items += Triple("+ ROW", "Add another 3U row to this skiff", Cart.lane(6))
+            items += Triple("+ SKIFF", "Create a new Rack Case / Skiff", Cart.GOLD)
 
-        val jy1 = y + h - 52; val jy2 = y + h - 22
-        drawJack(px, vp, m.id, 0, false, "V/O", x + 20, jy1, Cart.lane(1))
-        drawJack(px, vp, m.id, 1, false, "FM",  x + 46, jy1, Cart.lane(4))
-        drawJack(px, vp, m.id, 2, false, "FLD", x + 72, jy1, Cart.lane(2))
-        drawJack(px, vp, m.id, 0, true,  "OUT", x + 30, jy2, Cart.lane(0))
-        drawJack(px, vp, m.id, 1, true,  "SUB", x + 62, jy2, Cart.lane(0))
-    }
-
-    private fun drawVcf(px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
-        val dx = x + 6; val dy = y + 16; val dw = w - 12; val dh = 28
-        px.frame(dx, dy, dw, dh, Cart.INK, Cart.SLATE)
-        val cut = session.doc.param(m.id, 0)
-        val res = session.doc.param(m.id, 1)
-        val mode = session.doc.param(m.id, 3).roundToInt().coerceIn(0, 2)
-        val cutX = 6 + (cut * (dw - 18)).roundToInt()
-        var prevY = dy + dh - 5
-        for (i in 0 until dw - 6) {
-            val dist = (i - cutX) / 9f
-            val resp = when (mode) {
-                0 -> 1f / (1f + exp(dist * 1.4f))
-                1 -> exp(-dist * dist * 0.65f)
-                else -> 1f / (1f + exp(-dist * 1.4f))
+            for ((idx, item) in items.withIndex()) {
+                if (y + 16 > my + mh - 4) break
+                val sel = idx == session.menuCursor
+                px.rect(mx + 6, y, mw - 12, 15, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 5, y - 1, mw - 10, 17, Cart.GOLD)
+                px.text(item.first, mx + 12, y + 4, item.third)
+                px.text(item.second, mx + 64, y + 4, if (sel) Cart.WHITE else Cart.BONE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, mw - 12, 15)
+                y += 17
             }
-            val peak = exp(-dist * dist * 2.2f) * res * 0.85f
-            val yv = (resp * 0.65f + peak).coerceIn(0f, 1.15f)
-            val yy = (dy + dh - 4 - yv * 18f).roundToInt()
-            if (i > 0) px.line(dx + 2 + i, prevY, dx + 3 + i, yy, Cart.lane(1), 1)
-            prevY = yy
-        }
-
-        val names = arrayOf("LP", "BP", "HP")
-        for (i in 0..2) {
-            drawBtn(px, vp, m.id, i, x + 7 + i * 25, y + 47, 23, 12, names[i], mode == i, Cart.lane(1))
-        }
-        drawDial(px, vp, m.id, 0, "CUT", x + w / 2, y + 80, 12, Cart.lane(1), nowMs)
-        drawDial(px, vp, m.id, 1, "RES", x + 23, y + 124, 8, Cart.lane(1), nowMs)
-        drawDial(px, vp, m.id, 2, "ENV", x + w - 23, y + 124, 8, Cart.lane(2), nowMs)
-
-        val jy1 = y + h - 52; val jy2 = y + h - 22
-        drawJack(px, vp, m.id, 0, false, "IN",  x + 20, jy1, Cart.lane(0))
-        drawJack(px, vp, m.id, 1, false, "CV",  x + 44, jy1, Cart.lane(2))
-        drawJack(px, vp, m.id, 2, false, "FM",  x + 68, jy1, Cart.lane(4))
-        drawJack(px, vp, m.id, 0, true,  "OUT", x + 44, jy2, Cart.lane(1))
-    }
-
-    private fun drawEnv(px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
-        val dx = x + 6; val dy = y + 16; val dw = w - 12; val dh = 28
-        px.frame(dx, dy, dw, dh, Cart.INK, Cart.SLATE)
-        val rise = session.doc.param(m.id, 0)
-        val fall = session.doc.param(m.id, 1)
-        val loop = session.doc.param(m.id, 2) >= 0.5f
-        val ax = dx + 4 + (rise * 24f).roundToInt()
-        val fx = (ax + 6 + (fall * 28f).roundToInt()).coerceAtMost(dx + dw - 5)
-        px.line(dx + 4, dy + dh - 4, ax, dy + 5, Cart.lane(2), 1)
-        px.line(ax, dy + 5, fx, dy + dh - 4, Cart.lane(2), 1)
-        val lvl = session.telemetry.auxVal(m.id, 0).coerceIn(0f, 1f)
-        val lvlH = (lvl * (dh - 8)).roundToInt()
-        if (lvlH > 0) px.rect(dx + dw - 6, dy + dh - 4 - lvlH, 3, lvlH, Cart.GOLD)
-
-        drawBtn(px, vp, m.id, 0, x + 10, y + 47, w - 20, 12, if (loop) "LOOP:ON" else "ONE-SHT", loop, Cart.lane(2))
-        drawDial(px, vp, m.id, 0, "RISE", x + w / 2, y + 80, 10, Cart.lane(2), nowMs)
-        drawDial(px, vp, m.id, 1, "FALL", x + w / 2, y + 122, 10, Cart.lane(2), nowMs)
-
-        val jy1 = y + h - 52; val jy2 = y + h - 22
-        drawJack(px, vp, m.id, 0, false, "TRG", x + 22, jy1, Cart.lane(2))
-        drawJack(px, vp, m.id, 2, false, "MOD", x + w - 22, jy1, Cart.lane(4))
-        drawJack(px, vp, m.id, 0, true,  "ENV", x + 22, jy2, Cart.lane(2))
-        drawJack(px, vp, m.id, 1, true,  "EOC", x + w - 22, jy2, Cart.lane(3))
-    }
-
-    private fun drawLfo(px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
-        val dx = x + 6; val dy = y + 16; val dw = w - 12; val dh = 28
-        px.frame(dx, dy, dw, dh, Cart.INK, Cart.SLATE)
-        val midY = dy + dh / 2
-        px.rect(dx + 3, midY, dw - 6, 1, Cart.BAND)
-        val shape = session.doc.param(m.id, 2).roundToInt().coerceIn(0, 4)
-        val amt = session.doc.param(m.id, 1)
-        val anim = if (px.full) (nowMs % 10000L) * 0.004f else 0f
-        var prevY = midY
-        for (i in 0 until dw - 6) {
-            val t = (i.toFloat() / (dw - 6)) * (PI * 2).toFloat() + anim
-            val v = when (shape) {
-                0 -> sin(t)
-                1 -> 1f - 4f * abs(((t / (PI * 2).toFloat()) % 1f + 1f) % 1f - 0.5f)
-                2 -> 2f * (((t / (PI * 2).toFloat()) % 1f + 1f) % 1f) - 1f
-                3 -> if (sin(t) >= 0f) 1f else -1f
-                else -> sin((t * 1.8f).toInt() * 3.7f)
-            } * amt
-            val yy = (midY - v * 9f).roundToInt()
-            if (i > 0) px.line(dx + 2 + i, prevY, dx + 3 + i, yy, Cart.lane(4), 1)
-            prevY = yy
-        }
-
-        val names = arrayOf("SINE", "TRI", "SAW", "SQR", "S&H")
-        drawBtn(px, vp, m.id, 0, x + 12, y + 47, w - 24, 12, names[shape], true, Cart.lane(4))
-        drawDial(px, vp, m.id, 0, "RATE", x + w / 2, y + 80, 10, Cart.lane(4), nowMs)
-        drawDial(px, vp, m.id, 1, "AMT",  x + w / 2, y + 122, 10, Cart.lane(4), nowMs)
-
-        val jy1 = y + h - 52; val jy2 = y + h - 22
-        drawJack(px, vp, m.id, 0, false, "CV",  x + 22, jy1, Cart.lane(4))
-        drawJack(px, vp, m.id, 1, false, "RST", x + w - 22, jy1, Cart.lane(3))
-        drawJack(px, vp, m.id, 0, true,  "A",   x + 22, jy2, Cart.lane(4))
-        drawJack(px, vp, m.id, 3, true,  "S&H", x + w - 22, jy2, Cart.lane(4))
-    }
-
-    private fun drawSeq(px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
-        val activeStep = session.telemetry.auxVal(m.id, 0).roundToInt().coerceIn(0, 7)
-        val running = session.doc.param(m.id, 1) >= 0.5f
-
-        val gx = x + 7; val gy = y + 18; val barW = 14; val gap = 3; val barH = 58
-        px.frame(gx - 2, gy - 2, 8 * (barW + gap) + 2, barH + 18, Cart.INK, Cart.SLATE)
-        for (i in 0 until 8) {
-            val bx = gx + i * (barW + gap)
-            val semi = session.doc.param(m.id, 2 + i).coerceIn(0f, 12f)
-            val gateOn = session.doc.param(m.id, 10 + i) >= 0.5f
-            val cur = i == activeStep && running
-            val fillH = (4 + (semi / 12f) * (barH - 8)).roundToInt()
-            val col = if (cur) Cart.GOLD else if (gateOn) Cart.lane(3) else Cart.SLATE
-            px.rect(bx, gy + barH - fillH, barW, fillH, col)
-            if (cur) px.rect(bx, gy + barH - fillH, barW, 2, Cart.WHITE)
-            px.rect(bx + 3, gy + barH + 4, 8, 5, if (gateOn) (if (cur) Cart.WHITE else Cart.lane(2)) else Cart.BAND)
-            val tid = TargetId.pack(TargetId.KIND_SEQ_STEP, m.id, i)
-            if (isFocused(vp, tid)) px.cursor(bx - 1, gy - 1, barW + 2, barH + 12, session.heldAdjust)
-            vp.hits.add(tid, TargetId.KIND_SEQ_STEP, bx, gy, barW, barH + 12)
-        }
-
-        drawBtn(px, vp, m.id, 0, x + 10, y + 106, 48, 15, if (running) "► RUN" else "■ STOP", running, Cart.lane(3))
-        val bpm = (40f + session.doc.param(m.id, 0) * 180f).roundToInt()
-        px.text("$bpm BPM", x + 10, y + 126, Cart.FOG)
-        drawDial(px, vp, m.id, 0, "TEMPO", x + 106, y + 114, 11, Cart.lane(3), nowMs)
-
-        val jy = y + h - 22
-        drawJack(px, vp, m.id, 0, false, "CLK", x + 22, jy, Cart.lane(3))
-        drawJack(px, vp, m.id, 1, false, "RST", x + 54, jy, Cart.lane(3))
-        drawJack(px, vp, m.id, 0, true,  "PIT", x + 92, jy, Cart.lane(1))
-        drawJack(px, vp, m.id, 1, true,  "GAT", x + 126, jy, Cart.lane(2))
-    }
-
-    private fun drawBus(px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int) {
-        val labels = arrayOf("B1", "B2", "B3", "B4", "B5", "B6")
-        val cols = intArrayOf(Cart.lane(1), Cart.lane(2), Cart.lane(4), Cart.lane(3), Cart.lane(6), Cart.lane(6))
-        val spacing = ((h - 24) / 6).coerceAtLeast(24)
-        for (i in 0 until 6) {
-            val cy = y + 26 + i * spacing
-            val active = abs(session.telemetry.busPeak[i]) > 0.05f
-            if (active) {
-                px.rect(x + 4, cy - 6, w - 8, 13, Cart.BAND)
-                px.rect(x + 4, cy - 6, 2, 13, Cart.lane(6))
+        } else if (session.menuKind == MenuKind.PATCHES) {
+            val rows = mutableListOf<Pair<String, Int>>()
+            for ((name, _) in PatchDocument.FACTORY_PRESETS) rows += ("PRESET · $name" to Cart.lane(0))
+            for (s in 0 until 4) {
+                val tag = if (session.storage.slotExists(s)) "SAVED" else "EMPTY"
+                rows += ("LOAD SLOT ${s + 1} ($tag)" to Cart.lane(1))
             }
-            // Left jack = SEND (input into bus), Right jack = RECV (output from bus)
-            drawJack(px, vp, m.id, i, false, "", x + 13, cy, cols[i])
-            px.textCenter(labels[i], x + w / 2, cy - 3, if (active) Cart.BONE else Cart.FOG)
-            drawJack(px, vp, m.id, i, true, "", x + w - 13, cy, cols[i])
+            for (s in 0 until 4) {
+                rows += ("SAVE TO SLOT ${s + 1}" to Cart.GOLD)
+            }
+            val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
+            val start = (session.menuCursor - visible / 2).coerceIn(0, (rows.size - visible).coerceAtLeast(0))
+            for (idx in start until minOf(rows.size, start + visible)) {
+                val (lbl, col) = rows[idx]
+                val sel = idx == session.menuCursor
+                px.rect(mx + 6, y, mw - 12, 13, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 5, y - 1, mw - 10, 15, Cart.GOLD)
+                px.text(lbl, mx + 12, y + 3, if (sel) Cart.WHITE else col)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, mw - 12, 13)
+                y += 14
+            }
+        } else if (session.menuKind == MenuKind.MODULE_EDIT) {
+            val actions = arrayOf(
+                "← MOVE MODULE LEFT" to Cart.BONE,
+                "→ MOVE MODULE RIGHT" to Cart.BONE,
+                "× DELETE MODULE & CABLES" to Cart.ERROR,
+            )
+            for ((idx, pair) in actions.withIndex()) {
+                val sel = idx == session.menuCursor
+                px.rect(mx + 12, y, mw - 24, 18, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 11, y - 1, mw - 22, 20, Cart.GOLD)
+                px.text(pair.first, mx + 20, y + 6, if (sel) Cart.WHITE else pair.second)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 12, y, mw - 24, 18)
+                y += 22
+            }
         }
-    }
-
-    private fun drawMasterOut(px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
-        val dx = x + 5; val dy = y + 16; val dw = w - 10; val dh = 46
-        px.frame(dx, dy, dw, dh, Cart.INK, Cart.SLATE)
-        val midY = dy + dh / 2
-        px.rect(dx + 3, midY, dw - 6, 1, Cart.BAND)
-        var prevY = midY
-        val innerW = dw - 6
-        for (i in 0 until innerW) {
-            val idx = (i * session.telemetry.scope.size / innerW).coerceIn(0, session.telemetry.scope.lastIndex)
-            val yy = (midY - session.telemetry.scope[idx] * 17f).roundToInt()
-            if (i > 0) px.line(dx + 2 + i, prevY, dx + 3 + i, yy, Cart.GOLD, 1)
-            prevY = yy
-        }
-
-        val vy = y + 67
-        val litL = (session.telemetry.masterPeakL * 11f).roundToInt().coerceIn(0, 10)
-        val litR = (session.telemetry.masterPeakR * 11f).roundToInt().coerceIn(0, 10)
-        px.text("L", x + 7, vy, Cart.FOG)
-        px.text("R", x + 7, vy + 9, Cart.FOG)
-        for (i in 0 until 10) {
-            val col = if (i >= 8) Cart.ERROR else if (i >= 6) Cart.GOLD else Cart.lane(0)
-            px.rect(x + 15 + i * 5, vy, 4, 6, if (i < litL) col else Cart.DEEP)
-            px.rect(x + 15 + i * 5, vy + 9, 4, 6, if (i < litR) col else Cart.DEEP)
-        }
-
-        drawDial(px, vp, m.id, 0, "LEVEL", x + w / 2, y + 114, 12, Cart.GOLD, nowMs)
-
-        val jy = y + h - 22
-        drawJack(px, vp, m.id, 0, false, "IN L", x + 20, jy, Cart.lane(5))
-        drawJack(px, vp, m.id, 1, false, "IN R", x + w - 20, jy, Cart.lane(5))
     }
 
     private fun drawCables(px: Px, vp: RackViewport, nowMs: Long) {
@@ -449,7 +366,6 @@ class RackPainter(private val session: RackSession) {
                 px.cable(x0, y0, x1, y1, Cart.lane(c.colorLane), sway, alpha, pulse)
             }
         }
-        // Live dragged cable
         if (session.dragCableFromTarget > 0 && session.dragDisplay == vp.displayIndex) {
             val x0 = vp.jackX[session.dragCableFromTarget]
             val y0 = vp.jackY[session.dragCableFromTarget]
@@ -458,7 +374,6 @@ class RackPainter(private val session: RackSession) {
                 px.cable(x0, y0, session.dragPointerX, session.dragPointerY, col, 6f, 240, -1f)
             }
         }
-        // Live controller pending cable
         if (vp.pendingJackId > 0) {
             val x0 = vp.jackX[vp.pendingJackId]
             val y0 = vp.jackY[vp.pendingJackId]
@@ -473,10 +388,11 @@ class RackPainter(private val session: RackSession) {
         val y = px.h - Cart.FOOTER
         px.frame(0, y, px.w, Cart.FOOTER, Cart.DUSK, Cart.SLATE)
         var x = 5
-        val hints = if (vp.pendingJackId > 0) {
-            arrayOf("A" to "PLUG", "B" to "CANCEL", "X" to "CABLES")
-        } else {
-            arrayOf("A" to "EDIT", "B" to "UNPLUG", "X" to "CABLES", "Y" to "ZOOM", "L/R" to "SKIFF")
+        val hints = when {
+            session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")
+            vp.pendingJackId > 0 -> arrayOf("A" to "PLUG", "B" to "CANCEL", "X" to "CABLES")
+            session.heldAdjust -> arrayOf("L-STK" to "ROTATE", "L2" to "FINE")
+            else -> arrayOf("A" to "TURN/PATCH", "B" to "UNPLUG", "X" to "CABLE", "Y" to "ZOOM", "R2" to "+MOD")
         }
         for ((k, lbl) in hints) {
             val cw = px.textWidth(k) + 4
@@ -490,7 +406,6 @@ class RackPainter(private val session: RackSession) {
             x += w
         }
 
-        // Battery indicator
         var right = px.w - 5
         val bTxt = "$batteryPct%"
         px.textRight(bTxt, right, y + 3, Cart.FOG)

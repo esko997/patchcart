@@ -210,6 +210,15 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeCommit(JNIEnv*
     getHost().engine.commit();
 }
 
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetRecordDir(JNIEnv* env, jobject, jstring jDir) {
+    if (!jDir) return;
+    const char* c = env->GetStringUTFChars(jDir, nullptr);
+    if (c) {
+        getHost().engine.setRecordingDir(std::string(c));
+        env->ReleaseStringUTFChars(jDir, c);
+    }
+}
+
 // Flat telemetry layout (zero-allocation JNI transfer):
 // [0] masterPeakL, [1] masterPeakR, [2] cpuLoadPct, [3] moduleCount
 // [4..67] scope[64]

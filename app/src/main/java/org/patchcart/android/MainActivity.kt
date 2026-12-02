@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,13 +17,14 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import org.patchcart.core.MenuKind
 import org.patchcart.core.RackPainter
 import org.patchcart.core.RackSession
+import java.io.File
 import kotlin.math.abs
 
 /**
  * PatchCart Android dual-display host (AYN Thor / Retroid Pocket Duo / single-screen Android).
- * Display 0 (Primary) renders Viewport 0; Display 1 (Presentation) renders Viewport 1 over the same DSP graph.
  */
 class MainActivity : Activity(), DisplayManager.DisplayListener {
 
@@ -36,8 +38,8 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private var secondaryView: RackView? = null
     private var batteryPct: Int = 84
     private var fineHeld: Boolean = false
-    private var lastStickDirX: Int = 0
-    private var lastStickDirY: Int = 0
+    private var lastHatX: Int = 0
+    private var lastHatY: Int = 0
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -55,7 +57,10 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         hideSystemBars()
 
         dsp = NativeDsp()
-        session = RackSession(dsp)
+        val recDir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir, "PatchCart").apply { mkdirs() }
+        dsp.setRecordingDir(recDir.absolutePath)
+
+        session = RackSession(dsp, AndroidPatchStorage(this))
         painter = RackPainter(session)
         displayManager = getSystemService(DisplayManager::class.java)
 
@@ -150,7 +155,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     override fun onDisplayRemoved(displayId: Int) = updateSecondaryDisplay()
     override fun onDisplayChanged(displayId: Int) = updateSecondaryDisplay()
 
-    // ---- Gamepad / Hardware Key Routing ------------------------------------
+    // ---- Gamepad / Hardware Key & Analog Stick Routing ---------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
         handleKey(event) || super.dispatchKeyEvent(event)
@@ -168,14 +173,25 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 fineHeld = down
                 return true
             }
+            KeyEvent.KEYCODE_BUTTON_R2 -> {
+                if (down && event.repeatCount == 0) session.openMenu(MenuKind.ADD_MODULE, now)
+                refreshAll()
+                return true
+            }
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> {
                 if (down && event.repeatCount == 0) session.onButtonADown(now)
-                else if (up) session.onButtonAUp()
+                else if (up) session.onButtonAUp(now)
                 refreshAll()
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_ESCAPE -> {
-                if (down && event.repeatCount == 0) session.onButtonB(now)
+                if (down && event.repeatCount == 0) {
+                    if (fineHeld && session.menuKind == MenuKind.NONE) {
+                        session.openMenu(MenuKind.MODULE_EDIT, now)
+                    } else {
+                        session.onButtonB(now)
+                    }
+                }
                 refreshAll()
                 return true
             }
@@ -201,8 +217,8 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 refreshAll()
                 return true
             }
-            KeyEvent.KEYCODE_BUTTON_START -> {
-                if (down && event.repeatCount == 0) session.resetPatch(now)
+            KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> {
+                if (down && event.repeatCount == 0) session.openMenu(MenuKind.PATCHES, now)
                 refreshAll()
                 return true
             }
@@ -228,29 +244,39 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
 
     private fun handleMotion(event: MotionEvent): Boolean {
         val now = SystemClock.uptimeMillis()
-        // Handle hat D-pad on Android controllers
+        var handled = false
+
+        // 1. Hold A + rotate Left Stick clockwise / counter-clockwise to turn the focused knob!
+        val lx = event.getAxisValue(MotionEvent.AXIS_X)
+        val ly = event.getAxisValue(MotionEvent.AXIS_Y)
+        if (session.onLeftStick(lx, ly, fineHeld, now)) {
+            handled = true
+        }
+
+        // 2. Hat D-pad on Android controllers
         val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
         val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
         val dx = if (hatX > 0.5f) 1 else if (hatX < -0.5f) -1 else 0
         val dy = if (hatY > 0.5f) 1 else if (hatY < -0.5f) -1 else 0
-        if (dx != lastStickDirX || dy != lastStickDirY) {
-            if (dx != 0 || dy != 0) {
-                session.onDpad(dx, dy, fineHeld, now)
-                refreshAll()
-            }
-            lastStickDirX = dx
-            lastStickDirY = dy
-            return true
+        if (dx != lastHatX || dy != lastHatY) {
+            if (dx != 0 || dy != 0) session.onDpad(dx, dy, fineHeld, now)
+            lastHatX = dx
+            lastHatY = dy
+            handled = true
         }
-        // Right stick pans wide racks horizontally!
-        val rz = event.getAxisValue(MotionEvent.AXIS_Z)
-        if (abs(rz) > 0.25f) {
+
+        // 3. Right stick pans wide / multi-row 3U racks both horizontally and vertically!
+        val rx = event.getAxisValue(MotionEvent.AXIS_Z)
+        val ry = event.getAxisValue(MotionEvent.AXIS_RZ)
+        if (abs(rx) > 0.25f || abs(ry) > 0.25f) {
             val vp = session.activeViewport()
-            vp.scrollX = (vp.scrollX + (rz * 12f).toInt()).coerceAtLeast(0)
-            refreshAll()
-            return true
+            if (abs(rx) > 0.25f) vp.scrollX = (vp.scrollX + (rx * 14f).toInt()).coerceAtLeast(0)
+            if (abs(ry) > 0.25f) vp.scrollY = (vp.scrollY + (ry * 14f).toInt()).coerceAtLeast(0)
+            handled = true
         }
-        return false
+
+        if (handled) refreshAll()
+        return handled
     }
 
     private fun refreshAll() {

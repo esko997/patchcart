@@ -528,6 +528,20 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::SEQ_8:       return std::make_unique<Seq8>(id);
         case ModuleType::BUS_6:       return std::make_unique<BusLink>(id);
         case ModuleType::OUT_MASTER:  return std::make_unique<MasterOut>(id);
+        case ModuleType::VCA_MIX:     return std::make_unique<VcaMixer>(id);
+        case ModuleType::DLY_BBD:     return std::make_unique<DelayBbd>(id);
+        case ModuleType::KEYS_PAD:    return std::make_unique<KeysPad>(id);
+        case ModuleType::REC_WAV:     return std::make_unique<TapeRecorderMod>(id);
+        case ModuleType::VCO_TZFM:    return std::make_unique<VcoTzfm>(id);
+        case ModuleType::VCF_LADDER:  return std::make_unique<VcfLadderPhaser>(id);
+        case ModuleType::ENV_ADSR:    return std::make_unique<EnvAdsr>(id);
+        case ModuleType::FOLD_RING:   return std::make_unique<FoldRing>(id);
+        case ModuleType::REV_SPRING:  return std::make_unique<ReverbSpringSpace>(id);
+        case ModuleType::CLK_LOGIC:   return std::make_unique<ClockLogic>(id);
+        case ModuleType::UTIL_ATTEN:  return std::make_unique<UtilAttenMult>(id);
+        case ModuleType::A151_SWITCH: return std::make_unique<DoepferA151>(id);
+        case ModuleType::A156_QUANT:  return std::make_unique<DoepferA156>(id);
+        case ModuleType::A170_SLEW:   return std::make_unique<DoepferA170>(id);
     }
     return nullptr;
 }

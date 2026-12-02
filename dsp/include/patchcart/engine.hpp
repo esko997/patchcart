@@ -3,6 +3,7 @@
 #include "dsp_types.hpp"
 #include "module.hpp"
 #include "modules.hpp"
+#include "wav_recorder.hpp"
 
 #include <atomic>
 #include <memory>
@@ -91,6 +92,10 @@ public:
     // Reads the latest lock-free UI telemetry snapshot (safe at 60 fps from UI thread).
     EngineTelemetry readTelemetry() const noexcept;
 
+    // Configures output folder for REC·1 stereo 24-bit WAV takes.
+    void setRecordingDir(const std::string& dir) { recorder_.setOutputDirectory(dir); }
+    std::string lastSavedWavPath() const { return recorder_.lastSavedPath(); }
+
     // --- Real-time audio thread API (ZERO allocations, ZERO locks!) ---
     // Renders `numFrames` interleaved stereo float samples [-1.0, +1.0] into `interleavedOut`.
     void render(float* interleavedOut, int numFrames) noexcept;
@@ -128,6 +133,9 @@ private:
     EngineTelemetry telemetryBuf_[2]{};
     std::atomic<int> telemetryReadIdx_{ 0 };
     uint64_t blockCounter_ = 0;
+
+    // Shared lock-free 24-bit stereo WAV tape recorder (used by REC·1)
+    WavRecorder recorder_;
 };
 
 } // namespace patchcart

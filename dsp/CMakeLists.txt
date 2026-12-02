@@ -7,6 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(patchcart_dsp STATIC
     src/modules.cpp
+    src/modules_v1.cpp
+    src/wav_recorder.cpp
     src/engine.cpp
 )
 
@@ -22,6 +24,7 @@ endif()
 
 option(PATCHCART_BUILD_TESTS "Build native DSP test and benchmark binary" ON)
 if (PATCHCART_BUILD_TESTS AND NOT ANDROID)
+    find_package(Threads REQUIRED)
     add_executable(patchcart_dsp_test tests/test_dsp.cpp)
-    target_link_libraries(patchcart_dsp_test PRIVATE patchcart_dsp)
+    target_link_libraries(patchcart_dsp_test PRIVATE patchcart_dsp Threads::Threads)
 endif()

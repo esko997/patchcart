@@ -2,22 +2,18 @@
 
 #include "module.hpp"
 #include <memory>
+#include <vector>
 
 namespace patchcart {
 
 // ============================================================================
-// 1. VCO·1 — Complex Analog VCO (PolyBLEP + Wavefolder + FM + Sub)
-// Inputs:  0=V/OCT, 1=FM, 2=FOLD_CV, 3=PWM
-// Outputs: 0=MAIN (±5V), 1=SUB (±5V), 2=SINE (±5V)
-// Params:  0=COARSE (-3..+3 oct, default 0), 1=FINE (-0.5..+0.5 st),
-//          2=WAVE (0=SAW, 1=TRI, 2=PLS), 3=FOLD (0..1), 4=FM_AMT (0..1), 5=PW (0.1..0.9)
+// Phase A Core Modules (0..6)
 // ============================================================================
 class VcoComplex final : public Module {
 public:
     explicit VcoComplex(int32_t id);
     void reset(float sampleRate) noexcept override;
     void process(const ProcessContext& ctx) noexcept override;
-
 private:
     float phase_ = 0.0f;
     float subPhase_ = 0.0f;
@@ -25,38 +21,23 @@ private:
     ParamSmoother coarseSm_, foldSm_, fmSm_, pwSm_;
 };
 
-// ============================================================================
-// 2. VCF·1 — Cytomic ZDF State-Variable Filter (LP / BP / HP + Drive)
-// Inputs:  0=IN, 1=CV (1V/oct-scaled cutoff mod), 2=FM (attenuated audio-rate mod), 3=RES_CV
-// Outputs: 0=OUT (±5V), 1=LP, 2=HP
-// Params:  0=CUTOFF (0..1 -> 20 Hz..16 kHz), 1=RES (0..1), 2=CV_AMT (-1..+1),
-//          3=MODE (0=LP, 1=BP, 2=HP), 4=DRIVE (0..1)
-// ============================================================================
 class VcfSvf final : public Module {
 public:
     explicit VcfSvf(int32_t id);
     void reset(float sampleRate) noexcept override;
     void process(const ProcessContext& ctx) noexcept override;
-
 private:
     float ic1eq_ = 0.0f;
     float ic2eq_ = 0.0f;
     ParamSmoother cutSm_, resSm_, driveSm_;
 };
 
-// ============================================================================
-// 3. ENV·1 — Dual Function / Slew Generator (Fenix/Maths style)
-// Inputs:  0=TRIG, 1=SLEW_IN, 2=MOD_CV
-// Outputs: 0=ENV (0..+10V), 1=EOC (+10V pulse)
-// Params:  0=RISE (0..1), 1=FALL (0..1), 2=LOOP (0/1), 3=CURVE (0=lin..1=exp)
-// ============================================================================
 class EnvFunction final : public Module {
 public:
     explicit EnvFunction(int32_t id);
     void reset(float sampleRate) noexcept override;
     void process(const ProcessContext& ctx) noexcept override;
     void fillAuxTelemetry(float aux[4]) const noexcept override;
-
 private:
     enum class Stage { IDLE, RISE, FALL };
     Stage stage_ = Stage::IDLE;
@@ -65,18 +46,11 @@ private:
     SchmittTrigger trig_;
 };
 
-// ============================================================================
-// 4. LFO·1 — Dual LFO + White/Pink Noise + Sample & Hold
-// Inputs:  0=RATE_CV, 1=RST
-// Outputs: 0=OUT_A (±5V), 1=OUT_B (inverted/quadrature ±5V), 2=NOISE (±5V), 3=SH (±5V)
-// Params:  0=RATE (0..1 -> 0.05..30 Hz), 1=AMT (0..1), 2=SHAPE (0=SIN,1=TRI,2=SAW,3=SQ,4=SH)
-// ============================================================================
 class LfoDualNoise final : public Module {
 public:
     explicit LfoDualNoise(int32_t id);
     void reset(float sampleRate) noexcept override;
     void process(const ProcessContext& ctx) noexcept override;
-
 private:
     float phase_ = 0.0f;
     float heldVal_ = 0.0f;
@@ -85,21 +59,12 @@ private:
     float nextNoise() noexcept;
 };
 
-// ============================================================================
-// 5. SEQ·8 — 8-Step Pitch & Gate Sequencer with Internal Clock
-// Inputs:  0=CLK_IN (optional, normals to internal clock), 1=RST_IN
-// Outputs: 0=PITCH (1V/oct), 1=GATE (+10V), 2=CLK_OUT (+10V)
-// Params:  0=BPM (0..1 -> 40..220 BPM), 1=RUN (0/1),
-//          2..9 = STEP_PITCH[0..7] (semitones -12..+24),
-//          10..17 = STEP_GATE[0..7] (0/1)
-// ============================================================================
 class Seq8 final : public Module {
 public:
     explicit Seq8(int32_t id);
     void reset(float sampleRate) noexcept override;
     void process(const ProcessContext& ctx) noexcept override;
     void fillAuxTelemetry(float aux[4]) const noexcept override;
-
 private:
     int step_ = 0;
     float clockPhase_ = 0.0f;
@@ -108,32 +73,248 @@ private:
     SchmittTrigger rstTrig_;
 };
 
-// ============================================================================
-// 6. BUS·6 — 6-Channel Inter-Display / Multi-Skiff Bus Link
-// Inputs:  0..5 = SEND B1..B6 (actively summed into global bus channels 0..5)
-// Outputs: 0..5 = RECV B1..B6 (reads global bus channels 0..5)
-// Params:  none
-// ============================================================================
 class BusLink final : public Module {
 public:
     explicit BusLink(int32_t id);
     void process(const ProcessContext& ctx) noexcept override;
 };
 
-// ============================================================================
-// 7. OUT·M — Master Stereo Out + Soft Limiter + Oscilloscope Tap
-// Inputs:  0=IN_L, 1=IN_R (normals to IN_L if unpatched)
-// Outputs: none (writes ctx.masterL / ctx.masterR)
-// Params:  0=LEVEL (0..1)
-// ============================================================================
 class MasterOut final : public Module {
 public:
     explicit MasterOut(int32_t id);
     void reset(float sampleRate) noexcept override;
     void process(const ProcessContext& ctx) noexcept override;
-
 private:
     ParamSmoother lvlSm_;
+};
+
+// ============================================================================
+// Phase B Fenix II-Inspired Modules (7..17)
+// ============================================================================
+
+// 7. VCA·2 — Dual VCA + 4-Ch Mixer
+// In:  0=IN1, 1=CV1, 2=IN2, 3=CV2, 4=AUX3, 5=AUX4
+// Out: 0=OUT1, 1=OUT2, 2=MIX (all 4 summed)
+// Params: 0=LVL1, 1=LVL2, 2=LVL3, 3=LVL4, 4=EXP_CURVE (0=lin, 1=exp)
+class VcaMixer final : public Module {
+public:
+    explicit VcaMixer(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    ParamSmoother sm_[4];
+};
+
+// 8. DLY·1 — Stereo BBD / Tape Delay
+// In:  0=IN_L, 1=IN_R (normals to IN_L), 2=TIME_CV, 3=FDBK_CV
+// Out: 0=OUT_L, 1=OUT_R
+// Params: 0=TIME (0..1 -> 15ms..1.1s), 1=FDBK (0..1), 2=MIX (0..1), 3=TONE (0..1), 4=SPREAD (0..1)
+class DelayBbd final : public Module {
+public:
+    explicit DelayBbd(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    static constexpr int MAX_DELAY = 65536; // > 1.3s @ 48kHz
+    std::vector<float> bufL_, bufR_;
+    int writeIdx_ = 0;
+    float lpL_ = 0.0f, lpR_ = 0.0f;
+    float modPhase_ = 0.0f;
+    ParamSmoother timeSm_, fdbkSm_, mixSm_;
+};
+
+// 9. KEYS·1 — Touch Plate / Pad Playable Controller
+// In:  none
+// Out: 0=V/OCT, 1=GATE (+10V), 2=MOD_X (±5V), 3=MOD_Y (0..+10V)
+// Params: 0=NOTE_SEMI (0..24), 1=GATE (0/1), 2=OCT (-2..+2), 3=GLIDE (0..1), 4=PAD_X (0..1), 5=PAD_Y (0..1)
+class KeysPad final : public Module {
+public:
+    explicit KeysPad(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float currentPitchV_ = 0.0f;
+    ParamSmoother xSm_, ySm_;
+};
+
+// 10. REC·1 — Stereo 24-bit WAV Tape Recorder
+// In:  0=IN_L, 1=IN_R (normals to IN_L), 2=GATE_REC
+// Out: 0=THRU_L, 1=THRU_R
+// Params: 0=REC_ARM (0/1), 1=SAVE_PULSE (incremented to finalize)
+class TapeRecorderMod final : public Module {
+public:
+    explicit TapeRecorderMod(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    bool lastArm_ = false;
+    float lastSavePulse_ = 0.0f;
+    SchmittTrigger gateTrig_;
+    float lastRecSec_ = 0.0f;
+    bool lastRecActive_ = false;
+    float peakL_ = 0.0f, peakR_ = 0.0f;
+};
+
+// 11. VCO·2 — Thru-Zero FM / Hard Sync VCO
+// In:  0=V/OCT, 1=TZFM (linear thru-zero), 2=SYNC
+// Out: 0=MAIN, 1=SINE, 2=PULSE
+// Params: 0=COARSE, 1=TZFM_AMT, 2=SHAPE (0=SIN,1=SAW,2=PLS), 3=FINE
+class VcoTzfm final : public Module {
+public:
+    explicit VcoTzfm(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float phase_ = 0.0f;
+    float prevSync_ = 0.0f;
+    ParamSmoother coarseSm_, fmSm_;
+};
+
+// 12. VCF·2 — 24dB Nonlinear Ladder Filter + 4-Stage Resonant Phaser
+// In:  0=IN, 1=CV, 2=RES_CV
+// Out: 0=OUT
+// Params: 0=CUTOFF, 1=RES, 2=CV_AMT, 3=MODE (0=LADDER24, 1=PHASER), 4=DRIVE
+class VcfLadderPhaser final : public Module {
+public:
+    explicit VcfLadderPhaser(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float s_[4]{};
+    float ap_[4]{};
+    float phFb_ = 0.0f;
+    ParamSmoother cutSm_, resSm_;
+};
+
+// 13. ENV·2 — Classic ADSR Envelope
+// In:  0=GATE, 1=RETRIG
+// Out: 0=ENV (0..+10V), 1=INV (+10..0V)
+// Params: 0=A, 1=D, 2=S, 3=R
+class EnvAdsr final : public Module {
+public:
+    explicit EnvAdsr(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    enum class Stage { IDLE, ATTACK, DECAY, SUSTAIN, RELEASE };
+    Stage stage_ = Stage::IDLE;
+    float level_ = 0.0f;
+    SchmittTrigger gate_, retrig_;
+};
+
+// 14. FOLD·1 — Multi-Stage Wavefolder + 4-Quadrant Ring Modulator
+// In:  0=IN_A, 1=IN_B (ring carrier), 2=FOLD_CV
+// Out: 0=FOLD_OUT, 1=RING_OUT
+// Params: 0=FOLDS, 1=SYMM, 2=RING_MIX
+class FoldRing final : public Module {
+public:
+    explicit FoldRing(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    ParamSmoother foldSm_, symSm_, ringSm_;
+};
+
+// 15. REV·1 — Stereo Spring / Space Reverb (4-line modulated FDN)
+// In:  0=IN_L, 1=IN_R (normals to IN_L), 2=MIX_CV
+// Out: 0=OUT_L, 1=OUT_R
+// Params: 0=DECAY, 1=DAMP, 2=MIX, 3=MODE (0=SPRING, 1=SPACE)
+class ReverbSpringSpace final : public Module {
+public:
+    explicit ReverbSpringSpace(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    static constexpr int LENS[4] = { 1307, 1723, 2111, 2687 };
+    std::vector<float> lines_[4];
+    int idx_[4]{};
+    float damp_[4]{};
+    float apBuf_[256]{};
+    int apIdx_ = 0;
+    ParamSmoother mixSm_, decaySm_;
+};
+
+// 16. CLK·D — Clock Divider + Gate Logic + Bernoulli Chance
+// In:  0=CLK_IN (normals to internal clock), 1=IN_B (logic), 2=RST
+// Out: 0=DIV2, 1=DIV4, 2=DIV8, 3=LOGIC (AND/XOR), 4=CHANCE_A, 5=CHANCE_B
+// Params: 0=BPM, 1=PROB (0..1), 2=LOGIC_MODE (0=AND, 1=XOR)
+class ClockLogic final : public Module {
+public:
+    explicit ClockLogic(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    uint32_t count_ = 0;
+    float phase_ = 0.0f;
+    bool chanceSide_ = false;
+    uint32_t rng_ = 0x51A7F321u;
+    SchmittTrigger clk_, inB_, rst_;
+};
+
+// 17. UTIL·1 — Dual Attenuverter + Offset + 1->3 Buffered Mult
+// In:  0=IN_A, 1=IN_B, 2=MULT_IN
+// Out: 0=OUT_A, 1=OUT_B, 2=MULT_1, 3=MULT_2, 4=MULT_3
+// Params: 0=ATTEN_A (0..1 -> -1..+1), 1=OFFS_A (0..1 -> -5..+5V), 2=ATTEN_B, 3=OFFS_B
+class UtilAttenMult final : public Module {
+public:
+    explicit UtilAttenMult(int32_t id);
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float lastOutA_ = 0.0f;
+};
+
+// ============================================================================
+// Doepfer A-100 Classic Modules (18..20)
+// ============================================================================
+
+// 18. A-151 — Doepfer Sequential Switch (4-step I/O router)
+// In:  0=CLK, 1=RST, 2=COM_IN, 3=CH1_IN, 4=CH2_IN, 5=CH3_IN, 6=CH4_IN
+// Out: 0=COM_OUT, 1=CH1_OUT, 2=CH2_OUT, 3=CH3_OUT, 4=CH4_OUT
+// Params: 0=STEPS (0=2, 1=3, 2=4)
+class DoepferA151 final : public Module {
+public:
+    explicit DoepferA151(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    int step_ = 0;
+    SchmittTrigger clk_, rst_;
+};
+
+// 19. A-156 — Doepfer Dual 1V/Oct Scale Quantizer
+// In:  0=IN_1, 1=TRIG_1 (optional), 2=IN_2
+// Out: 0=OUT_1, 1=CHG_TRIG_1, 2=OUT_2
+// Params: 0=SCALE (0=CHROM,1=MAJ,2=MIN,3=PENT_MIN,4=DORIAN), 1=ROOT (0..11), 2=OCT_SHIFT (-2..+2)
+class DoepferA156 final : public Module {
+public:
+    explicit DoepferA156(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float quantizeVolt(float v, int scaleIdx, int rootSemi, float octShift) const noexcept;
+    float lastQ1_ = 0.0f;
+    int trigSamples_ = 0;
+    SchmittTrigger trig1_;
+};
+
+// 20. A-170 — Doepfer Dual Slew Limiter (Independent Rise/Fall + Symmetric Glide)
+// In:  0=IN_1, 1=IN_2
+// Out: 0=OUT_1, 1=OUT_2
+// Params: 0=TIME_1, 1=RISE_2, 2=FALL_2
+class DoepferA170 final : public Module {
+public:
+    explicit DoepferA170(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float val1_ = 0.0f;
+    float val2_ = 0.0f;
 };
 
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);
