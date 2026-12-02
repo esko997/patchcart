@@ -317,14 +317,26 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
             }
             KeyEvent.KEYCODE_BUTTON_X -> {
                 if (down && event.repeatCount == 0) {
-                    if (fineHeld) session.undo(now) else session.cycleCables(now)
+                    if (session.menuKind == MenuKind.ADD_MODULE && !fineHeld) {
+                        session.cycleAddTargetCase(+1, now)
+                    } else if (fineHeld) {
+                        session.undo(now)
+                    } else {
+                        session.cycleCables(now)
+                    }
                 }
                 refreshAll()
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_Y -> {
                 if (down && event.repeatCount == 0) {
-                    if (fineHeld) session.redo(now) else session.cycleZoom(session.activeDisplay, now)
+                    if (session.menuKind == MenuKind.ADD_MODULE && !fineHeld) {
+                        session.cycleAddTargetRow(+1, now)
+                    } else if (fineHeld) {
+                        session.redo(now)
+                    } else {
+                        session.cycleZoom(session.activeDisplay, now)
+                    }
                 }
                 refreshAll()
                 return true

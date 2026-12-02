@@ -64,6 +64,8 @@ object TargetId {
     const val MOD_MENU_ITEM = 0xFF00
     const val MOD_MENU_CAT  = 0xFF01
     const val MOD_MENU_CLOSE = 0xFF02
+    const val MOD_MENU_DEST_CASE = 0xFF03
+    const val MOD_MENU_DEST_ROW  = 0xFF04
 
     fun pack(kind: Int, modId: Int, subIdx: Int): Int =
         ((kind and 0x7) shl 28) or ((modId and 0xFFFF) shl 12) or (subIdx and 0xFFF)
@@ -92,6 +94,8 @@ class RackViewport(
     var viewW: Int = 480
     var viewH: Int = 270
     var zoomOutSteps: Int = 0
+    /** Maximum integer zoom-out steps available for this display's resolution (down to 1×). */
+    var maxZoomOutSteps: Int = 4
     var focusTargetId: Int = -1
     var pendingJackId: Int = -1
     var activeRowIndex: Int = 0
@@ -108,8 +112,8 @@ class RackSession(
     var doc: PatchDocument = PatchDocument.studioStarterUnpatchedPatch(),
 ) {
     val viewports = arrayOf(
-        RackViewport(displayIndex = 0, caseIndex = 0),
-        RackViewport(displayIndex = 1, caseIndex = 1),
+        RackViewport(displayIndex = 0, caseIndex = 0, mode = ViewportMode.RACK),
+        RackViewport(displayIndex = 1, caseIndex = 1, mode = ViewportMode.PERFORM),
     )
     var activeDisplay: Int = 0
     var dualDisplayActive: Boolean = false
@@ -130,6 +134,8 @@ class RackSession(
     var menuCategory: Int = 0
     var menuCursor: Int = 0
     var menuTargetModId: Int = -1
+    var addTargetCaseIndex: Int = 0
+    var addTargetRowIndex: Int = 0
 
     // Multi-value picker state (Hold A or long-press on multi-choice buttons like QNT·2 Scale/Root!)
     var pickerTitle: String = ""
@@ -317,10 +323,12 @@ class RackSession(
 
     fun cycleZoom(displayIndex: Int, nowMs: Long) {
         val vp = viewports[displayIndex.coerceIn(0, 1)]
-        vp.zoomOutSteps = (vp.zoomOutSteps + 1) % 3
+        val maxSteps = vp.maxZoomOutSteps.coerceAtLeast(2)
+        vp.zoomOutSteps = (vp.zoomOutSteps + 1) % (maxSteps + 1)
         vp.scrollX = 0
         vp.scrollY = 0
-        setStatus("ZOOM STEP -${vp.zoomOutSteps}", nowMs)
+        val scale = (maxSteps + 1 - vp.zoomOutSteps).coerceAtLeast(1)
+        setStatus("ZOOM ${scale}× (STEP -${vp.zoomOutSteps})", nowMs)
     }
 
     fun switchDisplayOrCase(nowMs: Long) {
@@ -438,6 +446,13 @@ class RackSession(
         helpOverlayHeld = false
         menuKind = if (menuKind == kind) MenuKind.NONE else kind
         menuCursor = 0
+        if (menuKind == MenuKind.ADD_MODULE) {
+            val vp = activeViewport()
+            val defaultCase = if (vp.mode == ViewportMode.PERFORM) 0 else vp.caseIndex
+            addTargetCaseIndex = defaultCase.coerceIn(0, doc.cases.lastIndex.coerceAtLeast(0))
+            val maxRow = (doc.cases.getOrNull(addTargetCaseIndex)?.rows?.lastIndex ?: 0).coerceAtLeast(0)
+            addTargetRowIndex = (if (vp.mode == ViewportMode.PERFORM) 0 else vp.activeRowIndex).coerceIn(0, maxRow)
+        }
         if (menuKind == MenuKind.INFO) {
             dsp.readDiagnostics(diagnostics)
         }
@@ -451,6 +466,24 @@ class RackSession(
             }
         }
         setStatus(if (menuKind == MenuKind.NONE) "CLOSED MENU" else menuKind.name.replace('_', ' '), nowMs)
+    }
+
+    /** Cycles destination Skiff inside `+MOD` (`ADD_MODULE`) menu. */
+    fun cycleAddTargetCase(delta: Int, nowMs: Long) {
+        val count = doc.cases.size.coerceAtLeast(1)
+        addTargetCaseIndex = ((addTargetCaseIndex + delta) % count + count) % count
+        addTargetRowIndex = 0
+        val name = doc.cases.getOrNull(addTargetCaseIndex)?.name ?: "SKIFF ${addTargetCaseIndex + 1}"
+        setStatus("DEST: $name → ROW 1", nowMs)
+    }
+
+    /** Cycles destination Row inside `+MOD` (`ADD_MODULE`) menu, including `+NEW ROW`. */
+    fun cycleAddTargetRow(delta: Int, nowMs: Long) {
+        val c = doc.cases.getOrNull(addTargetCaseIndex) ?: return
+        val choices = c.rows.size + 1 // 0..lastIndex = existing rows, rows.size = +NEW ROW
+        addTargetRowIndex = ((addTargetRowIndex + delta) % choices + choices) % choices
+        val rowLbl = if (addTargetRowIndex >= c.rows.size) "+NEW ROW ${c.rows.size + 1}" else "ROW ${addTargetRowIndex + 1}"
+        setStatus("DEST: S${addTargetCaseIndex + 1} → $rowLbl", nowMs)
     }
 
     fun setHelpHold(held: Boolean, nowMs: Long) {
@@ -484,10 +517,12 @@ class RackSession(
         if (menuKind != MenuKind.NONE || zoomOutDelta == 0) return
         cancelActiveTouchDrags()
         val vp = viewports[displayIndex.coerceIn(0, 1)]
-        val next = (vp.zoomOutSteps + zoomOutDelta).coerceIn(0, 2)
+        val maxSteps = vp.maxZoomOutSteps.coerceAtLeast(2)
+        val next = (vp.zoomOutSteps + zoomOutDelta).coerceIn(0, maxSteps)
         if (next != vp.zoomOutSteps) {
             vp.zoomOutSteps = next
-            setStatus("ZOOM STEP -$next", nowMs)
+            val scale = (maxSteps + 1 - next).coerceAtLeast(1)
+            setStatus("ZOOM ${scale}× (STEP -$next)", nowMs)
         }
     }
 
@@ -804,6 +839,8 @@ class RackSession(
         val preset = PatchDocument.FACTORY_PRESETS.getOrNull(index) ?: return
         pushUndoSnapshot()
         doc = preset.second()
+        viewports[0].mode = ViewportMode.RACK
+        viewports[1].mode = if (index == 0) ViewportMode.PERFORM else ViewportMode.RACK
         resetViewportsAndSync()
         menuKind = MenuKind.NONE
         setStatus("LOADED: ${preset.first}", nowMs)
@@ -1071,18 +1108,34 @@ class RackSession(
         when (menuKind) {
             MenuKind.ADD_MODULE -> {
                 val mods = modulesInMenuCategory()
-                if (index in mods.indices) {
+                val targetCase = addTargetCaseIndex.coerceIn(0, doc.cases.lastIndex.coerceAtLeast(0))
+                val c = doc.cases.getOrNull(targetCase)
+                if (index in mods.indices && c != null) {
                     pushUndoSnapshot()
                     val kind = mods[index]
-                    val inst = doc.addModuleToRow(kind, vp.caseIndex, vp.activeRowIndex)
+                    val targetRow = if (addTargetRowIndex >= c.rows.size) {
+                        c.rows += RackRow()
+                        c.rows.lastIndex
+                    } else {
+                        addTargetRowIndex.coerceAtLeast(0)
+                    }
+                    val inst = doc.addModuleToRow(kind, targetCase, targetRow)
                     dsp.syncFullPatch(doc)
+                    // Sync viewport to the destination skiff/row cleanly
+                    val dstDisplay = if (dualDisplayActive) {
+                        viewports.indexOfFirst { it.caseIndex == targetCase && it.mode == ViewportMode.RACK }
+                            .takeIf { it >= 0 } ?: 0
+                    } else 0
+                    val dstVp = viewports[dstDisplay]
+                    if (!dualDisplayActive) dstVp.caseIndex = targetCase
+                    dstVp.activeRowIndex = targetRow
                     menuKind = MenuKind.NONE
-                    setStatus("ADDED ${inst.label}", nowMs)
+                    setStatus("ADDED ${inst.label} → S${targetCase + 1}·R${targetRow + 1}", nowMs)
                 } else if (index == mods.size) {
                     pushUndoSnapshot()
-                    val c = doc.cases.getOrNull(vp.caseIndex)
                     if (c != null) {
                         c.rows += RackRow()
+                        addTargetRowIndex = c.rows.lastIndex
                         vp.activeRowIndex = c.rows.lastIndex
                         menuKind = MenuKind.NONE
                         setStatus("ADDED ROW ${c.rows.size} TO ${c.name}", nowMs)
@@ -1091,6 +1144,8 @@ class RackSession(
                     pushUndoSnapshot()
                     val id = doc.cases.size
                     doc.cases += RackCase(id, "SKIFF ${id + 1}")
+                    addTargetCaseIndex = id
+                    addTargetRowIndex = 0
                     vp.caseIndex = id
                     vp.activeRowIndex = 0
                     vp.scrollX = 0; vp.scrollY = 0
@@ -1233,6 +1288,8 @@ class RackSession(
             val sub = TargetId.subIdx(hit)
             when (modId) {
                 TargetId.MOD_MENU_CAT -> { menuCategory = sub; menuCursor = 0 }
+                TargetId.MOD_MENU_DEST_CASE -> { cycleAddTargetCase(+1, nowMs) }
+                TargetId.MOD_MENU_DEST_ROW -> { cycleAddTargetRow(+1, nowMs) }
                 TargetId.MOD_MENU_ITEM -> { menuCursor = sub; executeMenuItem(sub, nowMs) }
                 TargetId.MOD_MENU_CLOSE -> { menuKind = MenuKind.NONE }
                 else -> { menuKind = MenuKind.NONE }

@@ -327,32 +327,35 @@ data class PatchDocument(
         )
 
         /**
-         * Default startup rig: restrained, classic 2-skiff starter system, completely UNPATCHED (silent on boot!)
-         * with 6 pre-bound MACR macros ready the moment you plug in your first cables.
+         * Default startup rig: restrained, classic unpatched starter system (silent on boot!) with
+         * TWO 3U rows on Skiff A (top screen), Skiff B expansion ready, and 6 pre-bound MACR macros
+         * (bottom screen opens directly to MACR).
          */
         fun studioStarterUnpatchedPatch(): PatchDocument {
             val doc = PatchDocument(name = "STUDIO STARTER")
-            doc.cases += RackCase(0, "SKIFF A · VOICE+OUT", mutableListOf(RackRow()))
-            doc.cases += RackCase(1, "SKIFF B · CV+SEQ", mutableListOf(RackRow()))
+            doc.cases += RackCase(0, "SKIFF A · STUDIO STARTER", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · EXPANSION", mutableListOf(RackRow()))
 
-            // Skiff A: Classic subtractive voice + stereo delay + CRT scope + Bus + Master Out
+            // Skiff A, Row 1: Classic subtractive voice + stereo delay + CRT scope + Master Out
             val vco  = doc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 0, "VCO·1").id
             val vcf  = doc.addModuleToRow(ModuleKind.VCF_SVF,     0, 0, "VCF·1").id
             val env  = doc.addModuleToRow(ModuleKind.ENV_ADSR,    0, 0, "ENV·2").id
             val vca  = doc.addModuleToRow(ModuleKind.VCA_MIX,     0, 0, "VCA·2").id
             val dly  = doc.addModuleToRow(ModuleKind.DLY_BBD,     0, 0, "DLY·1").id
             doc.addModuleToRow(ModuleKind.SCOP_CRT,               0, 0, "SCOP·2")
-            doc.addModuleToRow(ModuleKind.BUS_6,                  0, 0, "BUS↔B")
             doc.addModuleToRow(ModuleKind.OUT_MASTER,             0, 0, "OUT·M")
 
-            // Skiff B: Classic modular CV & sequencing bench (unpatched!)
-            val seq  = doc.addModuleToRow(ModuleKind.SEQ_8,       1, 0, "SEQ·8").id
-            doc.addModuleToRow(ModuleKind.CLK_LOGIC,              1, 0, "CLK·D")
-            doc.addModuleToRow(ModuleKind.LFO_NOISE,              1, 0, "LFO·1")
-            doc.addModuleToRow(ModuleKind.A156_QUANT,             1, 0, "QNT·2")
-            doc.addModuleToRow(ModuleKind.A170_SLEW,              1, 0, "SLW·2")
-            doc.addModuleToRow(ModuleKind.SW_MULT,                1, 0, "SM·4")
-            doc.addModuleToRow(ModuleKind.UTIL_ATTEN,             1, 0, "UTIL·1")
+            // Skiff A, Row 2: Classic modular sequencing, clock, CV & utilities (direct vertical patching!)
+            val seq  = doc.addModuleToRow(ModuleKind.SEQ_8,       0, 1, "SEQ·8").id
+            doc.addModuleToRow(ModuleKind.CLK_LOGIC,              0, 1, "CLK·D")
+            doc.addModuleToRow(ModuleKind.LFO_NOISE,              0, 1, "LFO·1")
+            doc.addModuleToRow(ModuleKind.A156_QUANT,             0, 1, "QNT·2")
+            doc.addModuleToRow(ModuleKind.A170_SLEW,              0, 1, "SLW·2")
+            doc.addModuleToRow(ModuleKind.SW_MULT,                0, 1, "SM·4")
+            doc.addModuleToRow(ModuleKind.UTIL_ATTEN,             0, 1, "UTIL·1")
+            doc.addModuleToRow(ModuleKind.BUS_6,                  0, 1, "BUS↔B")
+
+            // Skiff B: Ready for expansion whenever you add modules or switch bottom screen to RACK
             doc.addModuleToRow(ModuleKind.BUS_6,                  1, 0, "BUS↔A")
 
             // Pre-bound macros so MACR is immediately useful once patched!

@@ -14,6 +14,10 @@ import kotlin.math.sin
  */
 class RackPainter(val session: RackSession) {
 
+    /** True while recording off-screen module jack coordinates so cables never disappear when scrolling. */
+    var isLayoutOnly: Boolean = false
+        internal set
+
     companion object {
         /** Canonical fixed Eurorack 3U faceplate height in Cartridge pixels. */
         const val ROW_HEIGHT_3U = 228
@@ -296,14 +300,21 @@ class RackPainter(val session: RackSession) {
 
         px.setClip(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER)
 
+        val needOffscreenJacks = session.cableVisibility != CableVisibility.HIDE ||
+            vp.pendingJackId > 0 ||
+            session.dragCableFromTarget > 0
+
         for (rIdx in case.rows.indices) {
             val row = case.rows[rIdx]
             val ry = areaTop + rIdx * (ROW_HEIGHT_3U + ROW_GAP) - vp.scrollY
-            if (ry + ROW_HEIGHT_3U < Cart.HEADER || ry > px.h - Cart.FOOTER) continue
+            val rowVisible = ry + ROW_HEIGHT_3U >= Cart.HEADER && ry <= px.h - Cart.FOOTER
+            if (!rowVisible && !needOffscreenJacks) continue
 
-            // Crisp Eurorack aluminum-slate mounting rails behind each 3U row!
-            px.rect(0, ry, px.w, 2, Cart.BAR)
-            px.rect(0, ry + ROW_HEIGHT_3U - 2, px.w, 2, Cart.BAR)
+            if (rowVisible) {
+                // Crisp Eurorack aluminum-slate mounting rails behind each 3U row!
+                px.rect(0, ry, px.w, 2, Cart.BAR)
+                px.rect(0, ry + ROW_HEIGHT_3U - 2, px.w, 2, Cart.BAR)
+            }
 
             var rw = 0
             for (i in row.moduleIds.indices) {
@@ -315,13 +326,23 @@ class RackPainter(val session: RackSession) {
             for (modId in row.moduleIds) {
                 val mod = session.doc.moduleById(modId) ?: continue
                 val mw = mod.kind.widthPx
-                if (x + mw >= -20 && x <= px.w + 20) {
+                val modVisible = rowVisible && x + mw >= -20 && x <= px.w + 20
+                if (modVisible) {
+                    isLayoutOnly = false
                     drawModuleShell(px, vp, mod.id, x, ry, mw, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.CV)
                     ModulePainters.drawBody(this, px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
+                } else if (needOffscreenJacks) {
+                    // Record off-screen jack positions (zero pixels, zero hitboxes) so cables spanning off-screen never vanish!
+                    isLayoutOnly = true
+                    px.setClip(0, 0, 0, 0)
+                    ModulePainters.drawBody(this, px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
+                    isLayoutOnly = false
+                    px.setClip(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER)
                 }
                 x += mw + MOD_GAP
             }
         }
+        isLayoutOnly = false
 
         drawCables(px, vp, nowMs)
 
@@ -365,6 +386,7 @@ class RackPainter(val session: RackSession) {
         session.menuKind == MenuKind.NONE && session.activeDisplay == vp.displayIndex && vp.focusTargetId == tid
 
     fun drawDial(px: Px, vp: RackViewport, modId: Int, paramIdx: Int, label: String, cx: Int, cy: Int, r: Int, accent: Int, nowMs: Long) {
+        if (isLayoutOnly) return
         val tid = TargetId.pack(TargetId.KIND_DIAL, modId, paramIdx)
         val foc = isFocused(vp, tid)
         val held = foc && session.heldAdjust
@@ -377,6 +399,10 @@ class RackPainter(val session: RackSession) {
     fun drawJack(px: Px, vp: RackViewport, modId: Int, portIdx: Int, isOut: Boolean, label: String, cx: Int, cy: Int, color: Int) {
         val kind = if (isOut) TargetId.KIND_JACK_OUT else TargetId.KIND_JACK_IN
         val tid = TargetId.pack(kind, modId, portIdx)
+        vp.jackX[tid] = cx
+        vp.jackY[tid] = cy
+        vp.jackColor[tid] = color
+        if (isLayoutOnly) return
         val foc = isFocused(vp, tid)
         val plugged = session.doc.isJackPlugged(modId, portIdx, isOut)
         val pending = vp.pendingJackId == tid
@@ -390,12 +416,10 @@ class RackPainter(val session: RackSession) {
             px.textCenter(label, cx, cy + 8, if (foc) Cart.GOLD else if (isOut) color else Cart.FOG)
         }
         vp.hits.add(tid, kind, cx - 10, cy - 10, 21, 24, cx, cy)
-        vp.jackX[tid] = cx
-        vp.jackY[tid] = cy
-        vp.jackColor[tid] = color
     }
 
     fun drawBtn(px: Px, vp: RackViewport, modId: Int, subIdx: Int, x: Int, y: Int, w: Int, h: Int, label: String, lit: Boolean, accent: Int) {
+        if (isLayoutOnly) return
         val tid = TargetId.pack(TargetId.KIND_BTN, modId, subIdx)
         val foc = isFocused(vp, tid)
         px.button(x, y, w, h, label, lit, accent, foc, foc && session.heldAdjust)
@@ -408,8 +432,8 @@ class RackPainter(val session: RackSession) {
         // Dim backdrop
         px.rect(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER, Cart.withAlpha(Cart.INK, 190))
 
-        val mw = (px.w - 36).coerceIn(240, 340)
-        val mh = (px.h - Cart.HEADER - Cart.FOOTER - 18).coerceIn(150, 210)
+        val mw = (px.w - 36).coerceIn(240, 348)
+        val mh = (px.h - Cart.HEADER - Cart.FOOTER - 18).coerceIn(160, 224)
         val mx = (px.w - mw) / 2
         val my = Cart.HEADER + (px.h - Cart.HEADER - Cart.FOOTER - mh) / 2
 
@@ -435,19 +459,54 @@ class RackPainter(val session: RackSession) {
         px.text("X", cx + 4, my + 5, Cart.ERROR)
         vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_CLOSE, 0), TargetId.KIND_BTN, cx - 2, my, 18, 18)
 
-        var y = my + 20
+        var y = my + 19
         if (session.menuKind == MenuKind.ADD_MODULE) {
+            // Destination Skiff -> Row picker strip (tappable pills; X = Skiff, Y = Row on controller)
+            val dstCaseIdx = session.addTargetCaseIndex.coerceIn(0, session.doc.cases.lastIndex.coerceAtLeast(0))
+            val dstCase = session.doc.cases.getOrNull(dstCaseIdx)
+            val rowTotal = dstCase?.rows?.size ?: 1
+            val dstRowIdx = session.addTargetRowIndex.coerceIn(0, rowTotal)
+            val caseLbl = "S${dstCaseIdx + 1}:${(dstCase?.name ?: "SKIFF").substringAfter("· ").take(12)} ▾"
+            val rowLbl = if (dstRowIdx >= rowTotal) "+NEW ROW ${rowTotal + 1} ▾" else "ROW ${dstRowIdx + 1}/$rowTotal ▾"
+
+            var dx = mx + 6
+            px.text("TO:", dx, y + 3, Cart.FOG)
+            dx += px.textWidth("TO:") + 3
+            if (session.gamepadConnected) {
+                px.cap(dx, y + 1, "X", Cart.lane(1))
+                dx += px.textWidth("X") + 6
+            }
+            val cw = (px.textWidth(caseLbl) + 6).coerceAtMost(mw - 132)
+            px.rect(dx, y, cw, 12, Cart.DEEP)
+            px.rect(dx, y + 11, cw, 1, Cart.GOLD)
+            px.text(caseLbl, dx + 3, y + 2, Cart.GOLD)
+            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_DEST_CASE, 0), TargetId.KIND_BTN, dx, y, cw, 13)
+            dx += cw + 3
+
+            px.text("→", dx, y + 2, Cart.FOG)
+            dx += px.textWidth("→") + 3
+            if (session.gamepadConnected) {
+                px.cap(dx, y + 1, "Y", Cart.lane(3))
+                dx += px.textWidth("Y") + 6
+            }
+            val rwChip = (px.textWidth(rowLbl) + 6).coerceAtMost((mx + mw - 6 - dx).coerceAtLeast(48))
+            px.rect(dx, y, rwChip, 12, Cart.DEEP)
+            px.rect(dx, y + 11, rwChip, 1, Cart.lane(6))
+            px.text(rowLbl, dx + 3, y + 2, if (dstRowIdx >= rowTotal) Cart.GOLD else Cart.lane(6))
+            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_DEST_ROW, 0), TargetId.KIND_BTN, dx, y, rwChip, 13)
+            y += 15
+
             // Category strip
             var tx = mx + 6
             for ((ci, cat) in ModuleCategory.entries.withIndex()) {
                 val tw = px.textWidth(cat.label) + 6
                 val on = ci == session.menuCategory
                 px.rect(tx, y, tw, 12, if (on) Cart.GOLD else Cart.DEEP)
-                px.text(cat.label, tx + 3, y + 3, if (on) Cart.INK else Cart.BONE)
+                px.text(cat.label, tx + 3, y + 3, if (on) Cart.ON_ACCENT else Cart.BONE)
                 vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_CAT, ci), TargetId.KIND_BTN, tx, y, tw, 13)
                 tx += tw + 2
             }
-            y += 16
+            y += 15
 
             val mods = session.modulesInMenuCategory()
             val items = mutableListOf<Triple<String, String, Int>>()
@@ -534,7 +593,7 @@ class RackPainter(val session: RackSession) {
                 "HOLD JACK"  to "Long-press plugged jack to unplug",
                 "HOLD TITLE" to "Long-press module title to edit/tune",
                 "2F DRAG"    to "Two-finger drag pans anywhere",
-                "2F PINCH"   to "Pinch steps integer zoom (1×..4×)",
+                "2F PINCH"   to "Pinch steps integer zoom (down to 1×)",
                 "3F HOLD"    to "Hold 3 fingers to peek gestures",
                 "MACR/MUTE"  to "Macro Switchboard · Kill-all Mute",
                 "INFO/PATCH" to "Themes/Haptics/WAV · +Blank/Presets",
@@ -659,6 +718,7 @@ class RackPainter(val session: RackSession) {
         if (session.gamepadConnected) {
             val hints = when {
                 session.menuKind == MenuKind.HELP -> arrayOf("B" to "CLOSE")
+                session.menuKind == MenuKind.ADD_MODULE -> arrayOf("A" to "ADD", "X" to "SKIFF", "Y" to "ROW", "←→" to "CAT", "B" to "CLOSE")
                 session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")
                 session.l2ModifierHeld && !session.heldAdjust -> arrayOf("↑" to "MUTE", "↓" to "FIND", "→" to "CABLE", "←" to "BACK", "B" to "EDIT", "X" to "UNDO")
                 vp.pendingJackId > 0 -> arrayOf("A" to "PLUG", "B" to "CANCEL", "X" to "CABLES")

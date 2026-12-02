@@ -192,8 +192,10 @@ internal object ModulePainters {
             if (cur) px.rect(bx, gy + barH - fillH, barW, 2, Cart.WHITE)
             // Pitch bar hit target (A+stick/drag adjusts pitch, B toggles gate)
             val tid = TargetId.pack(TargetId.KIND_SEQ_STEP, m.id, i)
-            if (rp.isFocused(vp, tid)) px.cursor(bx - 1, gy - 1, barW + 2, barH + 2, rp.session.heldAdjust)
-            vp.hits.add(tid, TargetId.KIND_SEQ_STEP, bx, gy, barW, barH)
+            if (!rp.isLayoutOnly) {
+                if (rp.isFocused(vp, tid)) px.cursor(bx - 1, gy - 1, barW + 2, barH + 2, rp.session.heldAdjust)
+                vp.hits.add(tid, TargetId.KIND_SEQ_STEP, bx, gy, barW, barH)
+            }
 
             // Dedicated visible Step Gate ON/OFF toggle button right below each pitch bar (tap or press A!)
             val gBy = gy + barH + 3
@@ -202,8 +204,10 @@ internal object ModulePainters {
             px.rect(bx, gBy, barW, 11, Cart.INK)
             px.rect(bx + 1, gBy + 1, barW - 2, 9, if (gateOn) (if (cur) Cart.GOLD else Cart.lane(2)) else Cart.DEEP)
             px.textCenter(if (gateOn) "●" else "○", bx + barW / 2, gBy + 2, if (gateOn) Cart.ON_ACCENT else Cart.FOG)
-            if (gFoc) px.cursor(bx - 1, gBy - 1, barW + 2, 13, false)
-            vp.hits.add(gTid, TargetId.KIND_BTN, bx, gBy, barW, 12)
+            if (!rp.isLayoutOnly) {
+                if (gFoc) px.cursor(bx - 1, gBy - 1, barW + 2, 13, false)
+                vp.hits.add(gTid, TargetId.KIND_BTN, bx, gBy, barW, 12)
+            }
         }
         px.text("GATES: TAP ●/○ OR B", x + 10, y + 96, Cart.FOG)
         rp.drawBtn(px, vp, m.id, 0, x + 10, y + 108, 48, 15, if (running) "► RUN" else "■ STOP", running, Cart.lane(3))
@@ -336,7 +340,7 @@ internal object ModulePainters {
         val dotX = padX + 4 + (rp.session.doc.param(m.id, 4) * (padW - 10)).roundToInt()
         val dotY = padY + padH - 6 - (rp.session.doc.param(m.id, 5) * (padH - 10)).roundToInt()
         px.rect(dotX - 2, dotY - 2, 5, 5, Cart.GOLD)
-        vp.hits.add(TargetId.pack(TargetId.KIND_KEY, m.id, 99), TargetId.KIND_KEY, padX, padY, padW, padH)
+        if (!rp.isLayoutOnly) vp.hits.add(TargetId.pack(TargetId.KIND_KEY, m.id, 99), TargetId.KIND_KEY, padX, padY, padW, padH)
 
         // Playable 1-octave keyboard
         val whites = intArrayOf(0, 2, 4, 5, 7, 9, 11, 12)
@@ -351,8 +355,10 @@ internal object ModulePainters {
             px.rect(bx + 1, ky + kh - 4, kw - 2, 3, if (dn) Cart.lane(3) else Cart.FOG)
             px.textCenter(wNames[i], bx + kw / 2, ky + kh - 14, Cart.INK)
             val kid = TargetId.pack(TargetId.KIND_KEY, m.id, n)
-            if (rp.isFocused(vp, kid)) px.cursor(bx, ky, kw, kh, dn)
-            vp.hits.add(kid, TargetId.KIND_KEY, bx, ky, kw, kh, bx + kw / 2, ky + kh - 16)
+            if (!rp.isLayoutOnly) {
+                if (rp.isFocused(vp, kid)) px.cursor(bx, ky, kw, kh, dn)
+                vp.hits.add(kid, TargetId.KIND_KEY, bx, ky, kw, kh, bx + kw / 2, ky + kh - 16)
+            }
         }
         val blacks = arrayOf(0 to 1, 1 to 3, 3 to 6, 4 to 8, 5 to 10)
         for ((slot, n) in blacks) {
@@ -362,8 +368,10 @@ internal object ModulePainters {
             px.rect(bx + 1, ky + 1, 13, 51, if (dn) Cart.lane(0) else Cart.DUSK)
             px.rect(bx + 2, ky + 2, 11, 2, if (dn) Cart.WHITE else Cart.SLATE)
             val kid = TargetId.pack(TargetId.KIND_KEY, m.id, n)
-            if (rp.isFocused(vp, kid)) px.cursor(bx - 1, ky - 1, 17, 56, dn)
-            vp.hits.add(kid, TargetId.KIND_KEY, bx, ky, 15, 54)
+            if (!rp.isLayoutOnly) {
+                if (rp.isFocused(vp, kid)) px.cursor(bx - 1, ky - 1, 17, 56, dn)
+                vp.hits.add(kid, TargetId.KIND_KEY, bx, ky, 15, 54)
+            }
         }
 
         val jy = y + h - 22

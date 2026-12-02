@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import org.cartridgeui.Cart
 import org.cartridgeui.Px
 import org.cartridgeui.android.AndroidCartSurface
 import org.patchcart.core.RackPainter
@@ -108,6 +109,10 @@ class RackView(
 
         val now = SystemClock.uptimeMillis()
         val vp = session.viewports[displayIndex]
+        var baseScale = 1
+        while (availW / (baseScale + 1) >= Cart.MIN_WIDTH && availH / (baseScale + 1) >= Cart.MIN_HEIGHT) baseScale++
+        vp.maxZoomOutSteps = (baseScale - 1).coerceAtLeast(0)
+        vp.zoomOutSteps = vp.zoomOutSteps.coerceIn(0, vp.maxZoomOutSteps)
         canvas.save()
         canvas.translate(safeLeft.toFloat(), safeTop.toFloat())
         surface.canvas = canvas

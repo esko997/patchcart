@@ -62,7 +62,7 @@ internal object ModulePaintersV4 {
         px.line(cx, cy, dotX, dotY, Cart.lane(6), 1)
         px.disc(dotX, dotY, 4, if (rec) Cart.ERROR else Cart.GOLD)
         px.disc(dotX, dotY, 2, Cart.WHITE)
-        vp.hits.add(TargetId.pack(TargetId.KIND_KEY, m.id, 98), TargetId.KIND_KEY, padX, padY, padS, padS, cx, cy)
+        if (!rp.isLayoutOnly) vp.hits.add(TargetId.pack(TargetId.KIND_KEY, m.id, 98), TargetId.KIND_KEY, padX, padY, padS, padS, cx, cy)
 
         // REC / LOOP buttons + SPEED dial
         rp.drawBtn(px, vp, m.id, 0, x + 7,  y + 112, 34, 13, if (rec) "●REC" else "REC", rec, Cart.ERROR)

@@ -358,4 +358,75 @@ class CoreTests {
         session.onButtonADown(250L)
         assertTrue("SEQ·8 dedicated gate button toggled step 1 gate", session.doc.param(seq.id, 10) != beforeGate)
     }
+
+    @Test
+    fun playtestV091DefaultLayoutAddTargetOffscreenCablesAndTabletZoom() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // 1. Default unpatched startup rig: 2 rows on top Skiff A, 0 cables, bottom screen opens on MACR!
+        assertEquals("STUDIO STARTER", session.doc.name)
+        assertEquals(0, session.doc.cables.size)
+        assertEquals(2, session.doc.cases[0].rows.size)
+        assertTrue(session.doc.cases[0].rows[0].moduleIds.isNotEmpty())
+        assertTrue(session.doc.cases[0].rows[1].moduleIds.isNotEmpty())
+        assertEquals(ViewportMode.RACK, session.viewports[0].mode)
+        assertEquals(ViewportMode.PERFORM, session.viewports[1].mode)
+
+        // 2. Add module destination selector: pick Skiff -> Row (including +NEW ROW)!
+        session.openMenu(MenuKind.ADD_MODULE, 10L)
+        assertEquals(0, session.addTargetCaseIndex)
+        assertEquals(0, session.addTargetRowIndex)
+        session.cycleAddTargetRow(+1, 12L) // Row 2 (index 1) of Skiff A
+        assertEquals(1, session.addTargetRowIndex)
+        val row1Before = session.doc.cases[0].rows[1].moduleIds.size
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 15L)
+        painter.draw(px, displayIndex = 0, nowMs = 15L)
+        px.end()
+        session.executeMenuItem(0, 20L)
+        assertEquals(row1Before + 1, session.doc.cases[0].rows[1].moduleIds.size)
+
+        // Pick Skiff B -> +NEW ROW (creates row 2 on Skiff B automatically!)
+        session.openMenu(MenuKind.ADD_MODULE, 25L)
+        session.cycleAddTargetCase(+1, 26L)
+        assertEquals(1, session.addTargetCaseIndex)
+        session.cycleAddTargetRow(+1, 27L) // Skiff B has 1 row -> index 1 = +NEW ROW
+        assertEquals(1, session.addTargetRowIndex)
+        session.executeMenuItem(0, 30L)
+        assertEquals(2, session.doc.cases[1].rows.size)
+        assertEquals(1, session.doc.cases[1].rows[1].moduleIds.size)
+        assertEquals(1, session.viewports[0].caseIndex)
+
+        // 3. Off-screen module scrolling MUST keep jack positions populated so cables never disappear!
+        session.viewports[0].caseIndex = 0
+        val vcoId = session.doc.cases[0].rows[0].moduleIds.first()
+        val lastRow1Id = session.doc.cases[0].rows[1].moduleIds.last()
+        session.doc.cables += PatchCable(session.doc.nextCableId++, vcoId, 0, lastRow1Id, 0, 0)
+        // Scroll far right & down on a compact viewport so vcoId (Row 0, left) is completely off-screen!
+        session.viewports[0].scrollX = 400
+        session.viewports[0].scrollY = 230
+        px.begin(1280, 720, zoomOutSteps = 0, full = true, nowMs = 40L)
+        painter.draw(px, displayIndex = 0, nowMs = 40L)
+        px.end()
+        val offscreenOutTid = TargetId.pack(TargetId.KIND_JACK_OUT, vcoId, 0)
+        val visibleInTid = TargetId.pack(TargetId.KIND_JACK_IN, lastRow1Id, 0)
+        assertTrue("Off-screen source jack must stay recorded for cables", session.viewports[0].jackX.containsKey(offscreenOutTid))
+        assertTrue("Destination jack must stay recorded for cables", session.viewports[0].jackX.containsKey(visibleInTid))
+
+        // 4. Tablet deep zoom-out beyond -2 (e.g. 2560x1600 tablet: baseScale=6 -> maxZoomOutSteps=5 -> 6x down to 1x!)
+        session.viewports[0].maxZoomOutSteps = 5
+        session.viewports[0].zoomOutSteps = 0
+        for (expected in 1..5) {
+            session.onPinchZoom(0, +1, 50L + expected)
+            assertEquals(expected, session.viewports[0].zoomOutSteps)
+        }
+        px.begin(2560, 1600, zoomOutSteps = 5, full = true, nowMs = 60L)
+        assertEquals(1, px.k)
+        painter.draw(px, displayIndex = 0, nowMs = 60L)
+        px.end()
+        // cycleZoom wraps cleanly after maxZoomOutSteps
+        session.cycleZoom(0, 65L)
+        assertEquals(0, session.viewports[0].zoomOutSteps)
+    }
 }
