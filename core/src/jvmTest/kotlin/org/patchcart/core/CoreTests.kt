@@ -115,4 +115,43 @@ class CoreTests {
         session.loadUserSlot(0, 50L)
         assertEquals(startCount + 1, session.doc.modules.size)
     }
+
+    @Test
+    fun polishFeaturesHelpOverlayMusicalUnitsUndoAndMultiDeviceAspects() {
+        // Real musical readouts
+        assertTrue(ParamFormat.formatParam(ModuleKind.VCO_COMPLEX, 0, 0.5f).contains("262 Hz"))
+        assertTrue(ParamFormat.formatParam(ModuleKind.SEQ_8, 0, 0.5f).contains("BPM"))
+        assertTrue(ParamFormat.formatParam(ModuleKind.DLY_BBD, 0, 0.5f).contains("ms"))
+
+        // Hold L2+R2 help overlay & Info overlay
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        session.setHelpHold(true, 10L)
+        assertEquals(MenuKind.HELP, session.menuKind)
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 10L)
+        painter.draw(px, displayIndex = 0, nowMs = 10L)
+        px.end()
+        session.setHelpHold(false, 20L)
+        assertEquals(MenuKind.NONE, session.menuKind)
+
+        // Undo / Redo on module addition
+        val beforeCount = session.doc.modules.size
+        session.openMenu(MenuKind.ADD_MODULE, 30L)
+        session.executeMenuItem(0, 40L)
+        assertEquals(beforeCount + 1, session.doc.modules.size)
+        session.undo(50L)
+        assertEquals(beforeCount, session.doc.modules.size)
+        session.redo(60L)
+        assertEquals(beforeCount + 1, session.doc.modules.size)
+
+        // Multi-device aspect ratios: Retroid Pocket Duo (1080x1920 + 1280x960), Z Fold 8 unfolded (~1812x2176), S25 (1440x3120)
+        for ((w, h) in listOf(1080 to 1920, 1280 to 960, 1812 to 2176, 1440 to 3120)) {
+            px.begin(w, h, zoomOutSteps = 0, full = true, nowMs = 70L)
+            painter.draw(px, displayIndex = 0, nowMs = 70L)
+            px.end()
+            assertTrue("Canvas should render cleanly at ${w}x${h}", px.w >= 320 && px.h >= 240)
+        }
+    }
 }

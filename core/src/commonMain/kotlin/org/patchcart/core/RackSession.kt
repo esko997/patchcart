@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 
 enum class CableVisibility { FULL, DIM, HIDE }
 enum class ViewportMode { RACK, OVERVIEW }
-enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT }
+enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO }
 
 /**
  * Target ID bit-packing (zero allocation per frame):
@@ -31,6 +31,8 @@ object TargetId {
     const val HDR_PATCH = 101
     const val HDR_EDIT = 102
     const val HDR_ZOOM = 103
+    const val HDR_HELP = 104
+    const val HDR_INFO = 105
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Menu item overlay targets (modId = 0xFF00, subIdx = row index)
@@ -60,6 +62,10 @@ class RackViewport(
 ) {
     var scrollX: Int = 0
     var scrollY: Int = 0
+    var maxScrollX: Int = 0
+    var maxScrollY: Int = 0
+    var viewW: Int = 480
+    var viewH: Int = 270
     var zoomOutSteps: Int = 0
     var focusTargetId: Int = -1
     var pendingJackId: Int = -1
@@ -88,9 +94,14 @@ class RackSession(
 
     // Cartridge modal menu state (drawn on activeDisplay)
     var menuKind: MenuKind = MenuKind.NONE
+    var helpOverlayHeld: Boolean = false
     var menuCategory: Int = 0
     var menuCursor: Int = 0
     var menuTargetModId: Int = -1
+
+    val diagnostics = AudioDiagnostics()
+    private val undoStack = ArrayDeque<String>(24)
+    private val redoStack = ArrayDeque<String>(24)
 
     var statusMessage: String = "PATCH READY"
         private set
@@ -196,8 +207,12 @@ class RackSession(
     }
 
     fun openMenu(kind: MenuKind, nowMs: Long) {
+        helpOverlayHeld = false
         menuKind = if (menuKind == kind) MenuKind.NONE else kind
         menuCursor = 0
+        if (menuKind == MenuKind.INFO) {
+            dsp.readDiagnostics(diagnostics)
+        }
         if (menuKind == MenuKind.MODULE_EDIT) {
             val foc = activeViewport().focusTargetId
             menuTargetModId = if (foc > 0) TargetId.modId(foc) else -1
@@ -210,8 +225,53 @@ class RackSession(
         setStatus(if (menuKind == MenuKind.NONE) "CLOSED MENU" else menuKind.name.replace('_', ' '), nowMs)
     }
 
+    fun setHelpHold(held: Boolean, nowMs: Long) {
+        if (held) {
+            if (menuKind == MenuKind.NONE) {
+                menuKind = MenuKind.HELP
+                helpOverlayHeld = true
+                setStatus("KEYBINDS & CONTROLS", nowMs)
+            }
+        } else if (helpOverlayHeld && menuKind == MenuKind.HELP) {
+            menuKind = MenuKind.NONE
+            helpOverlayHeld = false
+            setStatus("PATCH READY", nowMs)
+        }
+    }
+
+    private fun pushUndoSnapshot() {
+        undoStack.addLast(toJson())
+        if (undoStack.size > 20) undoStack.removeFirst()
+        redoStack.clear()
+    }
+
+    fun undo(nowMs: Long) {
+        if (undoStack.isEmpty()) {
+            setStatus("NOTHING TO UNDO", nowMs)
+            return
+        }
+        redoStack.addLast(toJson())
+        val prev = undoStack.removeLast()
+        doc = json.decodeFromString(prev)
+        resetViewportsAndSync()
+        setStatus("UNDO (${undoStack.size} LEFT)", nowMs)
+    }
+
+    fun redo(nowMs: Long) {
+        if (redoStack.isEmpty()) {
+            setStatus("NOTHING TO REDO", nowMs)
+            return
+        }
+        undoStack.addLast(toJson())
+        val next = redoStack.removeLast()
+        doc = json.decodeFromString(next)
+        resetViewportsAndSync()
+        setStatus("REDO (${redoStack.size} LEFT)", nowMs)
+    }
+
     fun loadFactoryPreset(index: Int, nowMs: Long) {
         val preset = PatchDocument.FACTORY_PRESETS.getOrNull(index) ?: return
+        pushUndoSnapshot()
         doc = preset.second()
         resetViewportsAndSync()
         menuKind = MenuKind.NONE
@@ -328,10 +388,38 @@ class RackSession(
             }
             return
         }
-        val next = vp.hits.moveSpatial(vp.focusTargetId, dx, dy)
-        if (next > 0) {
+        val prev = vp.focusTargetId
+        val next = vp.hits.moveSpatial(prev, dx, dy)
+        if (next > 0 && next != prev) {
             vp.focusTargetId = next
+            autoScrollToTarget(vp, next)
             describeTarget(next, nowMs)
+        } else {
+            // If cursor is at the edge of the visible rack and more modules/rows lie off-screen, pan smoothly!
+            val oldX = vp.scrollX
+            val oldY = vp.scrollY
+            if (dx != 0) vp.scrollX = (vp.scrollX + dx * 84).coerceIn(0, vp.maxScrollX)
+            if (dy != 0) vp.scrollY = (vp.scrollY + dy * 114).coerceIn(0, vp.maxScrollY)
+            if (vp.scrollX != oldX || vp.scrollY != oldY) {
+                setStatus("PAN RACK (${vp.scrollX}, ${vp.scrollY})", nowMs)
+            }
+        }
+    }
+
+    private fun autoScrollToTarget(vp: RackViewport, tid: Int) {
+        val cx = vp.hits.cxOf(tid)
+        val cy = vp.hits.cyOf(tid)
+        val marginX = 36
+        val marginY = 32
+        if (cx < marginX && vp.scrollX > 0) {
+            vp.scrollX = (vp.scrollX - (marginX - cx + 28)).coerceIn(0, vp.maxScrollX)
+        } else if (cx > vp.viewW - marginX && vp.scrollX < vp.maxScrollX) {
+            vp.scrollX = (vp.scrollX + (cx - (vp.viewW - marginX) + 28)).coerceIn(0, vp.maxScrollX)
+        }
+        if (cy < 20 + marginY && vp.scrollY > 0) {
+            vp.scrollY = (vp.scrollY - (20 + marginY - cy + 28)).coerceIn(0, vp.maxScrollY)
+        } else if (cy > vp.viewH - 16 - marginY && vp.scrollY < vp.maxScrollY) {
+            vp.scrollY = (vp.scrollY + (cy - (vp.viewH - 16 - marginY) + 28)).coerceIn(0, vp.maxScrollY)
         }
     }
 
@@ -409,7 +497,8 @@ class RackSession(
         MenuKind.ADD_MODULE -> modulesInMenuCategory().size + 2 // + ADD ROW, + ADD CASE
         MenuKind.PATCHES -> PatchDocument.FACTORY_PRESETS.size + 8 // 4 Load slots + 4 Save slots
         MenuKind.MODULE_EDIT -> 3 // Move Left, Move Right, Delete
-        MenuKind.NONE -> 0
+        MenuKind.INFO -> 2 // Undo, Redo
+        MenuKind.HELP, MenuKind.NONE -> 0
     }
 
     fun executeMenuItem(index: Int, nowMs: Long) {
@@ -418,12 +507,14 @@ class RackSession(
             MenuKind.ADD_MODULE -> {
                 val mods = modulesInMenuCategory()
                 if (index in mods.indices) {
+                    pushUndoSnapshot()
                     val kind = mods[index]
                     val inst = doc.addModuleToRow(kind, vp.caseIndex, vp.activeRowIndex)
                     dsp.syncFullPatch(doc)
                     menuKind = MenuKind.NONE
                     setStatus("ADDED ${inst.label}", nowMs)
                 } else if (index == mods.size) {
+                    pushUndoSnapshot()
                     val c = doc.cases.getOrNull(vp.caseIndex)
                     if (c != null) {
                         c.rows += RackRow()
@@ -432,6 +523,7 @@ class RackSession(
                         setStatus("ADDED ROW ${c.rows.size} TO ${c.name}", nowMs)
                     }
                 } else if (index == mods.size + 1) {
+                    pushUndoSnapshot()
                     val id = doc.cases.size
                     doc.cases += RackCase(id, "SKIFF ${id + 1}")
                     vp.caseIndex = id
@@ -453,9 +545,10 @@ class RackSession(
                 val mid = menuTargetModId
                 val lbl = doc.moduleById(mid)?.label ?: "MOD"
                 when (index) {
-                    0 -> { doc.moveModuleInRow(mid, -1); setStatus("MOVED $lbl LEFT", nowMs) }
-                    1 -> { doc.moveModuleInRow(mid, +1); setStatus("MOVED $lbl RIGHT", nowMs) }
+                    0 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, -1); setStatus("MOVED $lbl LEFT", nowMs) }
+                    1 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, +1); setStatus("MOVED $lbl RIGHT", nowMs) }
                     2 -> {
+                        pushUndoSnapshot()
                         if (doc.removeModuleById(mid)) {
                             dsp.syncFullPatch(doc)
                             vp.focusTargetId = -1
@@ -466,7 +559,13 @@ class RackSession(
                     }
                 }
             }
-            MenuKind.NONE -> {}
+            MenuKind.INFO -> {
+                when (index) {
+                    0 -> { menuKind = MenuKind.NONE; undo(nowMs) }
+                    1 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                }
+            }
+            MenuKind.HELP, MenuKind.NONE -> {}
         }
     }
 
@@ -523,6 +622,8 @@ class RackSession(
                 sub == TargetId.HDR_PATCH -> openMenu(MenuKind.PATCHES, nowMs)
                 sub == TargetId.HDR_EDIT -> openMenu(MenuKind.MODULE_EDIT, nowMs)
                 sub == TargetId.HDR_ZOOM -> cycleZoom(activeDisplay, nowMs)
+                sub == TargetId.HDR_HELP -> openMenu(MenuKind.HELP, nowMs)
+                sub == TargetId.HDR_INFO -> openMenu(MenuKind.INFO, nowMs)
                 sub >= TargetId.HDR_TAB_BASE -> {
                     val ci = (sub - TargetId.HDR_TAB_BASE).coerceIn(0, doc.cases.lastIndex)
                     vp.caseIndex = ci; vp.scrollX = 0; vp.scrollY = 0
@@ -646,8 +747,8 @@ class RackSession(
         dsp.setParam(modId, paramIdx, value)
         markFlash(modId, paramIdx, nowMs)
         val m = doc.moduleById(modId)
-        if (m != null && m.kind != ModuleKind.SEQ_8 && m.kind != ModuleKind.KEYS_PAD) {
-            setStatus("${m.label} P${paramIdx + 1}: ${(value * 100f).roundToInt()}%", nowMs)
+        if (m != null && m.kind != ModuleKind.KEYS_PAD) {
+            setStatus("${m.label} ${ParamFormat.formatParam(m.kind, paramIdx, value)}", nowMs)
         }
     }
 
@@ -768,11 +869,13 @@ class RackSession(
 
         val existing = doc.cables.indexOfFirst { it.fromModule == fm && it.fromPort == fp && it.toModule == tm && it.toPort == tp }
         if (existing >= 0) {
+            pushUndoSnapshot()
             val removed = doc.cables.removeAt(existing)
             dsp.removeCable(removed.id)
             setStatus("UNPLUGGED CABLE", nowMs)
             return
         }
+        pushUndoSnapshot()
         val lane = doc.moduleById(fm)?.kind?.accentLane ?: 0
         val cable = PatchCable(doc.nextCableId++, fm, fp, tm, tp, lane)
         doc.cables += cable
@@ -786,6 +889,7 @@ class RackSession(
             else it.toModule == modId && it.toPort == portIdx
         }
         if (idx >= 0) {
+            pushUndoSnapshot()
             val removed = doc.cables.removeAt(idx)
             dsp.removeCable(removed.id)
             setStatus("UNPLUGGED ${doc.moduleById(modId)?.label ?: modId}", nowMs)
@@ -793,18 +897,32 @@ class RackSession(
     }
 
     private fun describeTarget(id: Int, nowMs: Long) {
-        val m = doc.moduleById(TargetId.modId(id)) ?: return
-        val k = TargetId.kind(id)
-        val kindStr = when (k) {
-            TargetId.KIND_DIAL -> "DIAL"
-            TargetId.KIND_BTN -> "BTN"
-            TargetId.KIND_JACK_IN -> "IN"
-            TargetId.KIND_JACK_OUT -> "OUT"
-            TargetId.KIND_SEQ_STEP -> "STEP ${TargetId.subIdx(id) + 1}"
-            TargetId.KIND_KEY -> "KEY"
-            else -> ""
+        val modId = TargetId.modId(id)
+        val sub = TargetId.subIdx(id)
+        val m = doc.moduleById(modId) ?: return
+        when (TargetId.kind(id)) {
+            TargetId.KIND_DIAL -> setStatus("${m.label} ${ParamFormat.formatParam(m.kind, sub, doc.param(modId, sub))}", nowMs)
+            TargetId.KIND_BTN -> setStatus("${m.label} BUTTON", nowMs)
+            TargetId.KIND_JACK_IN, TargetId.KIND_JACK_OUT -> {
+                val isOut = TargetId.kind(id) == TargetId.KIND_JACK_OUT
+                val jName = ParamFormat.jackName(m.kind, sub, isOut)
+                val cable = doc.cables.lastOrNull {
+                    if (isOut) it.fromModule == modId && it.fromPort == sub
+                    else it.toModule == modId && it.toPort == sub
+                }
+                if (cable != null) {
+                    val peerMod = doc.moduleById(if (isOut) cable.toModule else cable.fromModule)
+                    val peerPort = if (isOut) cable.toPort else cable.fromPort
+                    val peerJack = if (peerMod != null) "${peerMod.label} ${ParamFormat.jackName(peerMod.kind, peerPort, !isOut)}" else "?"
+                    val arrow = if (isOut) "→" else "←"
+                    setStatus("${m.label} $jName $arrow $peerJack (B:UNPLUG)", nowMs)
+                } else {
+                    setStatus("${m.label} $jName (${if (isOut) "OUT" else "IN"})", nowMs)
+                }
+            }
+            TargetId.KIND_SEQ_STEP -> setStatus("${m.label} ${ParamFormat.formatParam(m.kind, 2 + sub, doc.param(modId, 2 + sub))}", nowMs)
+            TargetId.KIND_KEY -> setStatus("${m.label} KEY", nowMs)
         }
-        setStatus("${m.label} $kindStr", nowMs)
     }
 
     fun toJson(): String = json.encodeToString(doc)

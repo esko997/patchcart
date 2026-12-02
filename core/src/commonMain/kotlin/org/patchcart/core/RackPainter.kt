@@ -23,6 +23,8 @@ class RackPainter(val session: RackSession) {
 
     fun draw(px: Px, displayIndex: Int, nowMs: Long, batteryPct: Int = 84) {
         val vp = session.viewports[displayIndex.coerceIn(0, 1)]
+        vp.viewW = px.w
+        vp.viewH = px.h
         vp.hits.clear()
         vp.jackX.clear()
         vp.jackY.clear()
@@ -80,6 +82,8 @@ class RackPainter(val session: RackSession) {
             rx -= 3
         }
 
+        hdrChip("?", TargetId.HDR_HELP, session.menuKind == MenuKind.HELP, Cart.GOLD)
+        hdrChip("INFO", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
         hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
         hdrChip("EDIT", TargetId.HDR_EDIT, session.menuKind == MenuKind.MODULE_EDIT, Cart.lane(3))
         hdrChip("PATCH", TargetId.HDR_PATCH, session.menuKind == MenuKind.PATCHES, Cart.lane(1))
@@ -141,6 +145,8 @@ class RackPainter(val session: RackSession) {
         val totalH = rowCount * ROW_HEIGHT_3U + (rowCount - 1) * ROW_GAP
         val maxScrollX = (maxRowW + 8 - px.w).coerceAtLeast(0)
         val maxScrollY = (totalH + 4 - areaH).coerceAtLeast(0)
+        vp.maxScrollX = maxScrollX
+        vp.maxScrollY = maxScrollY
         vp.scrollX = vp.scrollX.coerceIn(0, maxScrollX)
         vp.scrollY = vp.scrollY.coerceIn(0, maxScrollY)
 
@@ -268,6 +274,8 @@ class RackPainter(val session: RackSession) {
             MenuKind.ADD_MODULE -> "ADD MODULE TO RACK"
             MenuKind.PATCHES -> "PATCHES & FACTORY PRESETS"
             MenuKind.MODULE_EDIT -> "EDIT MODULE: ${session.doc.moduleById(session.menuTargetModId)?.label ?: ""}"
+            MenuKind.HELP -> "CONTROLS & KEYBINDS (L2+R2)"
+            MenuKind.INFO -> "AUDIO ENGINE & WAV TAKES"
             MenuKind.NONE -> ""
         }
         px.rect(mx + 2, my + 2, mw - 4, 14, Cart.BAR)
@@ -343,6 +351,55 @@ class RackPainter(val session: RackSession) {
                 vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 12, y, mw - 24, 18)
                 y += 22
             }
+        } else if (session.menuKind == MenuKind.HELP) {
+            val binds = arrayOf(
+                "D-PAD"      to "Snap cursor / auto-scroll rack",
+                "HOLD A+LS"  to "Rotate knob CW/CCW (L2: fine)",
+                "A ON JACK"  to "Pick up / plug cable",
+                "B"          to "Cancel cable / unplug jack / gate",
+                "X / Y"      to "Cycle cables / integer zoom",
+                "L1 / R1"    to "Switch display or skiff",
+                "R2 / START" to "Add module / Patches & Presets",
+                "L2+B"       to "Edit focused module (move/del)",
+                "L2+X / Y"   to "Undo / Redo patch edit",
+                "SELECT"     to "Toggle bottom Rack Navigator",
+                "R-STICK"    to "Pan wide / multi-row 3U rack",
+                "TOUCH"      to "Drag dial, jack-to-jack, or rail",
+            )
+            for ((k, desc) in binds) {
+                if (y + 11 > my + mh - 4) break
+                px.cap(mx + 8, y, k, if (k.startsWith("A") || k.startsWith("HOLD")) Cart.lane(0) else if (k == "B") Cart.lane(2) else Cart.FOG)
+                px.text(desc, mx + 82, y + 1, Cart.BONE)
+                y += 12
+            }
+        } else if (session.menuKind == MenuKind.INFO) {
+            val d = session.diagnostics
+            val modeStr = if (d.exclusive) "AAUDIO EXCLUSIVE" else "AAUDIO SHARED"
+            val latStr = "${(d.latencyMs * 10f).roundToInt() / 10f} ms"
+            px.text("ENGINE: $modeStr · ${d.sampleRate} Hz", mx + 10, y, Cart.lane(0)); y += 11
+            px.text("BURST: ${d.framesPerBurst} fr (~$latStr) · XRUNS: ${d.xRunCount}", mx + 10, y, Cart.BONE); y += 11
+            px.text("RACK: ${session.doc.modules.size} MODS · ${session.doc.cables.size} CABLES · CPU ${session.telemetry.cpuLoadPct.roundToInt()}%", mx + 10, y, Cart.lane(6)); y += 14
+
+            val btns = arrayOf("UNDO LAST EDIT (L2+X)" to Cart.GOLD, "REDO EDIT (L2+Y)" to Cart.lane(1))
+            for ((idx, pair) in btns.withIndex()) {
+                val sel = idx == session.menuCursor
+                px.rect(mx + 10, y, mw - 20, 14, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 9, y - 1, mw - 18, 16, Cart.GOLD)
+                px.text(pair.first, mx + 16, y + 3, if (sel) Cart.WHITE else pair.second)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 14)
+                y += 16
+            }
+            y += 4
+            px.text("RECORDED 24-BIT WAV TAKES (${d.wavTakes.size}):", mx + 10, y, Cart.ERROR); y += 11
+            if (d.wavTakes.isEmpty()) {
+                px.text("  (None yet — arm REC·1 and hit SAVE)", mx + 10, y, Cart.FOG)
+            } else {
+                for (take in d.wavTakes.take(4)) {
+                    if (y + 10 > my + mh - 4) break
+                    px.text("  • $take", mx + 10, y, Cart.BONE)
+                    y += 10
+                }
+            }
         }
     }
 
@@ -389,10 +446,11 @@ class RackPainter(val session: RackSession) {
         px.frame(0, y, px.w, Cart.FOOTER, Cart.DUSK, Cart.SLATE)
         var x = 5
         val hints = when {
+            session.menuKind == MenuKind.HELP -> arrayOf("B" to "CLOSE")
             session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")
             vp.pendingJackId > 0 -> arrayOf("A" to "PLUG", "B" to "CANCEL", "X" to "CABLES")
             session.heldAdjust -> arrayOf("L-STK" to "ROTATE", "L2" to "FINE")
-            else -> arrayOf("A" to "TURN/PATCH", "B" to "UNPLUG", "X" to "CABLE", "Y" to "ZOOM", "R2" to "+MOD")
+            else -> arrayOf("L2+R2" to "KEYS", "A" to "TURN", "B" to "UNPLUG", "X" to "CABLE", "Y" to "ZOOM")
         }
         for ((k, lbl) in hints) {
             val cw = px.textWidth(k) + 4

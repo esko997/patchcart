@@ -1,17 +1,41 @@
 package org.patchcart.android
 
+import org.patchcart.core.AudioDiagnostics
 import org.patchcart.core.DspBridge
 import org.patchcart.core.PatchCable
 import org.patchcart.core.PatchDocument
 import org.patchcart.core.TelemetryFrame
+import java.io.File
 import kotlin.math.roundToInt
 
 class NativeDsp : DspBridge {
     private val rawTelemetry = FloatArray(74 + 128 * 37)
+    private val rawDiag = IntArray(4)
+    private var recordDirPath: String = ""
 
     fun startAudio(): Boolean = nativeStart()
     fun stopAudio() = nativeStop()
-    fun setRecordingDir(path: String) = nativeSetRecordDir(path)
+    fun setRecordingDir(path: String) {
+        recordDirPath = path
+        nativeSetRecordDir(path)
+    }
+
+    override fun readDiagnostics(out: AudioDiagnostics) {
+        nativeReadDiagnostics(rawDiag)
+        out.sampleRate = rawDiag[0]
+        out.framesPerBurst = rawDiag[1]
+        out.exclusive = rawDiag[2] != 0
+        out.xRunCount = rawDiag[3]
+        out.recordDir = recordDirPath
+        out.wavTakes = try {
+            File(recordDirPath).listFiles { f -> f.isFile && f.name.endsWith(".wav", ignoreCase = true) }
+                ?.sortedByDescending { it.lastModified() }
+                ?.map { "${it.name} (${(it.length() / 1024).coerceAtLeast(1)} KB)" }
+                ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     override fun syncFullPatch(doc: PatchDocument) {
         nativeClearPatch()
@@ -71,6 +95,7 @@ class NativeDsp : DspBridge {
     private external fun nativeRemoveCable(cableId: Int)
     private external fun nativeCommit()
     private external fun nativeSetRecordDir(dir: String)
+    private external fun nativeReadDiagnostics(out4: IntArray)
     private external fun nativeReadTelemetry(outArr: FloatArray)
 
     companion object {

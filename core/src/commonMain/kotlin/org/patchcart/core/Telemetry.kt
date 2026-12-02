@@ -26,6 +26,17 @@ class TelemetryFrame {
         if (modId in aux.indices && idx in 0 until 4) aux[modId][idx] else 0f
 }
 
+class AudioDiagnostics {
+    var sampleRate: Int = 48000
+    var framesPerBurst: Int = 128
+    var exclusive: Boolean = false
+    var xRunCount: Int = 0
+    var recordDir: String = ""
+    var wavTakes: List<String> = emptyList()
+
+    val latencyMs: Float get() = if (sampleRate > 0) (framesPerBurst * 2f * 1000f) / sampleRate else 0f
+}
+
 /**
  * Platform-independent bridge to the native C++20 DSP engine.
  */
@@ -35,6 +46,7 @@ interface DspBridge {
     fun addCable(cable: PatchCable)
     fun removeCable(cableId: Int)
     fun readTelemetry(out: TelemetryFrame)
+    fun readDiagnostics(out: AudioDiagnostics) {}
 }
 
 /** No-op bridge for headless UI/layout tests on JVM. */

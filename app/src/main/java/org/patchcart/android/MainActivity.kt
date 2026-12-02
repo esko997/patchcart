@@ -37,9 +37,15 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private var secondaryPresentation: Presentation? = null
     private var secondaryView: RackView? = null
     private var batteryPct: Int = 84
-    private var fineHeld: Boolean = false
+    private var l2Held: Boolean = false
+    private var r2Held: Boolean = false
+    private var l2AxisHeld: Boolean = false
+    private var r2AxisHeld: Boolean = false
     private var lastHatX: Int = 0
     private var lastHatY: Int = 0
+
+    private val fineHeld: Boolean get() = l2Held || l2AxisHeld
+    private val r2Active: Boolean get() = r2Held || r2AxisHeld
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -170,11 +176,20 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
 
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_SHIFT_LEFT -> {
-                fineHeld = down
+                l2Held = down
+                session.setHelpHold(fineHeld && r2Active, now)
+                refreshAll()
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_R2 -> {
-                if (down && event.repeatCount == 0) session.openMenu(MenuKind.ADD_MODULE, now)
+                r2Held = down
+                if (fineHeld && r2Active) {
+                    session.setHelpHold(true, now)
+                } else if (!r2Active && session.helpOverlayHeld) {
+                    session.setHelpHold(false, now)
+                } else if (down && event.repeatCount == 0 && !fineHeld) {
+                    session.openMenu(MenuKind.ADD_MODULE, now)
+                }
                 refreshAll()
                 return true
             }
@@ -196,12 +211,16 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_X -> {
-                if (down && event.repeatCount == 0) session.cycleCables(now)
+                if (down && event.repeatCount == 0) {
+                    if (fineHeld) session.undo(now) else session.cycleCables(now)
+                }
                 refreshAll()
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_Y -> {
-                if (down && event.repeatCount == 0) session.cycleZoom(session.activeDisplay, now)
+                if (down && event.repeatCount == 0) {
+                    if (fineHeld) session.redo(now) else session.cycleZoom(session.activeDisplay, now)
+                }
                 refreshAll()
                 return true
             }
@@ -218,7 +237,9 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> {
-                if (down && event.repeatCount == 0) session.openMenu(MenuKind.PATCHES, now)
+                if (down && event.repeatCount == 0) {
+                    session.openMenu(if (fineHeld) MenuKind.INFO else MenuKind.PATCHES, now)
+                }
                 refreshAll()
                 return true
             }
@@ -245,6 +266,18 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private fun handleMotion(event: MotionEvent): Boolean {
         val now = SystemClock.uptimeMillis()
         var handled = false
+
+        // 0. Analog L2 / R2 triggers (supports hold L2+R2 keybinds overlay on analog-trigger handhelds!)
+        val lt = maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE))
+        val rt = maxOf(event.getAxisValue(MotionEvent.AXIS_RTRIGGER), event.getAxisValue(MotionEvent.AXIS_GAS))
+        val newL2 = lt > 0.55f
+        val newR2 = rt > 0.55f
+        if (newL2 != l2AxisHeld || newR2 != r2AxisHeld) {
+            l2AxisHeld = newL2
+            r2AxisHeld = newR2
+            session.setHelpHold(fineHeld && r2Active, now)
+            handled = true
+        }
 
         // 1. Hold A + rotate Left Stick clockwise / counter-clockwise to turn the focused knob!
         val lx = event.getAxisValue(MotionEvent.AXIS_X)

@@ -219,6 +219,20 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetRecordDir(J
     }
 }
 
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeReadDiagnostics(JNIEnv* env, jobject, jintArray out4) {
+    if (!out4 || env->GetArrayLength(out4) < 4) return;
+    auto& host = getHost();
+    std::lock_guard<std::mutex> lock(host.streamMutex);
+    jint vals[4] = { 48000, 128, 0, 0 };
+    if (host.stream) {
+        vals[0] = AAudioStream_getSampleRate(host.stream);
+        vals[1] = AAudioStream_getFramesPerBurst(host.stream);
+        vals[2] = (AAudioStream_getSharingMode(host.stream) == AAUDIO_SHARING_MODE_EXCLUSIVE) ? 1 : 0;
+        vals[3] = AAudioStream_getXRunCount(host.stream);
+    }
+    env->SetIntArrayRegion(out4, 0, 4, vals);
+}
+
 // Flat telemetry layout (zero-allocation JNI transfer):
 // [0] masterPeakL, [1] masterPeakR, [2] cpuLoadPct, [3] moduleCount
 // [4..67] scope[64]
