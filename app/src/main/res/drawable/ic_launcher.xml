@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/launcher_background" />
+    <foreground>
+        <vector android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:pivotX="54" android:pivotY="54" android:scaleX="0.82" android:scaleY="0.82">
+                <!-- Cartridge faceplate frame -->
+                <path android:fillColor="#0F0F1B" android:pathData="M22,22H86V86H22Z" />
+                <path android:fillColor="#4B5192" android:pathData="M24,24H84V84H24Z" />
+                <path android:fillColor="#2C2F5E" android:pathData="M26,26H82V82H26Z" />
+                <!-- Top mint accent rail -->
+                <path android:fillColor="#2A2C58" android:pathData="M28,28H80V36H28Z" />
+                <path android:fillColor="#5FE0B7" android:pathData="M28,35H80V37H28Z" />
+                <!-- Left & right pixel dials -->
+                <path android:fillColor="#0F0F1B" android:pathData="M34,42H48V56H34Z" />
+                <path android:fillColor="#34376F" android:pathData="M36,44H46V54H36Z" />
+                <path android:fillColor="#FFC53D" android:pathData="M40,44H42V50H40Z" />
+
+                <path android:fillColor="#0F0F1B" android:pathData="M60,42H74V56H60Z" />
+                <path android:fillColor="#34376F" android:pathData="M62,44H72V54H62Z" />
+                <path android:fillColor="#F2EFDC" android:pathData="M66,48H72V50H66Z" />
+
+                <!-- Three bottom patch jacks (mint, blue, pink) -->
+                <path android:fillColor="#0F0F1B" android:pathData="M31,64H43V76H31Z" />
+                <path android:fillColor="#5FE0B7" android:pathData="M33,66H41V74H33Z" />
+                <path android:fillColor="#1A1A33" android:pathData="M35,68H39V72H35Z" />
+
+                <path android:fillColor="#0F0F1B" android:pathData="M48,64H60V76H48Z" />
+                <path android:fillColor="#5AB6FF" android:pathData="M50,66H58V74H50Z" />
+                <path android:fillColor="#1A1A33" android:pathData="M52,68H56V72H52Z" />
+
+                <path android:fillColor="#0F0F1B" android:pathData="M65,64H77V76H65Z" />
+                <path android:fillColor="#FF6FA8" android:pathData="M67,66H75V74H67Z" />
+                <path android:fillColor="#1A1A33" android:pathData="M69,68H73V72H69Z" />
+
+                <!-- Patch cable arc from left jack to right jack -->
+                <path android:fillColor="@android:color/transparent" android:strokeColor="#FF6FA8" android:strokeWidth="3.2"
+                    android:strokeLineCap="round"
+                    android:pathData="M37,70 Q54,88 71,70" />
+            </group>
+        </vector>
+    </foreground>
+</adaptive-icon>
