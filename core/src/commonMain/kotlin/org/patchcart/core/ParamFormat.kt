@@ -131,6 +131,77 @@ object ParamFormat {
                 2 -> "FALL2 ${msStr(1.0 + v.toDouble().pow(2.5) * 800.0)}"
                 else -> pct
             }
+            ModuleKind.ADD_PREC -> when (paramIdx) {
+                0 -> "OCT ${signedInt(v.roundToInt())}"
+                1 -> "SEMI ${signedInt(((v - 0.5f) * 24f).roundToInt())} ST"
+                in 2..5 -> "IN${paramIdx - 1} ${if (v >= 0.5f) "INV (-)" else "ADD (+)"}"
+                else -> pct
+            }
+            ModuleKind.SW_MULT -> when (paramIdx) {
+                in 0..3 -> "CH${paramIdx + 1} ${if (v >= 0.5f) "ON" else "OFF"}"
+                4 -> if (v >= 0.5f) "MOMENTARY" else "LATCH"
+                else -> pct
+            }
+            ModuleKind.LFSR_REG -> when (paramIdx) {
+                0 -> "RATE ${hzStr(0.5 * 36000.0.pow(v.toDouble()))}"
+                1 -> "PROB $pct"
+                2 -> "LEN ${4 + (v * 12f).roundToInt()} BIT"
+                3 -> "TAPS ${arrayOf("MAX", "FIB", "ASYM", "RING")[v.roundToInt().coerceIn(0, 3)]}"
+                4 -> "SCALE ±${((v * 50f).roundToInt() / 10f)}V"
+                else -> pct
+            }
+            ModuleKind.CXO_DUAL -> when (paramIdx) {
+                0 -> "CAR ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 6.0))}"
+                1 -> "MOD ${signedTenths((v - 0.5f) * 5f)} OCT"
+                2 -> "FM IDX $pct"
+                3 -> "FOLD $pct"
+                4 -> "SYMM ${signedTenths((v - 0.5f) * 2f)}"
+                5 -> if (v >= 0.5f) "MOD: LFO" else "MOD: AUDIO"
+                else -> pct
+            }
+            ModuleKind.LPG_DUAL -> when (paramIdx) {
+                0 -> "OFF1 $pct"
+                1 -> "DEC1 ${msStr(30.0 + v.toDouble().pow(2.2) * 1350.0)}"
+                2 -> "M1 ${arrayOf("LP", "BOTH", "VCA")[v.roundToInt().coerceIn(0, 2)]}"
+                3 -> "OFF2 $pct"
+                4 -> "DEC2 ${msStr(30.0 + v.toDouble().pow(2.2) * 1350.0)}"
+                5 -> "M2 ${arrayOf("LP", "BOTH", "VCA")[v.roundToInt().coerceIn(0, 2)]}"
+                else -> pct
+            }
+            ModuleKind.QAD_ENV -> when (paramIdx) {
+                0, 2, 4, 6 -> "A${paramIdx / 2 + 1} ${msStr(1.5 + v.toDouble().pow(2.5) * 2000.0)}"
+                1, 3, 5, 7 -> "D${paramIdx / 2 + 1} ${msStr(4.0 + v.toDouble().pow(2.5) * 2800.0)}"
+                8 -> if (v >= 0.5f) "CASCADE ON" else "INDEP"
+                9 -> if (v >= 0.5f) "LOOP ON" else "ONE-SHOT"
+                else -> pct
+            }
+            ModuleKind.SCOP_CRT -> when (paramIdx) {
+                0 -> "TIME ${arrayOf("1×", "2×", "4×", "8×", "16×", "32×")[(v * 5f).roundToInt().coerceIn(0, 5)]}"
+                1 -> "GAIN ${((0.25f + v * 2.25f) * 10f).roundToInt() / 10f}×"
+                2 -> if (v >= 0.5f) "X-Y LISSAJOUS" else "T-Y DUAL"
+                3 -> if (v >= 0.5f) "TRIG RISE" else "FREE RUN"
+                else -> pct
+            }
+            ModuleKind.COMP_RECT -> when (paramIdx) {
+                0 -> "THRESH ${signedTenths((v - 0.5f) * 10f)}V"
+                1 -> "WIN ±${((0.2f + v * 4.8f) * 10f).roundToInt() / 10f}V"
+                else -> pct
+            }
+            ModuleKind.POL_SCALE -> when (paramIdx) {
+                0 -> "GAIN A ${signedTenths((v - 0.5f) * 4f)}×"
+                1 -> "OFFS A ${signedTenths((v - 0.5f) * 10f)}V"
+                2 -> "GAIN B ${signedTenths((v - 0.5f) * 4f)}×"
+                3 -> "OFFS B ${signedTenths((v - 0.5f) * 10f)}V"
+                else -> pct
+            }
+            ModuleKind.MIC_ENV -> when (paramIdx) {
+                0 -> "GAIN ${((0.5f + v * v * 15.5f) * 10f).roundToInt() / 10f}×"
+                1 -> "ATK ${msStr(1.0 + v * v * 120.0)}"
+                2 -> "REL ${msStr(15.0 + v.toDouble().pow(2.2) * 800.0)}"
+                3 -> "THRESH ${((0.4f + v * 7.6f) * 10f).roundToInt() / 10f}V"
+                4 -> if (v >= 0.5f) "MIC LIVE" else "MIC MUTE"
+                else -> pct
+            }
             else -> pct
         }
     }
@@ -174,6 +245,26 @@ object ParamFormat {
                                   else arrayOf("IN 1", "TRIG", "IN 2").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.A170_SLEW   -> if (isOut) arrayOf("OUT 1", "OUT 2").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("IN 1", "IN 2").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.ADD_PREC    -> if (isOut) arrayOf("SUM", "INV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN 1", "IN 2", "IN 3", "IN 4").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SW_MULT     -> if (isOut) arrayOf("OUT 1", "OUT 2", "OUT 3", "OUT 4", "SUM").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN A", "IN B", "TOG 1", "TOG 2", "TOG 3", "TOG 4").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.LFSR_REG    -> if (isOut) arrayOf("DAC", "BIT 0", "BIT 3", "BIT 7", "NOISE").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK", "DATA", "RST").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CXO_DUAL    -> if (isOut) arrayOf("TIMBRE", "CAR", "MOD", "RING").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "MOD V/O", "FM CV", "FLD CV", "EXT FM").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.LPG_DUAL    -> if (isOut) arrayOf("OUT 1", "OUT 2", "MIX").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN 1", "CV 1", "IN 2", "CV 2").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.QAD_ENV     -> if (isOut) arrayOf("ENV 1", "ENV 2", "ENV 3", "ENV 4", "MIX").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("TRG 1", "TRG 2", "TRG 3", "TRG 4").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SCOP_CRT    -> if (isOut) arrayOf("THRU A", "THRU B").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CH A / X", "CH B / Y").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.COMP_RECT   -> if (isOut) arrayOf("A > B", "A <= B", "WINDOW", "FULL |A|", "HALF +A").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN A", "IN B / TH").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.POL_SCALE   -> if (isOut) arrayOf("OUT A", "OUT B", "SUM", "DIFF").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN A", "CV A", "IN B", "CV B").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MIC_ENV     -> if (isOut) arrayOf("AUDIO", "ENV", "GATE").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("EXT IN").getOrElse(portIdx) { "I$portIdx" }
     }
 
     private fun hzStr(hz: Double): String = when {

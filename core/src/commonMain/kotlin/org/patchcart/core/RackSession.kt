@@ -8,8 +8,17 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 enum class CableVisibility { FULL, DIM, HIDE }
-enum class ViewportMode { RACK, OVERVIEW }
+enum class ViewportMode { RACK, PERFORM, OVERVIEW }
 enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO }
+
+data class PerfPadBinding(
+    val modId: Int,
+    val paramIdx: Int,
+    val label: String,
+    val subLabel: String,
+    val accentLane: Int,
+    val momentary: Boolean = false,
+)
 
 /**
  * Target ID bit-packing (zero allocation per frame):
@@ -38,7 +47,14 @@ object TargetId {
     const val HDR_REDO = 108
     const val HDR_NEXT_SKIFF = 109
     const val HDR_MOD_TITLE = 110 // modId holds the target module ID!
+    const val HDR_PERF = 111
+    const val HDR_CANCEL_BIND = 112
     const val HDR_TAB_BASE = 200 // + caseIndex
+
+    // Performance Switchboard virtual module IDs
+    const val MOD_MACRO_DIAL = 0xFE00 // KIND_DIAL, subIdx = 0..5
+    const val MOD_MACRO_BIND = 0xFE01 // KIND_BTN, subIdx = 0..5 (bind), 10..15 (clear)
+    const val MOD_PERF_PAD   = 0xFE02 // KIND_BTN, subIdx = 0..7
 
     // Menu item overlay targets (modId = 0xFF00, subIdx = row index)
     const val MOD_MENU_ITEM = 0xFF00
@@ -110,6 +126,10 @@ class RackSession(
     var menuCategory: Int = 0
     var menuCursor: Int = 0
     var menuTargetModId: Int = -1
+
+    // Stage 3 Steevio Performance Switchboard macro learn state & Mic permission callback
+    var macroLearnIdx: Int = -1
+    var onMicRequested: ((wantLive: Boolean) -> Unit)? = null
 
     val diagnostics = AudioDiagnostics()
     private val undoStack = ArrayDeque<String>(24)
@@ -217,8 +237,78 @@ class RackSession(
 
     fun toggleOverviewOnSecondary(nowMs: Long) {
         val vp = viewports[1]
-        vp.mode = if (vp.mode == ViewportMode.RACK) ViewportMode.OVERVIEW else ViewportMode.RACK
+        vp.mode = when (vp.mode) {
+            ViewportMode.RACK -> ViewportMode.PERFORM
+            ViewportMode.PERFORM -> ViewportMode.OVERVIEW
+            ViewportMode.OVERVIEW -> ViewportMode.RACK
+        }
+        vp.focusTargetId = -1
         setStatus("BOTTOM: ${vp.mode.name}", nowMs)
+    }
+
+    fun togglePerformMode(displayIndex: Int, nowMs: Long) {
+        val vp = viewports[displayIndex.coerceIn(0, 1)]
+        vp.mode = if (vp.mode == ViewportMode.PERFORM) ViewportMode.RACK else ViewportMode.PERFORM
+        vp.focusTargetId = -1
+        if (vp.mode == ViewportMode.PERFORM) macroLearnIdx = -1
+        setStatus(if (vp.mode == ViewportMode.PERFORM) "PERFORMANCE SWITCHBOARD" else "RACK VIEW", nowMs)
+    }
+
+    /** Collects up to 8 live switchboard pads from SM·4 Switched Mults + transport/live toggles. */
+    fun collectPerfPads(): List<PerfPadBinding> {
+        val pads = mutableListOf<PerfPadBinding>()
+        for (m in doc.modules) {
+            if (m.kind == ModuleKind.SW_MULT) {
+                val mom = doc.param(m.id, 4) >= 0.5f
+                for (ch in 0..3) {
+                    if (pads.size >= 8) break
+                    pads += PerfPadBinding(m.id, ch, m.label, "CH${ch + 1}", ch, mom)
+                }
+            }
+        }
+        for (m in doc.modules) {
+            if (pads.size >= 8) break
+            when (m.kind) {
+                ModuleKind.SEQ_8 -> pads += PerfPadBinding(m.id, 1, m.label, "RUN", 3, false)
+                ModuleKind.QAD_ENV -> pads += PerfPadBinding(m.id, 9, m.label, "LOOP", 2, false)
+                ModuleKind.REC_WAV -> pads += PerfPadBinding(m.id, 0, m.label, "REC", 2, false)
+                ModuleKind.MIC_ENV -> pads += PerfPadBinding(m.id, 4, m.label, "LIVE", 2, false)
+                else -> {}
+            }
+        }
+        return pads
+    }
+
+    fun setMacroValue(macroIdx: Int, value: Float, nowMs: Long) {
+        val mk = doc.macros.getOrNull(macroIdx) ?: return
+        val v = value.coerceIn(0f, 1f)
+        mk.value = v
+        for (b in mk.bindings) {
+            val targetV = (b.min + (b.max - b.min) * v).coerceIn(0f, 1f)
+            doc.setParam(b.modId, b.paramIdx, targetV)
+            dsp.setParam(b.modId, b.paramIdx, targetV)
+            markFlash(b.modId, b.paramIdx, nowMs)
+        }
+        setStatus("${mk.name}: ${(v * 100f).roundToInt()}% (${mk.bindings.size}×)", nowMs)
+    }
+
+    fun bindMacroToDial(macroIdx: Int, modId: Int, paramIdx: Int, nowMs: Long) {
+        val mk = doc.macros.getOrNull(macroIdx) ?: return
+        val m = doc.moduleById(modId) ?: return
+        if (mk.bindings.none { it.modId == modId && it.paramIdx == paramIdx }) {
+            mk.bindings += MacroBinding(modId, paramIdx, 0f, 1f)
+            if (mk.name.startsWith("MACRO ")) {
+                mk.name = "${m.label.take(4)}·P${paramIdx + 1}"
+            }
+        }
+        macroLearnIdx = -1
+        setStatus("BOUND ${mk.name} → ${m.label} (${mk.bindings.size}×)", nowMs)
+    }
+
+    fun syncMicFromDoc() {
+        val wantLive = doc.modules.any { it.kind == ModuleKind.MIC_ENV && doc.param(it.id, 4) >= 0.5f }
+        val cb = onMicRequested
+        if (cb != null) cb(wantLive) else dsp.setMicEnabled(wantLive)
     }
 
     fun openMenu(kind: MenuKind, nowMs: Long) {
@@ -371,6 +461,8 @@ class RackSession(
     fun resetPatch(nowMs: Long) = loadFactoryPreset(0, nowMs)
 
     private fun resetViewportsAndSync() {
+        while (doc.macros.size < 6) doc.macros += MacroKnob("MACRO ${doc.macros.size + 1}", 0.5f)
+        macroLearnIdx = -1
         for (i in viewports.indices) {
             viewports[i].caseIndex = i.coerceAtMost(doc.cases.lastIndex.coerceAtLeast(0))
             viewports[i].scrollX = 0
@@ -379,6 +471,7 @@ class RackSession(
             viewports[i].pendingJackId = -1
         }
         dsp.syncFullPatch(doc)
+        syncMicFromDoc()
     }
 
     // ---- Rotary Left-Stick Knob Turning (Hold A + rotate Left Stick CW/CCW!) ---
@@ -416,8 +509,13 @@ class RackSession(
 
         if (kind == TargetId.KIND_DIAL) {
             val sens = if (fine) 0.12f else 0.45f
-            val nv = (doc.param(modId, sub) + revs * sens).coerceIn(0f, 1f)
-            updateParam(modId, sub, nv, nowMs)
+            if (modId == TargetId.MOD_MACRO_DIAL) {
+                val cur = doc.macros.getOrNull(sub)?.value ?: 0.5f
+                setMacroValue(sub, (cur + revs * sens).coerceIn(0f, 1f), nowMs)
+            } else {
+                val nv = (doc.param(modId, sub) + revs * sens).coerceIn(0f, 1f)
+                updateParam(modId, sub, nv, nowMs)
+            }
             return true
         } else if (kind == TargetId.KIND_SEQ_STEP) {
             val nv = (doc.param(modId, 2 + sub) + revs * 18f).coerceIn(-12f, 24f)
@@ -453,8 +551,13 @@ class RackSession(
             val delta = dx - dy
             if (kind == TargetId.KIND_DIAL) {
                 val step = if (fine) 0.01f else 0.04f
-                val nv = (doc.param(modId, sub) + delta * step).coerceIn(0f, 1f)
-                updateParam(modId, sub, nv, nowMs)
+                if (modId == TargetId.MOD_MACRO_DIAL) {
+                    val cur = doc.macros.getOrNull(sub)?.value ?: 0.5f
+                    setMacroValue(sub, (cur + delta * step).coerceIn(0f, 1f), nowMs)
+                } else {
+                    val nv = (doc.param(modId, sub) + delta * step).coerceIn(0f, 1f)
+                    updateParam(modId, sub, nv, nowMs)
+                }
             } else if (kind == TargetId.KIND_SEQ_STEP) {
                 val nv = (doc.param(modId, 2 + sub) + delta).coerceIn(-12f, 24f)
                 updateParam(modId, 2 + sub, nv, nowMs)
@@ -512,7 +615,15 @@ class RackSession(
         val modId = TargetId.modId(id)
         val sub = TargetId.subIdx(id)
         when (kind) {
-            TargetId.KIND_DIAL, TargetId.KIND_SEQ_STEP -> {
+            TargetId.KIND_DIAL -> {
+                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL) {
+                    bindMacroToDial(macroLearnIdx, modId, sub, nowMs)
+                    return
+                }
+                heldAdjust = true
+                stickRotaryActive = false
+            }
+            TargetId.KIND_SEQ_STEP -> {
                 heldAdjust = true
                 stickRotaryActive = false
             }
@@ -704,6 +815,11 @@ class RackSession(
                 sub == TargetId.HDR_UNDO -> undo(nowMs)
                 sub == TargetId.HDR_REDO -> redo(nowMs)
                 sub == TargetId.HDR_NEXT_SKIFF -> switchDisplayOrCase(nowMs)
+                sub == TargetId.HDR_PERF -> togglePerformMode(activeDisplay, nowMs)
+                sub == TargetId.HDR_CANCEL_BIND -> {
+                    macroLearnIdx = -1
+                    setStatus("MACRO BIND CANCELLED", nowMs)
+                }
                 sub == TargetId.HDR_MOD_TITLE && modId > 0 -> {
                     // Tapping title focuses module; long-press opens EDIT directly
                     vp.focusTargetId = TargetId.pack(TargetId.KIND_DIAL, modId, 0)
@@ -722,13 +838,22 @@ class RackSession(
         vp.focusTargetId = hit
         when (kind) {
             TargetId.KIND_DIAL -> {
+                // If in Macro Learn mode, tapping ANY rack dial immediately binds it!
+                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL) {
+                    bindMacroToDial(macroLearnIdx, modId, sub, nowMs)
+                    return
+                }
                 // Double-tap resets dial to its musical default!
                 if (lastTapDialTarget == hit && (nowMs - lastTapDialMs) < 320L) {
-                    val m = doc.moduleById(modId)
-                    if (m != null) {
-                        val def = doc.defaultParamsFor(m.kind).getOrNull(sub) ?: 0.5f
-                        updateParam(modId, sub, def, nowMs)
-                        setStatus("RESET ${m.label} ${ParamFormat.formatParam(m.kind, sub, def)}", nowMs)
+                    if (modId == TargetId.MOD_MACRO_DIAL) {
+                        setMacroValue(sub, 0.5f, nowMs)
+                    } else {
+                        val m = doc.moduleById(modId)
+                        if (m != null) {
+                            val def = doc.defaultParamsFor(m.kind).getOrNull(sub) ?: 0.5f
+                            updateParam(modId, sub, def, nowMs)
+                            setStatus("RESET ${m.label} ${ParamFormat.formatParam(m.kind, sub, def)}", nowMs)
+                        }
                     }
                     lastTapDialTarget = -1
                     return
@@ -739,13 +864,27 @@ class RackSession(
                 dragDialTarget = hit
                 dragStartX = physX
                 dragStartY = physY
-                dragStartVal = doc.param(modId, sub)
-                val m = doc.moduleById(modId)
-                if (m != null) {
-                    touchPillText = ParamFormat.formatParam(m.kind, sub, dragStartVal)
-                    touchPillX = lx
-                    touchPillY = (ly - 26).coerceAtLeast(22)
-                    touchPillDisplay = activeDisplay
+                dragStartVal = if (modId == TargetId.MOD_MACRO_DIAL) {
+                    doc.macros.getOrNull(sub)?.value ?: 0.5f
+                } else {
+                    doc.param(modId, sub)
+                }
+                if (modId == TargetId.MOD_MACRO_DIAL) {
+                    val mk = doc.macros.getOrNull(sub)
+                    if (mk != null) {
+                        touchPillText = "${mk.name} ${(dragStartVal * 100f).roundToInt()}%"
+                        touchPillX = lx
+                        touchPillY = (ly - 26).coerceAtLeast(22)
+                        touchPillDisplay = activeDisplay
+                    }
+                } else {
+                    val m = doc.moduleById(modId)
+                    if (m != null) {
+                        touchPillText = ParamFormat.formatParam(m.kind, sub, dragStartVal)
+                        touchPillX = lx
+                        touchPillY = (ly - 26).coerceAtLeast(22)
+                        touchPillDisplay = activeDisplay
+                    }
                 }
             }
             TargetId.KIND_BTN -> invokeButton(modId, sub, nowMs)
@@ -801,14 +940,26 @@ class RackSession(
             val fine = sideDist > 64f
             val sens = if (fine) 0.00095f else 0.0032f
             val nv = (dragStartVal + dy * sens).coerceIn(0f, 1f)
-            updateParam(modId, sub, nv, nowMs)
-            val m = doc.moduleById(modId)
-            if (m != null) {
-                val baseTxt = ParamFormat.formatParam(m.kind, sub, nv)
-                touchPillText = if (fine) "$baseTxt [FINE]" else baseTxt
-                touchPillX = lx
-                touchPillY = (ly - 28).coerceAtLeast(22)
-                touchPillDisplay = displayIndex
+            if (modId == TargetId.MOD_MACRO_DIAL) {
+                setMacroValue(sub, nv, nowMs)
+                val mk = doc.macros.getOrNull(sub)
+                if (mk != null) {
+                    val baseTxt = "${mk.name} ${(nv * 100f).roundToInt()}%"
+                    touchPillText = if (fine) "$baseTxt [FINE]" else baseTxt
+                    touchPillX = lx
+                    touchPillY = (ly - 28).coerceAtLeast(22)
+                    touchPillDisplay = displayIndex
+                }
+            } else {
+                updateParam(modId, sub, nv, nowMs)
+                val m = doc.moduleById(modId)
+                if (m != null) {
+                    val baseTxt = ParamFormat.formatParam(m.kind, sub, nv)
+                    touchPillText = if (fine) "$baseTxt [FINE]" else baseTxt
+                    touchPillX = lx
+                    touchPillY = (ly - 28).coerceAtLeast(22)
+                    touchPillDisplay = displayIndex
+                }
             }
         } else if (dragCableFromTarget > 0) {
             val vp = viewports[displayIndex]
@@ -893,6 +1044,34 @@ class RackSession(
     }
 
     private fun invokeButton(modId: Int, sub: Int, nowMs: Long) {
+        if (modId == TargetId.MOD_MACRO_BIND) {
+            if (sub in 0..5) {
+                macroLearnIdx = sub
+                if (!dualDisplayActive) {
+                    viewports[activeDisplay].mode = ViewportMode.RACK
+                } else {
+                    activeDisplay = 0
+                }
+                setStatus("BIND M${sub + 1}: TAP ANY DIAL IN RACK", nowMs)
+            } else if (sub in 10..15) {
+                val idx = sub - 10
+                val mk = doc.macros.getOrNull(idx)
+                if (mk != null) {
+                    mk.bindings.clear()
+                    mk.name = "MACRO ${idx + 1}"
+                    setStatus("CLEARED M${idx + 1} BINDINGS", nowMs)
+                }
+            }
+            return
+        }
+        if (modId == TargetId.MOD_PERF_PAD) {
+            val pad = collectPerfPads().getOrNull(sub) ?: return
+            val nv = if (doc.param(pad.modId, pad.paramIdx) >= 0.5f) 0f else 1f
+            updateParam(pad.modId, pad.paramIdx, nv, nowMs)
+            if (doc.moduleById(pad.modId)?.kind == ModuleKind.MIC_ENV) syncMicFromDoc()
+            setStatus("${pad.label} ${pad.subLabel}: ${if (nv >= 0.5f) "ON" else "OFF"}", nowMs)
+            return
+        }
         val m = doc.moduleById(modId) ?: return
         when (m.kind) {
             ModuleKind.VCO_COMPLEX -> {
@@ -976,6 +1155,56 @@ class RackSession(
                     setStatus("QNT·2 ROOT: ${notes[next.toInt()]}", nowMs)
                 }
             }
+            ModuleKind.ADD_PREC -> {
+                when (sub) {
+                    0 -> {
+                        val nv = (doc.param(modId, 0).roundToInt() - 1).coerceIn(-3, 3).toFloat()
+                        updateParam(modId, 0, nv, nowMs)
+                    }
+                    1 -> {
+                        val nv = (doc.param(modId, 0).roundToInt() + 1).coerceIn(-3, 3).toFloat()
+                        updateParam(modId, 0, nv, nowMs)
+                    }
+                    in 2..5 -> {
+                        val nv = if (doc.param(modId, sub) >= 0.5f) 0f else 1f
+                        updateParam(modId, sub, nv, nowMs)
+                    }
+                }
+            }
+            ModuleKind.SW_MULT -> {
+                if (sub in 0..4) {
+                    val nv = if (doc.param(modId, sub) >= 0.5f) 0f else 1f
+                    updateParam(modId, sub, nv, nowMs)
+                }
+            }
+            ModuleKind.LFSR_REG -> {
+                val next = ((doc.param(modId, 3).roundToInt() + 1) % 4).toFloat()
+                updateParam(modId, 3, next, nowMs)
+            }
+            ModuleKind.CXO_DUAL -> {
+                val nv = if (doc.param(modId, 5) >= 0.5f) 0f else 1f
+                updateParam(modId, 5, nv, nowMs)
+            }
+            ModuleKind.LPG_DUAL -> {
+                val pIdx = if (sub == 0) 2 else 5
+                val next = ((doc.param(modId, pIdx).roundToInt() + 1) % 3).toFloat()
+                updateParam(modId, pIdx, next, nowMs)
+            }
+            ModuleKind.QAD_ENV -> {
+                val pIdx = if (sub == 0) 8 else 9
+                val nv = if (doc.param(modId, pIdx) >= 0.5f) 0f else 1f
+                updateParam(modId, pIdx, nv, nowMs)
+            }
+            ModuleKind.SCOP_CRT -> {
+                val pIdx = if (sub == 0) 2 else 3
+                val nv = if (doc.param(modId, pIdx) >= 0.5f) 0f else 1f
+                updateParam(modId, pIdx, nv, nowMs)
+            }
+            ModuleKind.MIC_ENV -> {
+                val nv = if (doc.param(modId, 4) >= 0.5f) 0f else 1f
+                updateParam(modId, 4, nv, nowMs)
+                syncMicFromDoc()
+            }
             else -> {}
         }
     }
@@ -1039,6 +1268,21 @@ class RackSession(
     private fun describeTarget(id: Int, nowMs: Long) {
         val modId = TargetId.modId(id)
         val sub = TargetId.subIdx(id)
+        if (modId == TargetId.MOD_MACRO_DIAL) {
+            val mk = doc.macros.getOrNull(sub) ?: return
+            setStatus("${mk.name}: ${(mk.value * 100f).roundToInt()}% (${mk.bindings.size}×)", nowMs)
+            return
+        }
+        if (modId == TargetId.MOD_PERF_PAD) {
+            val pad = collectPerfPads().getOrNull(sub) ?: return
+            val on = doc.param(pad.modId, pad.paramIdx) >= 0.5f
+            setStatus("${pad.label} ${pad.subLabel}: ${if (on) "ON" else "OFF"}", nowMs)
+            return
+        }
+        if (modId == TargetId.MOD_MACRO_BIND) {
+            setStatus(if (sub < 10) "BIND MACRO ${sub + 1} TO ANY DIAL" else "CLEAR MACRO ${sub - 9}", nowMs)
+            return
+        }
         val m = doc.moduleById(modId) ?: return
         when (TargetId.kind(id)) {
             TargetId.KIND_DIAL -> setStatus("${m.label} ${ParamFormat.formatParam(m.kind, sub, doc.param(modId, sub))}", nowMs)

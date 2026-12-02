@@ -319,9 +319,38 @@ void Engine::commit() {
     activePlan_.store(newPlan.get(), std::memory_order_release);
 }
 
+void Engine::pushMicSamples(const float* monoSamples, int count) noexcept {
+    if (!monoSamples || count <= 0) return;
+    uint32_t w = micWrite_.load(std::memory_order_relaxed);
+    const uint32_t r = micRead_.load(std::memory_order_acquire);
+    const uint32_t mask = MIC_RING_SIZE - 1u;
+    for (int i = 0; i < count; ++i) {
+        if (((w + 1u) & mask) == (r & mask)) break; // ring full, drop gracefully
+        micRing_[w & mask] = std::clamp(monoSamples[i], -1.0f, 1.0f);
+        ++w;
+    }
+    micWrite_.store(w, std::memory_order_release);
+}
+
 void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], float outR[BLOCK_SIZE]) noexcept {
     const float sr = sampleRate_.load(std::memory_order_relaxed);
     const float invSr = 1.0f / sr;
+
+    // Pop up to BLOCK_SIZE samples from lock-free mic ring into micBlock_
+    {
+        uint32_t r = micRead_.load(std::memory_order_relaxed);
+        const uint32_t w = micWrite_.load(std::memory_order_acquire);
+        const uint32_t mask = MIC_RING_SIZE - 1u;
+        for (int s = 0; s < BLOCK_SIZE; ++s) {
+            if (r != w) {
+                micBlock_[s] = micRing_[r & mask];
+                ++r;
+            } else {
+                micBlock_[s] = 0.0f;
+            }
+        }
+        micRead_.store(r, std::memory_order_release);
+    }
 
     // Clear master block and bus accumulation buffers
     std::memset(outL, 0, sizeof(float) * BLOCK_SIZE);
@@ -370,6 +399,10 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
         ctx.scopeOut = scopeRing_;
         ctx.scopeWriteIdx = &scopeWriteIdx_;
         ctx.recorder = &recorder_;
+        ctx.crtA = crtRingA_;
+        ctx.crtB = crtRingB_;
+        ctx.crtWriteIdx = &crtWriteIdx_;
+        ctx.micBlock = micBlock_;
 
         for (int p = 0; p < node.numInputs; ++p) {
             ctx.inputs[p] = curBase + static_cast<size_t>(node.inBufIdx[p]) * BLOCK_SIZE;
@@ -422,9 +455,11 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
         tel.masterPeakL = pkL;
         tel.masterPeakR = pkR;
 
-        // Ordered scope slice ending at scopeWriteIdx_
+        // Ordered scope slices ending at write indices
         for (int i = 0; i < SCOPE_SAMPLES; ++i) {
             tel.scope[i] = scopeRing_[(scopeWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
+            tel.crtA[i]  = crtRingA_[(crtWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
+            tel.crtB[i]  = crtRingB_[(crtWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
         }
 
         // Bus channel signed peaks

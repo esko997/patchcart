@@ -43,9 +43,19 @@ enum class ModuleType : int32_t {
     REV_SPRING  = 15, // REV·1 Stereo Spring / Space Reverb
     CLK_LOGIC   = 16, // CLK·D Clock Divider + Logic + Bernoulli
     UTIL_ATTEN  = 17, // UTIL·1 Dual Attenuverter + Offset + Mult
-    A151_SWITCH = 18, // A-151 Doepfer Sequential Switch
-    A156_QUANT  = 19, // A-156 Doepfer Dual Scale Quantizer
-    A170_SLEW   = 20, // A-170 Doepfer Dual Slew Limiter
+    A151_SWITCH = 18, // SW·4 Sequential Switch
+    A156_QUANT  = 19, // QNT·2 Dual Scale Quantizer
+    A170_SLEW   = 20, // SLW·2 Dual Slew Limiter
+    ADD_PREC    = 21, // ADD·P Precision Adder
+    SW_MULT     = 22, // SM·4 Switched Mult (4-Ch)
+    LFSR_REG    = 23, // LFSR·1 Linear Feedback Shift Register
+    CXO_DUAL    = 24, // CXO·1 West Coast Complex Dual Oscillator
+    LPG_DUAL    = 25, // LPG·2 Dual Vactrol Low-Pass Gate
+    QAD_ENV     = 26, // QAD·4 Quad Cascading AD Envelope
+    SCOP_CRT    = 27, // SCOP·2 Dual-Trace + XY Lissajous CRT
+    COMP_RECT   = 28, // COMP·1 Window Comparator + Rectifier
+    POL_SCALE   = 29, // POL·2 Dual Scaler / Polarizer
+    MIC_ENV     = 30, // MIC·1 Mic / Ext Input + Env Follower + Gate
 };
 
 struct CableSpec {
@@ -69,6 +79,8 @@ struct EngineTelemetry {
     float masterPeakR = 0.0f;
     float cpuLoadPct  = 0.0f;
     float scope[SCOPE_SAMPLES]{};
+    float crtA[SCOPE_SAMPLES]{};
+    float crtB[SCOPE_SAMPLES]{};
     float busPeak[BUS_CHANNELS]{};
     int32_t moduleCount = 0;
     ModuleTelemetry modules[MAX_MODULES]{};

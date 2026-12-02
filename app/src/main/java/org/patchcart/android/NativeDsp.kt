@@ -9,12 +9,15 @@ import java.io.File
 import kotlin.math.roundToInt
 
 class NativeDsp : DspBridge {
-    private val rawTelemetry = FloatArray(74 + 128 * 37)
+    private val rawTelemetry = FloatArray(202 + 128 * 37)
     private val rawDiag = IntArray(4)
     private var recordDirPath: String = ""
 
     fun startAudio(): Boolean = nativeStart()
     fun stopAudio() = nativeStop()
+    override fun setMicEnabled(enabled: Boolean) {
+        if (enabled) nativeStartMic() else nativeStopMic()
+    }
     fun setRecordingDir(path: String) {
         recordDirPath = path
         nativeSetRecordDir(path)
@@ -72,9 +75,11 @@ class NativeDsp : DspBridge {
         out.cpuLoadPct = rawTelemetry[2]
         val mCount = rawTelemetry[3].roundToInt().coerceIn(0, 128)
         for (i in 0 until 64) out.scope[i] = rawTelemetry[4 + i]
-        for (i in 0 until 6) out.busPeak[i] = rawTelemetry[68 + i]
+        for (i in 0 until 64) out.crtA[i] = rawTelemetry[68 + i]
+        for (i in 0 until 64) out.crtB[i] = rawTelemetry[132 + i]
+        for (i in 0 until 6) out.busPeak[i] = rawTelemetry[196 + i]
 
-        var off = 74
+        var off = 202
         for (m in 0 until mCount) {
             val id = rawTelemetry[off].roundToInt()
             if (id in out.inPeaks.indices) {
@@ -88,6 +93,8 @@ class NativeDsp : DspBridge {
 
     private external fun nativeStart(): Boolean
     private external fun nativeStop()
+    private external fun nativeStartMic(): Boolean
+    private external fun nativeStopMic()
     private external fun nativeClearPatch()
     private external fun nativeAddModule(typeOrd: Int, reqId: Int): Int
     private external fun nativeSetParam(modId: Int, paramIdx: Int, value: Float)

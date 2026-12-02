@@ -303,10 +303,7 @@ private:
     SchmittTrigger trig1_;
 };
 
-// 20. A-170 — Doepfer Dual Slew Limiter (Independent Rise/Fall + Symmetric Glide)
-// In:  0=IN_1, 1=IN_2
-// Out: 0=OUT_1, 1=OUT_2
-// Params: 0=TIME_1, 1=RISE_2, 2=FALL_2
+// 20. SLW·2 — Dual Slew Limiter
 class DoepferA170 final : public Module {
 public:
     explicit DoepferA170(int32_t id);
@@ -315,6 +312,135 @@ public:
 private:
     float val1_ = 0.0f;
     float val2_ = 0.0f;
+};
+
+// ============================================================================
+// Stage 2 Bread-and-Butter Utility, West Coast, CRT & Mic Modules (21..30)
+// ============================================================================
+
+// 21. ADD·P — Precision Adder (calibrated 1V/oct summing + octave/semi transpose)
+class PrecisionAdder final : public Module {
+public:
+    explicit PrecisionAdder(int32_t id);
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float lastOut_ = 0.0f;
+};
+
+// 22. SM·4 — 4-Channel Switched Mult (1->4 or 2x 1->2, Latch/Mom + Gate toggles)
+class SwitchedMult final : public Module {
+public:
+    explicit SwitchedMult(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    bool gateState_[4]{ true, true, true, true };
+    SchmittTrigger tog_[4];
+    float lastParam_[4]{ 1.0f, 1.0f, 1.0f, 1.0f };
+};
+
+// 23. LFSR·1 — Generic Linear Feedback Shift Register (slow CV to audio-rate noise)
+class LfsrRegister final : public Module {
+public:
+    explicit LfsrRegister(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    uint16_t reg_ = 0xACE1u;
+    float phase_ = 0.0f;
+    uint32_t rng_ = 0x9E3779B9u;
+    SchmittTrigger clk_, rst_;
+};
+
+// 24. CXO·1 — West Coast Complex Dual Oscillator (Carrier + Modulator + TZFM + Fold)
+class ComplexDualOsc final : public Module {
+public:
+    explicit ComplexDualOsc(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float carPhase_ = 0.0f;
+    float modPhase_ = 0.0f;
+    ParamSmoother carSm_, modSm_, idxSm_, foldSm_, symSm_;
+};
+
+// 25. LPG·2 — Dual Vactrol Low-Pass Gate (LP / BOTH / VCA)
+class DualLpg final : public Module {
+public:
+    explicit DualLpg(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    struct Chan {
+        float env = 0.0f;
+        float lp1 = 0.0f;
+        float lp2 = 0.0f;
+    } ch_[2];
+};
+
+// 26. QAD·4 — Quad Cascading AD Envelope Generator
+class QuadCascadingAd final : public Module {
+public:
+    explicit QuadCascadingAd(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    enum class Stage { IDLE, ATTACK, DECAY };
+    Stage st_[4]{ Stage::IDLE, Stage::IDLE, Stage::IDLE, Stage::IDLE };
+    float lvl_[4]{};
+    SchmittTrigger trig_[4];
+};
+
+// 27. SCOP·2 — Dual-Trace + XY Lissajous CRT Oscilloscope
+class DualCrtScope final : public Module {
+public:
+    explicit DualCrtScope(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    int decCounter_ = 0;
+    float vppA_ = 0.0f, vppB_ = 0.0f;
+    float minA_ = 0.0f, maxA_ = 0.0f, minB_ = 0.0f, maxB_ = 0.0f;
+    int vppWindow_ = 0;
+};
+
+// 28. COMP·1 — Window Comparator + Full/Half Rectifier
+class ComparatorRect final : public Module {
+public:
+    explicit ComparatorRect(int32_t id);
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    bool lastGt_ = false;
+    bool lastWin_ = false;
+};
+
+// 29. POL·2 — Dual Bipolar Scaler / Polarizer + Sum/Diff
+class DualPolarizer final : public Module {
+public:
+    explicit DualPolarizer(int32_t id);
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float lastA_ = 0.0f, lastB_ = 0.0f;
+};
+
+// 30. MIC·1 — External / Mic Input + Envelope Follower + Gate Extractor
+class MicEnvFollower final : public Module {
+public:
+    explicit MicEnvFollower(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float env_ = 0.0f;
+    bool gate_ = false;
 };
 
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);

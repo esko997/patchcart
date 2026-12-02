@@ -35,10 +35,24 @@ class RackPainter(val session: RackSession) {
         val case = session.doc.cases.getOrNull(vp.caseIndex) ?: session.doc.cases.firstOrNull()
         drawHeader(px, vp, case)
 
-        if (vp.mode == ViewportMode.OVERVIEW) {
-            drawOverview(px, vp)
-        } else if (case != null) {
-            drawRackCase(px, vp, case, nowMs)
+        when (vp.mode) {
+            ViewportMode.OVERVIEW -> drawOverview(px, vp)
+            ViewportMode.PERFORM -> drawPerformDeck(px, vp, nowMs)
+            ViewportMode.RACK -> if (case != null) drawRackCase(px, vp, case, nowMs)
+        }
+
+        // Macro learn mode pulsing top banner (when picking a target dial in the rack)
+        if (session.macroLearnIdx >= 0 && session.menuKind == MenuKind.NONE) {
+            val mNum = session.macroLearnIdx + 1
+            val by = Cart.HEADER + 2
+            val bw = (px.w - 16).coerceAtMost(310)
+            val bx = (px.w - bw) / 2
+            px.frame(bx, by, bw, 15, Cart.INK, Cart.GOLD)
+            px.text("BINDING M$mNum · TAP ANY DIAL", bx + 7, by + 4, Cart.GOLD)
+            val cx = bx + bw - 42
+            px.rect(cx, by + 2, 38, 11, Cart.ERROR)
+            px.textCenter("CANCEL", cx + 19, by + 4, Cart.WHITE)
+            vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_CANCEL_BIND), TargetId.KIND_HEADER, cx - 2, by, 42, 15)
         }
 
         // Draw Cartridge modal menu overlay on the active display if open
@@ -96,6 +110,7 @@ class RackPainter(val session: RackSession) {
         hdrChip("?", TargetId.HDR_HELP, session.menuKind == MenuKind.HELP, Cart.GOLD)
         hdrChip("INFO", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
         hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
+        hdrChip("PERF", TargetId.HDR_PERF, vp.mode == ViewportMode.PERFORM, Cart.lane(2))
         hdrChip("EDIT", TargetId.HDR_EDIT, session.menuKind == MenuKind.MODULE_EDIT, Cart.lane(3))
         hdrChip("PATCH", TargetId.HDR_PATCH, session.menuKind == MenuKind.PATCHES, Cart.lane(1))
         hdrChip("+MOD", TargetId.HDR_ADD, session.menuKind == MenuKind.ADD_MODULE, Cart.lane(0))
@@ -135,6 +150,112 @@ class RackPainter(val session: RackSession) {
             val camW = (px.w / 2).coerceAtMost((x - 8).coerceAtLeast(40))
             px.corners(camX, y - 2, camW, rowH + 4, Cart.GOLD)
             y += rowH + 8
+        }
+    }
+
+    /**
+     * Stage 3: Steevio-Style Live Performance Switchboard & Bindable Macro Deck.
+     * Displays 8 live Switched-Mult / transport routing switches + 6 bindable Macro dials + live Master Scope/VU.
+     */
+    private fun drawPerformDeck(px: Px, vp: RackViewport, nowMs: Long) {
+        val top = Cart.HEADER + 4
+        val areaH = px.h - Cart.HEADER - Cart.FOOTER - 8
+        val pad = 6
+        val innerW = px.w - pad * 2
+
+        // Top Strip: Performance title + compact Master Scope + Stereo VU
+        val stripH = 26
+        px.frame(pad, top, innerW, stripH, Cart.DUSK, Cart.SLATE)
+        px.text("LIVE SWITCHBOARD · ${session.doc.name}", pad + 6, top + 5, Cart.GOLD)
+        px.text("SM·4 ROUTING + 6 MACROS", pad + 6, top + 15, Cart.FOG)
+
+        val scopeW = (innerW / 3).coerceIn(72, 140)
+        val sx = pad + innerW - scopeW - 56
+        if (sx > pad + 120) {
+            px.frame(sx, top + 3, scopeW, stripH - 6, Cart.INK, Cart.lane(6))
+            val midY = top + stripH / 2
+            px.rect(sx + 2, midY, scopeW - 4, 1, Cart.BAND)
+            var prevY = midY
+            val sw = scopeW - 4
+            for (i in 0 until sw) {
+                val idx = (i * session.telemetry.scope.size / sw).coerceIn(0, session.telemetry.scope.lastIndex)
+                val yy = (midY - session.telemetry.scope[idx] * 8f).roundToInt()
+                if (i > 0) px.line(sx + 1 + i, prevY, sx + 2 + i, yy, Cart.lane(0), 1)
+                prevY = yy
+            }
+        }
+        val vux = pad + innerW - 50
+        val litL = (session.telemetry.masterPeakL * 9f).roundToInt().coerceIn(0, 8)
+        val litR = (session.telemetry.masterPeakR * 9f).roundToInt().coerceIn(0, 8)
+        for (i in 0 until 8) {
+            val col = if (i >= 6) Cart.ERROR else if (i >= 4) Cart.GOLD else Cart.lane(0)
+            px.rect(vux + i * 5, top + 6, 4, 5, if (i < litL) col else Cart.DEEP)
+            px.rect(vux + i * 5, top + 14, 4, 5, if (i < litR) col else Cart.DEEP)
+        }
+
+        // Section 1: 8 Tactile Switchboard Pads (2 rows x 4 cols)
+        val padsTop = top + stripH + 6
+        val padsH = ((areaH - stripH - 12) * 0.44f).roundToInt().coerceIn(66, 98)
+        val pads = session.collectPerfPads()
+        val gap = 4
+        val colW = (innerW - gap * 3) / 4
+        val rowH = (padsH - gap) / 2
+
+        for (i in 0 until 8) {
+            val col = i % 4
+            val row = i / 4
+            val bx = pad + col * (colW + gap)
+            val by = padsTop + row * (rowH + gap)
+            val binding = pads.getOrNull(i)
+            val tid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_PERF_PAD, i)
+            val foc = isFocused(vp, tid)
+            if (binding != null) {
+                val on = session.doc.param(binding.modId, binding.paramIdx) >= 0.5f
+                val accent = Cart.lane(binding.accentLane)
+                px.frame(bx, by, colW, rowH, if (on) Cart.BAND else Cart.NIGHT, if (on) accent else Cart.SLATE)
+                px.rect(bx + 2, by + 2, colW - 4, 3, if (on) accent else Cart.DEEP)
+                px.text(binding.label, bx + 5, by + 8, if (on) Cart.WHITE else Cart.BONE)
+                px.text(binding.subLabel, bx + 5, by + 18, if (on) accent else Cart.FOG)
+                val badge = if (on) "ON" else "OFF"
+                px.textRight(badge, bx + colW - 5, by + rowH - 11, if (on) Cart.GOLD else Cart.SLATE)
+                if (foc) px.corners(bx - 1, by - 1, colW + 2, rowH + 2, Cart.GOLD)
+                vp.hits.add(tid, TargetId.KIND_BTN, bx, by, colW, rowH)
+            } else {
+                px.frame(bx, by, colW, rowH, Cart.NIGHT, Cart.DEEP)
+                px.textCenter("ADD SM·4", bx + colW / 2, by + rowH / 2 - 3, Cart.SLATE)
+            }
+        }
+
+        // Section 2: 6 Bindable Macro Dials (6 cols x 1 row)
+        val macTop = padsTop + padsH + 6
+        val macH = (top + areaH - macTop).coerceAtLeast(68)
+        px.frame(pad, macTop, innerW, macH, Cart.DUSK, Cart.SLATE)
+        val slotW = (innerW - 8) / 6
+        val dialR = (minOf(slotW / 2 - 8, macH / 4)).coerceIn(8, 13)
+        val dialCy = macTop + 14 + dialR
+
+        for (i in 0 until 6) {
+            val mk = session.doc.macros.getOrNull(i) ?: continue
+            val cx = pad + 4 + i * slotW + slotW / 2
+            val accent = Cart.lane(i)
+            val tid = TargetId.pack(TargetId.KIND_DIAL, TargetId.MOD_MACRO_DIAL, i)
+            val foc = isFocused(vp, tid)
+            val held = foc && session.heldAdjust
+            px.dial(cx, dialCy, dialR, mk.value, accent, foc, held, 0f)
+            px.textCenter(mk.name.take(7), cx, dialCy + dialR + 5, if (foc) Cart.GOLD else Cart.BONE)
+            val cntTxt = if (mk.bindings.isEmpty()) "UNBOUND" else "${mk.bindings.size}× BOUND"
+            px.textCenter(cntTxt, cx, dialCy + dialR + 14, if (mk.bindings.isEmpty()) Cart.FOG else accent)
+            vp.hits.add(tid, TargetId.KIND_DIAL, cx - dialR - 6, dialCy - dialR - 6, (dialR + 6) * 2 + 1, (dialR + 6) * 2 + 16, cx, dialCy)
+
+            val btnY = macTop + macH - 16
+            if (mk.bindings.isNotEmpty() && slotW >= 54) {
+                val bw = (slotW - 10) / 2
+                drawBtn(px, vp, TargetId.MOD_MACRO_BIND, i, cx - bw - 1, btnY, bw, 12, "BND", session.macroLearnIdx == i, Cart.GOLD)
+                drawBtn(px, vp, TargetId.MOD_MACRO_BIND, 10 + i, cx + 1, btnY, bw, 12, "CLR", false, Cart.ERROR)
+            } else {
+                val bw = (slotW - 8).coerceAtMost(44)
+                drawBtn(px, vp, TargetId.MOD_MACRO_BIND, i, cx - bw / 2, btnY, bw, 12, "BIND", session.macroLearnIdx == i, Cart.GOLD)
+            }
         }
     }
 
@@ -374,7 +495,7 @@ class RackPainter(val session: RackSession) {
                 "R2 / START" to "Add module / Patches & Presets",
                 "L2+B"       to "Edit focused module (move/del)",
                 "L2+X / Y"   to "Undo / Redo patch edit",
-                "SELECT"     to "Toggle bottom Rack Navigator",
+                "SELECT"     to "Cycle bottom: RACK / PERF / NAV",
                 "R-STICK"    to "Pan wide / multi-row 3U rack",
                 "TOUCH"      to "Drag dial, jack-to-jack, or rail",
             ) else arrayOf(
@@ -386,9 +507,9 @@ class RackPainter(val session: RackSession) {
                 "2F DRAG"    to "Two-finger drag pans anywhere",
                 "2F PINCH"   to "Pinch steps integer zoom (1×..4×)",
                 "3F HOLD"    to "Hold 3 fingers to peek gestures",
+                "PERF"       to "Live Switchboard & Macro Learn",
                 "+MOD"       to "Add modules, rows, or new skiffs",
                 "PATCH"      to "Factory presets & 4 user slots",
-                "INFO"       to "Audio latency, XRuns & WAV takes",
             )
             for ((k, desc) in binds) {
                 if (y + 11 > my + mh - 4) break

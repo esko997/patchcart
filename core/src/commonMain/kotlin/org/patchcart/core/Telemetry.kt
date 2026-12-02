@@ -9,6 +9,8 @@ class TelemetryFrame {
     var masterPeakR: Float = 0f
     var cpuLoadPct: Float = 0f
     val scope = FloatArray(64)
+    val crtA = FloatArray(64)
+    val crtB = FloatArray(64)
     val busPeak = FloatArray(6)
 
     // Indexed by moduleId up to 127 for O(1) zero-allocation lookups during painting
@@ -47,6 +49,7 @@ interface DspBridge {
     fun removeCable(cableId: Int)
     fun readTelemetry(out: TelemetryFrame)
     fun readDiagnostics(out: AudioDiagnostics) {}
+    fun setMicEnabled(enabled: Boolean) {}
 }
 
 /** No-op bridge for headless UI/layout tests on JVM. */

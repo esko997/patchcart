@@ -33,6 +33,12 @@ struct ProcessContext {
 
     // Shared lock-free WAV recorder (only used by REC_WAV)
     class WavRecorder* recorder = nullptr;
+
+    // Dedicated SCOP·2 dual-trace CRT buffers & live mic input block
+    float* crtA = nullptr;
+    float* crtB = nullptr;
+    int* crtWriteIdx = nullptr;
+    const float* micBlock = nullptr;
 };
 
 struct SchmittTrigger {

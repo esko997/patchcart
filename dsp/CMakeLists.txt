@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(patchcart_dsp STATIC
     src/modules.cpp
     src/modules_v1.cpp
+    src/modules_v2.cpp
     src/wav_recorder.cpp
     src/engine.cpp
 )

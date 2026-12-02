@@ -154,4 +154,70 @@ class CoreTests {
             assertTrue("Canvas should render cleanly at ${w}x${h}", px.w >= 320 && px.h >= 240)
         }
     }
+
+    @Test
+    fun all31ModulesBrandCleanCrtAndSteevioPerformanceSwitchboard() {
+        // 1. All 31 modules exist and contain no third-party trademarks in UI titles/names/presets
+        assertEquals(31, ModuleKind.entries.size)
+        val banned = listOf("DOEPFER", "BUCHLA", "FENIX", "A-151", "A-156", "A-170")
+        for (k in ModuleKind.entries) {
+            val hay = "${k.title} ${k.fullName}".uppercase()
+            for (b in banned) assertTrue("Trademark '$b' leaked in $hay", !hay.contains(b))
+        }
+        for ((presetName, _) in PatchDocument.FACTORY_PRESETS) {
+            for (b in banned) assertTrue("Trademark '$b' leaked in preset $presetName", !presetName.uppercase().contains(b))
+        }
+
+        // 2. Load STEEVIO LIVE RIG preset, verify Switchboard pads, Macro control & Macro learn binding
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+        val steevioIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "STEEVIO LIVE RIG" }
+        assertTrue("STEEVIO LIVE RIG preset exists", steevioIdx >= 0)
+        session.loadFactoryPreset(steevioIdx, 100L)
+
+        val pads = session.collectPerfPads()
+        assertEquals(8, pads.size)
+
+        // Render Performance Switchboard across handheld & phone sizes
+        session.togglePerformMode(0, 110L)
+        assertEquals(ViewportMode.PERFORM, session.viewports[0].mode)
+        for ((w, h) in listOf(1920 to 1080, 1280 to 960, 1812 to 2176, 1440 to 3120)) {
+            px.begin(w, h, zoomOutSteps = 0, full = true, nowMs = 120L)
+            painter.draw(px, displayIndex = 0, nowMs = 120L)
+            px.end()
+            assertTrue("Perform mode should register pad + macro hits", session.viewports[0].hits.count >= 14)
+        }
+
+        // Turning Macro 0 ("TIMBRE") drives CXO·1 wavefolder smoothly
+        val cxo = session.doc.modules.first { it.kind == ModuleKind.CXO_DUAL }
+        session.setMacroValue(0, 0.9f, 130L)
+        assertTrue("Macro 0 should drive CXO fold", session.doc.param(cxo.id, 3) > 0.8f)
+
+        // Macro learn flow binds a new dial cleanly
+        session.bindMacroToDial(5, cxo.id, 4, 140L)
+        assertTrue("Macro 5 now binds CXO symmetry", session.doc.macros[5].bindings.any { it.modId == cxo.id && it.paramIdx == 4 })
+
+        // SCOP·2 renders cleanly in both T-Y and X-Y Lissajous modes with populated CRT traces
+        for (i in 0 until 64) {
+            session.telemetry.crtA[i] = sin(i * 0.2f).toFloat()
+            session.telemetry.crtB[i] = cos(i * 0.3f).toFloat()
+        }
+        val scop = session.doc.modules.first { it.kind == ModuleKind.SCOP_CRT }
+        session.togglePerformMode(0, 150L) // back to RACK
+        session.updateParam(scop.id, 2, 1.0f, 160L) // X-Y Lissajous mode!
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 160L)
+        painter.draw(px, displayIndex = 0, nowMs = 160L)
+        px.end()
+
+        // Touch-only 3-finger hold gesture shows Touch Gestures help sheet
+        session.gamepadConnected = false
+        session.onThreeFingerHold(true, 170L)
+        assertEquals(MenuKind.HELP, session.menuKind)
+        px.begin(1440, 3120, zoomOutSteps = 0, full = true, nowMs = 170L)
+        painter.draw(px, displayIndex = 0, nowMs = 170L)
+        px.end()
+        session.onThreeFingerHold(false, 180L)
+        assertEquals(MenuKind.NONE, session.menuKind)
+    }
 }

@@ -77,8 +77,17 @@ struct AudioHost {
     AdpfApi adpf;
     std::mutex streamMutex;
     AAudioStream* stream = nullptr;
+    AAudioStream* micStream = nullptr;
     std::atomic<bool> running{ false };
     int64_t targetCallbackNs = 4000000; // updated once stream opens
+
+    static aaudio_data_callback_result_t onMicData(
+        AAudioStream* /*stream*/, void* userData, void* audioData, int32_t numFrames
+    ) {
+        auto* host = static_cast<AudioHost*>(userData);
+        host->engine.pushMicSamples(static_cast<const float*>(audioData), numFrames);
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
 
     static aaudio_data_callback_result_t onAudioData(
         AAudioStream* /*stream*/, void* userData, void* audioData, int32_t numFrames
@@ -157,9 +166,60 @@ struct AudioHost {
         return true;
     }
 
+    bool startMicStream() {
+        std::lock_guard<std::mutex> lock(streamMutex);
+        if (micStream) return true;
+        AAudioStreamBuilder* builder = nullptr;
+        if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || !builder) return false;
+        AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_INPUT);
+        AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
+        AAudioStreamBuilder_setChannelCount(builder, 1);
+        AAudioStreamBuilder_setSampleRate(builder, static_cast<int32_t>(engine.sampleRate()));
+        AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+        AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+        if (__builtin_available(android 28, *)) {
+            AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_UNPROCESSED);
+        }
+        AAudioStreamBuilder_setDataCallback(builder, &AudioHost::onMicData, this);
+        aaudio_result_t res = AAudioStreamBuilder_openStream(builder, &micStream);
+        if (res != AAUDIO_OK && __builtin_available(android 28, *)) {
+            AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_GENERIC);
+            res = AAudioStreamBuilder_openStream(builder, &micStream);
+        }
+        AAudioStreamBuilder_delete(builder);
+        if (res != AAUDIO_OK || !micStream) {
+            LOGE("AAudio mic open failed: %d", res);
+            micStream = nullptr;
+            return false;
+        }
+        res = AAudioStream_requestStart(micStream);
+        if (res != AAUDIO_OK) {
+            AAudioStream_close(micStream);
+            micStream = nullptr;
+            return false;
+        }
+        LOGI("AAudio mic input started (sr=%d)", AAudioStream_getSampleRate(micStream));
+        return true;
+    }
+
+    void stopMicStream() {
+        std::lock_guard<std::mutex> lock(streamMutex);
+        if (micStream) {
+            AAudioStream_requestStop(micStream);
+            AAudioStream_close(micStream);
+            micStream = nullptr;
+            LOGI("AAudio mic input stopped");
+        }
+    }
+
     void stopStream() {
         std::lock_guard<std::mutex> lock(streamMutex);
         running.store(false, std::memory_order_relaxed);
+        if (micStream) {
+            AAudioStream_requestStop(micStream);
+            AAudioStream_close(micStream);
+            micStream = nullptr;
+        }
         if (stream) {
             AAudioStream_requestStop(stream);
             AAudioStream_close(stream);
@@ -184,6 +244,14 @@ JNIEXPORT jboolean JNICALL Java_org_patchcart_android_NativeDsp_nativeStart(JNIE
 
 JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeStop(JNIEnv*, jobject) {
     getHost().stopStream();
+}
+
+JNIEXPORT jboolean JNICALL Java_org_patchcart_android_NativeDsp_nativeStartMic(JNIEnv*, jobject) {
+    return getHost().startMicStream() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeStopMic(JNIEnv*, jobject) {
+    getHost().stopMicStream();
 }
 
 JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeClearPatch(JNIEnv*, jobject) {
@@ -236,23 +304,27 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeReadDiagnostic
 // Flat telemetry layout (zero-allocation JNI transfer):
 // [0] masterPeakL, [1] masterPeakR, [2] cpuLoadPct, [3] moduleCount
 // [4..67] scope[64]
-// [68..73] busPeak[6]
-// [74 + m*37]: modId, inPeak[16], outPeak[16], aux[4]
+// [68..131] crtA[64]
+// [132..195] crtB[64]
+// [196..201] busPeak[6]
+// [202 + m*37]: modId, inPeak[16], outPeak[16], aux[4]
 JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeReadTelemetry(JNIEnv* env, jobject, jfloatArray outArr) {
     const auto tel = getHost().engine.readTelemetry();
     const jsize len = env->GetArrayLength(outArr);
-    if (len < 74) return;
+    if (len < 202) return;
 
-    jfloat header[74];
+    jfloat header[202];
     header[0] = tel.masterPeakL;
     header[1] = tel.masterPeakR;
     header[2] = tel.cpuLoadPct;
     header[3] = static_cast<float>(tel.moduleCount);
-    for (int i = 0; i < 64; ++i) header[4 + i] = tel.scope[i];
-    for (int i = 0; i < 6; ++i) header[68 + i] = tel.busPeak[i];
-    env->SetFloatArrayRegion(outArr, 0, 74, header);
+    for (int i = 0; i < 64; ++i) header[4 + i]   = tel.scope[i];
+    for (int i = 0; i < 64; ++i) header[68 + i]  = tel.crtA[i];
+    for (int i = 0; i < 64; ++i) header[132 + i] = tel.crtB[i];
+    for (int i = 0; i < 6; ++i)  header[196 + i] = tel.busPeak[i];
+    env->SetFloatArrayRegion(outArr, 0, 202, header);
 
-    int off = 74;
+    int off = 202;
     for (int m = 0; m < tel.moduleCount && off + 37 <= len; ++m) {
         const auto& mt = tel.modules[m];
         jfloat rec[37];

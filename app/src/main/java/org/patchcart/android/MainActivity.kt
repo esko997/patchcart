@@ -1,11 +1,13 @@
 package org.patchcart.android
 
+import android.Manifest
 import android.app.Activity
 import android.app.Presentation
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.os.BatteryManager
 import android.os.Bundle
@@ -69,6 +71,15 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         dsp.setRecordingDir(recDir.absolutePath)
 
         session = RackSession(dsp, AndroidPatchStorage(this))
+        session.onMicRequested = { wantLive ->
+            if (!wantLive) {
+                dsp.setMicEnabled(false)
+            } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                dsp.setMicEnabled(true)
+            } else {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_PERM)
+            }
+        }
         painter = RackPainter(session)
         displayManager = getSystemService(DisplayManager::class.java)
 
@@ -90,7 +101,32 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         super.onResume()
         hideSystemBars()
         dsp.startAudio()
+        session.syncMicFromDoc()
         updateSecondaryDisplay()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MIC_PERM) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                dsp.setMicEnabled(true)
+                session.setStatus("MIC LIVE INPUT READY", SystemClock.uptimeMillis())
+            } else {
+                // Mute any MIC·1 modules gracefully if user declined mic permission
+                for (m in session.doc.modules) {
+                    if (m.kind == org.patchcart.core.ModuleKind.MIC_ENV) {
+                        session.updateParam(m.id, 4, 0f, SystemClock.uptimeMillis())
+                    }
+                }
+                session.setStatus("MIC PERMISSION DENIED", SystemClock.uptimeMillis())
+            }
+            refreshAll()
+        }
+    }
+
+    companion object {
+        private const val REQ_MIC_PERM = 1042
     }
 
     override fun onPause() {

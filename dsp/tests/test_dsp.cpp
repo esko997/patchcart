@@ -218,5 +218,95 @@ int main() {
                   << ms << " ms for 2.0s audio (" << (ms / 2000.0 * 100.0) << "% of 1 core)\n";
     }
 
+    // 6. Stage 2 modules (21..30): ADD·P, SM·4, LFSR·1, CXO·1, LPG·2, QAD·4, SCOP·2, COMP·1, POL·2, MIC·1
+    {
+        // 6a. Precision Adder 1V/oct exactness: +1V oct shift doubles C4 (261.6Hz) -> C5 (~523Hz)
+        Engine eng(SR);
+        int32_t add = eng.addModule(ModuleType::ADD_PREC);
+        int32_t vco = eng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t out = eng.addModule(ModuleType::OUT_MASTER);
+        eng.setParam(add, 0, 1.0f);  // +1 octave
+        eng.setParam(vco, 0, 0.5f);  // C4 base
+        eng.setParam(out, 0, 1.0f);
+        eng.addCable(add, 0, vco, 0);
+        eng.addCable(vco, 2, out, 0);
+        eng.commit();
+        std::vector<float> buf(48000 * 2, 0.0f);
+        eng.render(buf.data(), 48000);
+        int crossings = 0;
+        for (int i = 1; i < 48000; ++i) {
+            if (buf[(i - 1) * 2] <= 0.0f && buf[i * 2] > 0.0f) crossings++;
+        }
+        if (std::abs(crossings - 523) > 5) return fail("ADD_PREC +1V octave transposition failed");
+        std::cout << "[PASS] ADD_PREC calibrated 1V/oct +1 oct: " << crossings << " Hz\n";
+    }
+    {
+        // 6b. All 10 Stage 2 modules patched together (West Coast + Utilities + CRT + Mic)
+        Engine eng(SR);
+        int32_t lfsr = eng.addModule(ModuleType::LFSR_REG);
+        int32_t sm4  = eng.addModule(ModuleType::SW_MULT);
+        int32_t add  = eng.addModule(ModuleType::ADD_PREC);
+        int32_t pol  = eng.addModule(ModuleType::POL_SCALE);
+        int32_t comp = eng.addModule(ModuleType::COMP_RECT);
+        int32_t qad  = eng.addModule(ModuleType::QAD_ENV);
+        int32_t cxo  = eng.addModule(ModuleType::CXO_DUAL);
+        int32_t lpg  = eng.addModule(ModuleType::LPG_DUAL);
+        int32_t scop = eng.addModule(ModuleType::SCOP_CRT);
+        int32_t mic  = eng.addModule(ModuleType::MIC_ENV);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        eng.setParam(sm4, 0, 1.0f); // CH1 ON
+        eng.setParam(sm4, 1, 1.0f); // CH2 ON
+        eng.setParam(sm4, 2, 0.0f); // CH3 OFF
+        eng.setParam(qad, 8, 1.0f); // CASCADE ON
+        eng.setParam(qad, 9, 1.0f); // LOOP ON
+        eng.setParam(mic, 4, 1.0f); // LIVE ON
+
+        eng.addCable(lfsr, 0, pol,  0); // LFSR DAC -> POL A
+        eng.addCable(pol,  0, add,  0); // POL A -> ADD_PREC
+        eng.addCable(add,  0, cxo,  0); // ADD_PREC -> CXO V/OCT
+        eng.addCable(cxo,  0, sm4,  0); // CXO TIMBRE -> SM4 IN_A
+        eng.addCable(sm4,  0, lpg,  0); // SM4 OUT1 -> LPG IN1
+        eng.addCable(qad,  4, lpg,  1); // QAD MIX -> LPG CV1
+        eng.addCable(qad,  0, comp, 0); // QAD ENV1 -> COMP IN_A
+        eng.addCable(comp, 3, cxo,  3); // COMP FULL RECT -> CXO FOLD CV
+        eng.addCable(lpg,  2, scop, 0); // LPG MIX -> SCOP CH_A
+        eng.addCable(cxo,  2, scop, 1); // CXO MOD -> SCOP CH_B
+        eng.addCable(scop, 0, out,  0); // SCOP THRU_A -> OUT L
+        eng.addCable(mic,  0, out,  1); // MIC AUDIO -> OUT R
+        eng.commit();
+
+        // Feed synthetic mic burst into lock-free ring
+        std::vector<float> micBurst(4096);
+        for (int i = 0; i < 4096; ++i) micBurst[i] = 0.5f * std::sin(i * 0.1f);
+
+        std::vector<float> buf(256 * 2, 0.0f);
+        double energyL = 0.0, energyR = 0.0;
+        for (int b = 0; b < 64; ++b) {
+            if ((b & 7) == 0) eng.pushMicSamples(micBurst.data(), 512);
+            eng.render(buf.data(), 256);
+            for (int i = 0; i < 256; ++i) {
+                if (!std::isfinite(buf[i * 2]) || !std::isfinite(buf[i * 2 + 1])) {
+                    return fail("Stage 2 10-module patch produced NaN/Inf");
+                }
+                energyL += buf[i * 2] * buf[i * 2];
+                energyR += buf[i * 2 + 1] * buf[i * 2 + 1];
+            }
+        }
+        const auto tel = eng.readTelemetry();
+        double crtEnergyA = 0.0, crtEnergyB = 0.0;
+        for (int i = 0; i < SCOPE_SAMPLES; ++i) {
+            crtEnergyA += tel.crtA[i] * tel.crtA[i];
+            crtEnergyB += tel.crtB[i] * tel.crtB[i];
+        }
+        if (energyL < 1.0) return fail("Stage 2 West Coast LPG/CXO output silent");
+        if (energyR < 1.0) return fail("Stage 2 MIC_ENV live input silent");
+        if (crtEnergyA < 0.01 || crtEnergyB < 0.01) return fail("Stage 2 SCOP_CRT telemetry traces empty");
+        std::cout << "[PASS] All 10 Stage 2 modules (21..30) verified: L_rms="
+                  << std::sqrt(energyL / (64.0 * 256.0))
+                  << " MIC_rms=" << std::sqrt(energyR / (64.0 * 256.0))
+                  << " CRT_A/B active\n";
+    }
+
     return 0;
 }

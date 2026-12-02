@@ -542,6 +542,16 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::A151_SWITCH: return std::make_unique<DoepferA151>(id);
         case ModuleType::A156_QUANT:  return std::make_unique<DoepferA156>(id);
         case ModuleType::A170_SLEW:   return std::make_unique<DoepferA170>(id);
+        case ModuleType::ADD_PREC:    return std::make_unique<PrecisionAdder>(id);
+        case ModuleType::SW_MULT:     return std::make_unique<SwitchedMult>(id);
+        case ModuleType::LFSR_REG:    return std::make_unique<LfsrRegister>(id);
+        case ModuleType::CXO_DUAL:    return std::make_unique<ComplexDualOsc>(id);
+        case ModuleType::LPG_DUAL:    return std::make_unique<DualLpg>(id);
+        case ModuleType::QAD_ENV:     return std::make_unique<QuadCascadingAd>(id);
+        case ModuleType::SCOP_CRT:    return std::make_unique<DualCrtScope>(id);
+        case ModuleType::COMP_RECT:   return std::make_unique<ComparatorRect>(id);
+        case ModuleType::POL_SCALE:   return std::make_unique<DualPolarizer>(id);
+        case ModuleType::MIC_ENV:     return std::make_unique<MicEnvFollower>(id);
     }
     return nullptr;
 }

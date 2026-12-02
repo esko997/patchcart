@@ -37,6 +37,7 @@ internal object ModulePainters {
             ModuleKind.A151_SWITCH -> drawA151(rp, px, vp, m, x, y, w, h)
             ModuleKind.A156_QUANT  -> drawA156(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.A170_SLEW   -> drawA170(rp, px, vp, m, x, y, w, h, nowMs)
+            else -> ModulePaintersV2.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 

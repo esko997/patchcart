@@ -97,6 +97,9 @@ public:
     std::string lastSavedWavPath() const { return recorder_.lastSavedPath(); }
 
     // --- Real-time audio thread API (ZERO allocations, ZERO locks!) ---
+    // Pushes normalized [-1.0, +1.0] mono mic samples into a lock-free SPSC ring (safe from input callback).
+    void pushMicSamples(const float* monoSamples, int count) noexcept;
+
     // Renders `numFrames` interleaved stereo float samples [-1.0, +1.0] into `interleavedOut`.
     void render(float* interleavedOut, int numFrames) noexcept;
 
@@ -125,9 +128,19 @@ private:
     float leftoverR_[BLOCK_SIZE]{};
     int leftoverRead_ = BLOCK_SIZE;
 
-    // Oscilloscope ring buffer (audio thread writes, copied to telemetry)
+    // Oscilloscope ring buffers (audio thread writes, copied to telemetry)
     float scopeRing_[SCOPE_SAMPLES]{};
     int scopeWriteIdx_ = 0;
+    float crtRingA_[SCOPE_SAMPLES]{};
+    float crtRingB_[SCOPE_SAMPLES]{};
+    int crtWriteIdx_ = 0;
+
+    // Lock-free SPSC microphone input ring (AAudio input thread -> audio render thread)
+    static constexpr int MIC_RING_SIZE = 4096;
+    float micRing_[MIC_RING_SIZE]{};
+    std::atomic<uint32_t> micWrite_{ 0 };
+    std::atomic<uint32_t> micRead_{ 0 };
+    float micBlock_[BLOCK_SIZE]{};
 
     // Lock-free double-buffered telemetry (2 slots, audio writes inactive slot & flips index)
     EngineTelemetry telemetryBuf_[2]{};
