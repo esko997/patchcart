@@ -1014,19 +1014,21 @@ class CoreTests {
         painter.draw(px, displayIndex = 0, nowMs = 40L)
         px.end()
 
+        for (i in 1..6) MemoryPatchStorage.saveNamedPatch("SWIPE_TEST_$i", session.toJson())
         session.openMenu(MenuKind.PATCHES, 42L)
-        session.patchMenuTab = 2 // MY SAVES tab has 9+ rows so swipe-scroll overflows cleanly
+        session.patchMenuTab = 2 // MY SAVES tab with 15 rows overflows portrait modal so swipe-scroll advances cleanly
         px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 44L)
         painter.draw(px, displayIndex = 0, nowMs = 44L)
         px.end()
         val item0Tid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, 0)
         val ix = session.viewports[0].hits.cxOf(item0Tid)
         val iy = session.viewports[0].hits.cyOf(item0Tid)
-        // Swipe UP by 64px on row 0: MUST scroll list WITHOUT executing "+ NEW BLANK PATCH"!
+        // Swipe UP by 64px on row 0: MUST scroll list WITHOUT executing row 0!
         val nameBeforeSwipe = session.doc.name
         session.onTouchDown(0, ix, iy, ix.toFloat(), iy.toFloat(), 46L, isTouch = true)
         session.onTouchMove(0, ix, iy - 64, ix.toFloat(), (iy - 64).toFloat(), 48L)
         session.onTouchUp(0, ix, iy - 64, 50L)
+        for (i in 1..6) MemoryPatchStorage.deleteNamedPatch("SWIPE_TEST_$i")
         assertEquals("Swipe scroll must NOT fire row 0", MenuKind.PATCHES, session.menuKind)
         assertEquals(nameBeforeSwipe, session.doc.name)
         assertTrue("Swipe scroll must advance menuScrollOffset > 0", session.menuScrollOffset > 0)
@@ -1426,7 +1428,7 @@ class CoreTests {
         val lfoId = session.doc.modules.first { it.kind == ModuleKind.LFO_NOISE }.id
 
         fun drawAndPatch(outMod: Int, outPort: Int, inMod: Int, inPort: Int, ts: Long) {
-            px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = ts)
+            px.begin(1920, 1080, zoomOutSteps = 2, full = true, nowMs = ts)
             painter.draw(px, displayIndex = 0, nowMs = ts)
             px.end()
             val outTid = TargetId.pack(TargetId.KIND_JACK_OUT, outMod, outPort)
