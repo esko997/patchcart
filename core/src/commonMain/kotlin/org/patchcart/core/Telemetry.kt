@@ -48,6 +48,7 @@ class AudioDiagnostics {
 interface DspBridge {
     fun syncFullPatch(doc: PatchDocument)
     fun setParam(modId: Int, paramIndex: Int, value: Float)
+    fun setCvAtten(modId: Int, paramIndex: Int, value: Float) {}
     fun addCable(cable: PatchCable)
     fun removeCable(cableId: Int)
     fun readTelemetry(out: TelemetryFrame)

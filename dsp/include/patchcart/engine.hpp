@@ -32,6 +32,12 @@ struct CompiledPlan {
         bool isFeedback = false; // true = reads previous block's buffer with rail clamp
     };
 
+    struct CvModOp {
+        int srcBuf = -1;
+        int paramIdx = 0;
+        bool isFeedback = false;
+    };
+
     struct BusTap {
         int busChannel = 0;      // 0..5
         int srcBuf = -1;         // module output feeding this bus channel
@@ -45,7 +51,9 @@ struct CompiledPlan {
 
     std::vector<Node> order;             // Modules in topological execution order
     std::vector<CopyOp> preModuleCopies; // Organized by module step via offsets below
-    std::vector<int> copyOffset;         // size = order.size() + 1
+    std::vector<int> copyOffset;         // size = order.size() + 2
+    std::vector<CvModOp> preModuleCvMods;// CV Expander Wing modulation ops per module
+    std::vector<int> cvModOffset;        // size = order.size() + 1
 
     // Backing buffers owned by this plan (no RT allocations!)
     // Total buffers = total output ports + total input ports + BUS_CHANNELS
@@ -81,6 +89,7 @@ public:
     int32_t addModule(ModuleType type, int32_t requestedId = -1);
     bool removeModule(int32_t moduleId);
     void setParam(int32_t moduleId, int paramIndex, float value);
+    void setCvAtten(int32_t moduleId, int paramIndex, float norm01);
     float getParam(int32_t moduleId, int paramIndex) const;
 
     int32_t addCable(int32_t fromMod, int32_t fromPort, int32_t toMod, int32_t toPort, int32_t requestedId = -1);

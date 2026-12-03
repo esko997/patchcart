@@ -170,6 +170,10 @@ void pc_set_param(int mod_id, int param_idx, float value) {
     if (g_engine) g_engine->setParam(mod_id, param_idx, value);
 }
 
+void pc_set_cv_atten(int mod_id, int param_idx, float value) {
+    if (g_engine) g_engine->setCvAtten(mod_id, param_idx, value);
+}
+
 void pc_set_desk_channel_param(int ch, int param_idx, float value) {
     if (g_engine) g_engine->setDeskChannelParam(ch, param_idx, value);
 }

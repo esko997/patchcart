@@ -44,6 +44,9 @@ class DesktopDsp(private val recordDirPath: String) : DspBridge {
             for (i in m.params.indices) {
                 pc_set_param(m.id, i, m.params[i])
             }
+            for ((pIdx, att) in m.cvAtten) {
+                pc_set_cv_atten(m.id, pIdx, att)
+            }
         }
         for (c in doc.cables) {
             pc_add_cable(c.fromModule, c.fromPort, c.toModule, c.toPort, c.id)
@@ -59,6 +62,10 @@ class DesktopDsp(private val recordDirPath: String) : DspBridge {
 
     override fun setParam(modId: Int, paramIndex: Int, value: Float) {
         pc_set_param(modId, paramIndex, value)
+    }
+
+    override fun setCvAtten(modId: Int, paramIndex: Int, value: Float) {
+        pc_set_cv_atten(modId, paramIndex, value)
     }
 
     override fun setDeskChannelParam(ch: Int, paramIdx: Int, value: Float) {

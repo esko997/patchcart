@@ -828,5 +828,57 @@ int main() {
                   << rms << "\n";
     }
 
+    // 17. CV Expander Wing: Virtual Port 64+p + Bipolar Attenuverters (+100% / 0% / -100%) + Self-Feedback safety!
+    {
+        Engine eng(SR);
+        int32_t util = eng.addModule(ModuleType::UTIL_ATTEN); // Constant DC voltage source via offset!
+        int32_t vco  = eng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t vca4 = eng.addModule(ModuleType::MOD_VCA4);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        // UTIL_ATTEN Ch1 offset = +5.0V (param 1 = 1.0 -> +5V DC!)
+        eng.setParam(util, 0, 0.5f); // 0% input scale
+        eng.setParam(util, 1, 1.0f); // +5V DC offset out port 0
+        eng.setParam(vca4, 0, 0.5f); // Base VCA Ch1 level = 0.50
+
+        eng.addCable(vco,  0, vca4, 0);                        // VCO -> VCA4 IN1
+        eng.addCable(util, 0, vca4, CV_EXPANDER_PORT_BASE + 0);// +5V DC -> VCA4 LV1 Expander CV jack!
+        // Also test safe 1-block self-feedback on VCO's own Wavefold (param 3) via Expander CV!
+        eng.addCable(vco,  0, vco,  CV_EXPANDER_PORT_BASE + 3);
+        eng.addCable(vca4, 0, out,  0);
+        eng.addCable(vca4, 0, out,  1);
+
+        auto measureRms = [&]() -> double {
+            std::vector<float> buf(4096 * 2, 0.0f);
+            eng.render(buf.data(), 4096);
+            double e = 0.0;
+            for (float s : buf) {
+                if (!std::isfinite(s)) return -1.0;
+                e += s * s;
+            }
+            return std::sqrt(e / buf.size());
+        };
+
+        // 1) +100% Attenuverter (+5V pushes LV1 from 0.50 -> 1.00!)
+        eng.setCvAtten(vca4, 0, 1.0f);
+        eng.commit();
+        const double rmsPos = measureRms();
+        // 2) 0% Center Attenuverter (LV1 stays at base 0.50!)
+        eng.setCvAtten(vca4, 0, 0.5f);
+        const double rmsMid = measureRms();
+        // 3) -100% Inverted Attenuverter (+5V pulls LV1 from 0.50 -> 0.00 silence!)
+        eng.setCvAtten(vca4, 0, 0.0f);
+        const double rmsNeg = measureRms();
+
+        if (rmsPos < 0.0 || rmsMid < 0.0 || rmsNeg < 0.0) return fail("CV Expander feedback produced NaN/Inf");
+        if (!(rmsPos > rmsMid * 1.45 && rmsMid > 0.05 && rmsNeg < 0.01)) {
+            const std::string msg = "CV Expander attenuverter response invalid: pos=" + std::to_string(rmsPos) +
+                                    " mid=" + std::to_string(rmsMid) + " neg=" + std::to_string(rmsNeg);
+            return fail(msg.c_str());
+        }
+        std::cout << "[PASS] CV Expander Wing (port 64+p, bipolar attenuverter +100%/0%/-100%, self-feedback): pos="
+                  << rmsPos << " mid=" << rmsMid << " neg=" << rmsNeg << "\n";
+    }
+
     return 0;
 }

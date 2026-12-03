@@ -3,7 +3,9 @@ package org.patchcart.core
 import org.cartridgeui.Cart
 import org.cartridgeui.CartFont
 import org.cartridgeui.Px
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -89,8 +91,11 @@ class RackPainter(val session: RackSession) {
 
     private fun drawHeader(px: Px, vp: RackViewport, case: RackCase?) {
         px.frame(0, 0, px.w, Cart.HEADER, Cart.DUSK, Cart.SLATE)
-        val title = case?.name ?: "PATCHCART"
-        px.text(title, 6, 6, Cart.BONE)
+        val title = when (vp.mode) {
+            ViewportMode.DESK -> "MIXING DESK · ${session.doc.name}"
+            ViewportMode.PERFORM -> "MACR · ${session.doc.name}"
+            else -> case?.name ?: "PATCHCART"
+        }
 
         var rx = px.w - 5
         val cpuTxt = "${session.telemetry.cpuLoadPct.roundToInt()}%"
@@ -131,7 +136,7 @@ class RackPainter(val session: RackSession) {
             for (ci in session.doc.cases.lastIndex downTo 0) {
                 val lbl = "S${ci + 1}"
                 val tw = px.textWidth(lbl) + 6
-                if (rx - tw < 6 + px.textWidth(title) + 8) break
+                if (rx - tw < 64) break
                 rx -= tw
                 val on = vp.caseIndex == ci
                 if (on) px.rect(rx, 3, tw, 12, Cart.SLATE)
@@ -140,6 +145,10 @@ class RackPainter(val session: RackSession) {
                 rx -= 3
             }
         }
+        // Draw title cleanly truncated to the remaining left-side header space so it never collides with chips!
+        val maxChars = ((rx - 10) / CartFont.ADVANCE).coerceAtLeast(4)
+        val drawTitle = if (title.length > maxChars) title.take((maxChars - 1).coerceAtLeast(1)) + "…" else title
+        px.text(drawTitle, 6, 6, Cart.BONE)
     }
 
     private fun drawOverview(px: Px, vp: RackViewport) {
@@ -340,6 +349,8 @@ class RackPainter(val session: RackSession) {
                 val mod = session.doc.moduleById(modId) ?: continue
                 val mw = mod.displayWidthPx()
                 val modVisible = rowVisible && x + mw >= -20 && x <= px.w + 20
+                val baseW = mod.kind.widthPx
+                val wingW = (mw - baseW).coerceAtLeast(0)
                 if (mod.folded) {
                     if (modVisible) {
                         isLayoutOnly = false
@@ -351,13 +362,23 @@ class RackPainter(val session: RackSession) {
                     }
                 } else if (modVisible) {
                     isLayoutOnly = false
-                    drawModuleShell(px, vp, mod.id, x, ry, mw, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.CV, nowMs)
-                    ModulePainters.drawBody(this, px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
+                    drawModuleShell(px, vp, mod.id, x, ry, baseW, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.CV, nowMs)
+                    ModulePainters.drawBody(this, px, vp, mod, x, ry, baseW, ROW_HEIGHT_3U, nowMs)
+                    if (mod.expanded && wingW > 0) {
+                        drawCvExpanderWing(px, vp, mod, x + baseW, ry, wingW, ROW_HEIGHT_3U, nowMs)
+                    } else {
+                        anchorCollapsedCvExpanderCables(px, vp, mod, x + baseW - 2, ry + 26)
+                    }
                 } else if (needOffscreenJacks) {
                     // Record off-screen jack positions (zero pixels, zero hitboxes) so cables spanning off-screen never vanish!
                     isLayoutOnly = true
                     px.setClip(0, 0, 0, 0)
-                    ModulePainters.drawBody(this, px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
+                    ModulePainters.drawBody(this, px, vp, mod, x, ry, baseW, ROW_HEIGHT_3U, nowMs)
+                    if (mod.expanded && wingW > 0) {
+                        drawCvExpanderWing(px, vp, mod, x + baseW, ry, wingW, ROW_HEIGHT_3U, nowMs)
+                    } else {
+                        anchorCollapsedCvExpanderCables(px, vp, mod, x + baseW - 2, ry + 26)
+                    }
                     isLayoutOnly = false
                     px.setClip(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER)
                 }
@@ -444,6 +465,13 @@ class RackPainter(val session: RackSession) {
             val tid = TargetId.pack(TargetId.KIND_JACK_OUT, mod.id, p)
             vp.jackX[tid] = cx; vp.jackY[tid] = outY; vp.jackColor[tid] = col
         }
+        // Keep any CV Expander cables anchored on folded spine too!
+        for (cb in session.doc.cables) {
+            if (cb.toModule == mod.id && cb.toPort >= CvExpanderRegistry.CV_PORT_BASE) {
+                val tid = TargetId.pack(TargetId.KIND_JACK_IN, mod.id, cb.toPort)
+                vp.jackX[tid] = cx; vp.jackY[tid] = inY; vp.jackColor[tid] = Cart.GOLD
+            }
+        }
     }
 
     /** Draws a sleek 28px Eurorack spine strip for a folded/collapsed module (tap/A unfolds, right-click edits). */
@@ -514,6 +542,17 @@ class RackPainter(val session: RackSession) {
         val held = foc && session.heldAdjust
         val v = session.doc.param(modId, paramIdx)
         px.dial(cx, cy, r, v, accent, foc, held, session.flashAmount(modId, paramIdx, nowMs))
+        // Live CV Expander modulation rim indicator dot when this knob is actively CV-modulated!
+        val modDelta = session.liveCvExpanderModDelta(modId, paramIdx)
+        if (modDelta != null) {
+            val eff = (v + modDelta).coerceIn(0f, 1f)
+            val rad = (135.0 + eff * 270.0) * PI / 180.0
+            val reach = r + 4
+            val mx = cx + (cos(rad) * reach).roundToInt()
+            val my = cy + (sin(rad) * reach).roundToInt()
+            px.rect(mx - 1, my - 1, 3, 3, Cart.GOLD)
+            px.rect(mx, my, 1, 1, Cart.WHITE)
+        }
         px.textCenter(label, cx, cy + r + 7, if (foc) Cart.GOLD else Cart.BONE)
         vp.hits.add(tid, TargetId.KIND_DIAL, cx - r - 6, cy - r - 6, (r + 6) * 2 + 1, (r + 6) * 2 + 14, cx, cy)
     }
@@ -528,7 +567,19 @@ class RackPainter(val session: RackSession) {
         val foc = isFocused(vp, tid)
         val plugged = session.doc.isJackPlugged(modId, portIdx, isOut)
         val pending = vp.pendingJackId == tid
-        val sig = if (isOut) session.telemetry.outPeak(modId, portIdx) else session.telemetry.inPeak(modId, portIdx)
+        val sig = when {
+            isOut -> session.telemetry.outPeak(modId, portIdx)
+            portIdx >= CvExpanderRegistry.CV_PORT_BASE -> {
+                var sum = 0f
+                for (cb in session.doc.cables) {
+                    if (cb.toModule == modId && cb.toPort == portIdx) {
+                        sum += session.telemetry.outPeak(cb.fromModule, cb.fromPort)
+                    }
+                }
+                sum
+            }
+            else -> session.telemetry.inPeak(modId, portIdx)
+        }
         var snap = false
         if (session.dragCableFromTarget > 0 && session.dragDisplay == vp.displayIndex && session.dragCableFromTarget != tid) {
             if (hypot((session.dragPointerX - cx).toDouble(), (session.dragPointerY - cy).toDouble()) < 14.0) snap = true
@@ -862,6 +913,7 @@ class RackPainter(val session: RackSession) {
                 y += 25
             }
             val foldLbl = if (editMod?.folded == true) "▾ UNFOLD MODULE (EXPAND PANEL)" else "▸ FOLD MODULE (COLLAPSE TO 28PX)"
+            val expSlots = if (editMod != null) CvExpanderRegistry.slotsFor(editMod.kind) else emptyList()
             val actions = mutableListOf(
                 "← MOVE MODULE LEFT" to Cart.BONE,
                 "→ MOVE MODULE RIGHT" to Cart.BONE,
@@ -871,8 +923,12 @@ class RackPainter(val session: RackSession) {
                 "⇄ REPLACE MODULE (KEEP CABLES)" to Cart.lane(0),
                 "? MODULE GUIDE (ANNOTATED BLUEPRINT)" to Cart.GOLD,
                 foldLbl to Cart.lane(5),
-                "× DELETE MODULE & CABLES" to Cart.ERROR,
             )
+            if (expSlots.isNotEmpty() && editMod != null) {
+                val expLbl = if (editMod.expanded) "⊟ COLLAPSE CV EXPANDER WING" else "⊞ EXPAND CV WING (${expSlots.size} CV JACKS)"
+                actions += (expLbl to Cart.GOLD)
+            }
+            actions += ("× DELETE MODULE & CABLES" to Cart.ERROR)
             for (t in session.moduleEditTuneActions()) {
                 actions += (t.label to Cart.lane(0))
             }

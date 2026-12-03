@@ -10,6 +10,7 @@ namespace patchcart {
 constexpr int BLOCK_SIZE = 32;            // 0.67 ms @ 48 kHz
 constexpr int MAX_PORTS = 16;             // Max inputs or outputs per module
 constexpr int MAX_PARAMS = 36;            // Max float parameters per module
+constexpr int CV_EXPANDER_PORT_BASE = 64; // Virtual input port `64 + paramIdx` modulates paramIdx via CV Expander Wing!
 constexpr int MAX_MODULES = 128;
 constexpr int MAX_CABLES = 512;
 constexpr int BUS_CHANNELS = 6;           // Ports per BUS·6 module (6 sends + 6 receives)

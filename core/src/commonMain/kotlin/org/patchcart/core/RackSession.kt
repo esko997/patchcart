@@ -268,6 +268,30 @@ class RackSession(
     fun updateDialWithDetent(modId: Int, paramIdx: Int, rawValue: Float, fine: Boolean, nowMs: Long): TuningHelper.Notch? {
         val m = doc.moduleById(modId)
         var finalVal = rawValue.coerceIn(0f, 1f)
+        if (paramIdx >= CvExpanderRegistry.CV_ATTEN_BASE) {
+            val realP = paramIdx - CvExpanderRegistry.CV_ATTEN_BASE
+            var matched: TuningHelper.Notch? = null
+            if (detentsEnabled) {
+                val tol = if (fine) 0.010f else 0.022f
+                if (kotlin.math.abs(finalVal - 0.5f) <= tol) {
+                    finalVal = 0.5f
+                    matched = TuningHelper.Notch(0.5f, "0% CENTER", false)
+                }
+            }
+            val key = (modId.toLong() shl 16) or paramIdx.toLong()
+            if (matched != null) {
+                if (lastNotchKey != key) {
+                    lastNotchKey = key
+                    lastNotchValue = 0.5f
+                    onHapticTick?.invoke(false)
+                }
+            } else if (lastNotchKey == key) {
+                lastNotchKey = -1L
+                lastNotchValue = -999f
+            }
+            updateCvAtten(modId, realP, finalVal, nowMs)
+            return matched
+        }
         var matched: TuningHelper.Notch? = null
         if (m != null && detentsEnabled) {
             val tol = if (fine) 0.008f else 0.018f
@@ -631,11 +655,60 @@ class RackSession(
         val m = doc.moduleById(modId) ?: return false
         pushUndoSnapshot()
         m.folded = !m.folded
+        if (m.folded) m.expanded = false
         val vp = activeViewport()
         vp.focusTargetId = primaryTargetForModule(m)
         noteFocusChange(vp, nowMs)
         setStatus(if (m.folded) "FOLDED ${m.label}" else "UNFOLDED ${m.label}", nowMs)
         return true
+    }
+
+    fun toggleExpandCvModule(modId: Int, nowMs: Long): Boolean {
+        val m = doc.moduleById(modId) ?: return false
+        if (!CvExpanderRegistry.supportsExpander(m.kind)) {
+            setStatus("${m.label} HAS NO EXTRA CV KNOBS", nowMs)
+            return false
+        }
+        pushUndoSnapshot()
+        m.expanded = !m.expanded
+        if (m.expanded) m.folded = false
+        val vp = activeViewport()
+        noteFocusChange(vp, nowMs)
+        val n = CvExpanderRegistry.slotsFor(m.kind).size
+        setStatus(
+            if (m.expanded) "${m.label} CV WING OPEN ($n JACKS)" else "${m.label} CV WING COLLAPSED",
+            nowMs,
+            if (m.expanded) "${m.label} CV EXPANDER · $n un-CV'd dials + bipolar attenuverters" else "${m.label} CV WING COLLAPSED · Patched CV stays active!",
+        )
+        return true
+    }
+
+    fun updateCvAtten(modId: Int, paramIdx: Int, value: Float, nowMs: Long) {
+        val c = value.coerceIn(0f, 1f)
+        doc.setCvAtten(modId, paramIdx, c)
+        dsp.setCvAtten(modId, paramIdx, c)
+        val m = doc.moduleById(modId) ?: return
+        val lbl = CvExpanderRegistry.slotLabel(m.kind, paramIdx)
+        val pct = ((c - 0.5f) * 200f).roundToInt()
+        val pStr = if (pct > 0) "+$pct%" else "$pct%"
+        setStatus("${m.label} $lbl CV $pStr", nowMs, "${m.label} $lbl CV Depth $pStr · Double-tap resets +75%")
+    }
+
+    /** Returns live CV Expander modulation delta for `(modId, paramIdx)`, or `null` if no expander cable targets it. */
+    fun liveCvExpanderModDelta(modId: Int, paramIdx: Int): Float? {
+        val targetPort = CvExpanderRegistry.CV_PORT_BASE + paramIdx
+        var hit = false
+        var sumV = 0f
+        for (cb in doc.cables) {
+            if (cb.toModule == modId && cb.toPort == targetPort) {
+                hit = true
+                sumV += telemetry.outPeak(cb.fromModule, cb.fromPort)
+            }
+        }
+        if (!hit) return null
+        val att = doc.cvAtten(modId, paramIdx)
+        val depth = (att - 0.5f) * 2f
+        return (sumV * 0.1f) * depth
     }
 
     fun openMenu(kind: MenuKind, nowMs: Long) {
@@ -1366,15 +1439,16 @@ class RackSession(
         val sub = TargetId.subIdx(id)
         when (kind) {
             TargetId.KIND_DIAL -> {
-                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL && modId != TargetId.MOD_DESK_DIAL) {
+                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL && modId != TargetId.MOD_DESK_DIAL && sub < CvExpanderRegistry.CV_ATTEN_BASE) {
                     bindMacroToDial(macroLearnIdx, modId, sub, nowMs)
                     return
                 }
                 heldAdjust = true
                 stickRotaryActive = false
-                adjustRawVal = when (modId) {
-                    TargetId.MOD_MACRO_DIAL -> doc.macros.getOrNull(sub)?.value ?: 0.5f
-                    TargetId.MOD_DESK_DIAL -> getDeskDialValue(sub)
+                adjustRawVal = when {
+                    modId == TargetId.MOD_MACRO_DIAL -> doc.macros.getOrNull(sub)?.value ?: 0.5f
+                    modId == TargetId.MOD_DESK_DIAL -> getDeskDialValue(sub)
+                    sub >= CvExpanderRegistry.CV_ATTEN_BASE -> doc.cvAtten(modId, sub - CvExpanderRegistry.CV_ATTEN_BASE)
                     else -> doc.param(modId, sub)
                 }
             }
@@ -1549,6 +1623,11 @@ class RackSession(
         return ModuleKind.entries.filter { it.category == cat }
     }
 
+    fun moduleEditHasExpander(): Boolean {
+        val m = doc.moduleById(menuTargetModId) ?: return false
+        return CvExpanderRegistry.supportsExpander(m.kind)
+    }
+
     fun moduleEditTuneActions(): List<TuningHelper.TuneAction> {
         val m = doc.moduleById(menuTargetModId) ?: return emptyList()
         return TuningHelper.editActionsFor(m.kind)
@@ -1557,7 +1636,7 @@ class RackSession(
     fun menuItemCount(): Int = when (menuKind) {
         MenuKind.ADD_MODULE -> if (replaceTargetModId > 0) modulesInMenuCategory().size else modulesInMenuCategory().size + 3
         MenuKind.PATCHES -> 2 + storage.listNamedPatches().size + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + SaveNamed + Named + Presets + 4 Load + 4 Save
-        MenuKind.MODULE_EDIT -> 9 + moduleEditTuneActions().size // L, R, Up, Dn, Skiff, Replace, Guide, Fold, Delete + Auto-Tune!
+        MenuKind.MODULE_EDIT -> (if (moduleEditHasExpander()) 10 else 9) + moduleEditTuneActions().size // L, R, Up, Dn, Skiff, Replace, Guide, Fold, [Expand CV], Delete + Auto-Tune!
         MenuKind.INFO -> 6 // Theme, Haptics, Notches, Master Mute, Undo, Redo
         MenuKind.VALUE_PICKER -> pickerOptions.size
         MenuKind.MODULE_JUMP -> allModulesForJump().size
@@ -1673,6 +1752,9 @@ class RackSession(
                 val m = doc.moduleById(mid)
                 val lbl = m?.label ?: "MOD"
                 val tuneActions = moduleEditTuneActions()
+                val hasExp = moduleEditHasExpander()
+                val delIdx = if (hasExp) 9 else 8
+                val tuneBase = delIdx + 1
                 when {
                     index == 0 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, -1); setStatus("MOVED $lbl LEFT", nowMs) }
                     index == 1 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, +1); setStatus("MOVED $lbl RIGHT", nowMs) }
@@ -1723,7 +1805,13 @@ class RackSession(
                             menuKind = MenuKind.NONE
                         }
                     }
-                    index == 8 -> {
+                    hasExp && index == 8 -> {
+                        if (m != null) {
+                            toggleExpandCvModule(mid, nowMs)
+                            menuKind = MenuKind.NONE
+                        }
+                    }
+                    index == delIdx -> {
                         pushUndoSnapshot()
                         if (doc.removeModuleById(mid)) {
                             dsp.syncFullPatch(doc)
@@ -1733,9 +1821,9 @@ class RackSession(
                             setStatus("DELETED $lbl", nowMs)
                         }
                     }
-                    index - 9 in tuneActions.indices && m != null -> {
-                        val act = tuneActions[index - 9]
-                        if (m.kind == ModuleKind.CXO_DUAL && index - 9 == 2) {
+                    index - tuneBase in tuneActions.indices && m != null -> {
+                        val act = tuneActions[index - tuneBase]
+                        if (m.kind == ModuleKind.CXO_DUAL && index - tuneBase == 2) {
                             val ratios = floatArrayOf(0.5000f, 0.6170f, 0.7000f, 0.3000f)
                             val names = arrayOf("1:1 UNISON", "3:2 FIFTH", "2:1 +1 OCT", "1:2 -1 OCT")
                             val cur = doc.param(mid, 1)
@@ -1904,15 +1992,18 @@ class RackSession(
         when (kind) {
             TargetId.KIND_DIAL -> {
                 // If in Macro Learn mode, tapping ANY rack dial immediately binds it!
-                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL && modId != TargetId.MOD_DESK_DIAL) {
+                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL && modId != TargetId.MOD_DESK_DIAL && sub < CvExpanderRegistry.CV_ATTEN_BASE) {
                     bindMacroToDial(macroLearnIdx, modId, sub, nowMs)
                     return
                 }
                 // Double-tap resets dial to its musical default!
                 if (lastTapDialTarget == hit && (nowMs - lastTapDialMs) < 320L) {
-                    when (modId) {
-                        TargetId.MOD_MACRO_DIAL -> setMacroValue(sub, 0.5f, nowMs)
-                        TargetId.MOD_DESK_DIAL -> resetDeskDial(sub, nowMs)
+                    when {
+                        modId == TargetId.MOD_MACRO_DIAL -> setMacroValue(sub, 0.5f, nowMs)
+                        modId == TargetId.MOD_DESK_DIAL -> resetDeskDial(sub, nowMs)
+                        sub >= CvExpanderRegistry.CV_ATTEN_BASE -> {
+                            updateCvAtten(modId, sub - CvExpanderRegistry.CV_ATTEN_BASE, CvExpanderRegistry.DEFAULT_ATTEN, nowMs)
+                        }
                         else -> {
                             val m = doc.moduleById(modId)
                             if (m != null) {
@@ -1931,9 +2022,10 @@ class RackSession(
                 dragDialTarget = hit
                 dragStartX = physX
                 dragStartY = physY
-                dragStartVal = when (modId) {
-                    TargetId.MOD_MACRO_DIAL -> doc.macros.getOrNull(sub)?.value ?: 0.5f
-                    TargetId.MOD_DESK_DIAL -> getDeskDialValue(sub)
+                dragStartVal = when {
+                    modId == TargetId.MOD_MACRO_DIAL -> doc.macros.getOrNull(sub)?.value ?: 0.5f
+                    modId == TargetId.MOD_DESK_DIAL -> getDeskDialValue(sub)
+                    sub >= CvExpanderRegistry.CV_ATTEN_BASE -> doc.cvAtten(modId, sub - CvExpanderRegistry.CV_ATTEN_BASE)
                     else -> doc.param(modId, sub)
                 }
                 if (modId == TargetId.MOD_MACRO_DIAL) {
@@ -1949,6 +2041,16 @@ class RackSession(
                     touchPillX = lx
                     touchPillY = (ly - 26).coerceAtLeast(22)
                     touchPillDisplay = activeDisplay
+                } else if (sub >= CvExpanderRegistry.CV_ATTEN_BASE) {
+                    val m = doc.moduleById(modId)
+                    if (m != null) {
+                        val lbl = CvExpanderRegistry.slotLabel(m.kind, sub - CvExpanderRegistry.CV_ATTEN_BASE)
+                        val pct = ((dragStartVal - 0.5f) * 200f).roundToInt()
+                        touchPillText = "$lbl CV ${if (pct > 0) "+$pct%" else "$pct%"}"
+                        touchPillX = lx
+                        touchPillY = (ly - 26).coerceAtLeast(22)
+                        touchPillDisplay = activeDisplay
+                    }
                 } else {
                     val m = doc.moduleById(modId)
                     if (m != null) {
@@ -2071,7 +2173,14 @@ class RackSession(
                 val notch = updateDialWithDetent(modId, sub, nv, fine, nowMs)
                 val m = doc.moduleById(modId)
                 if (m != null) {
-                    val baseTxt = ParamFormat.formatParam(m.kind, sub, doc.param(modId, sub))
+                    val baseTxt = if (sub >= CvExpanderRegistry.CV_ATTEN_BASE) {
+                        val realP = sub - CvExpanderRegistry.CV_ATTEN_BASE
+                        val lbl = CvExpanderRegistry.slotLabel(m.kind, realP)
+                        val pct = ((doc.cvAtten(modId, realP) - 0.5f) * 200f).roundToInt()
+                        "$lbl CV ${if (pct > 0) "+$pct%" else "$pct%"}"
+                    } else {
+                        ParamFormat.formatParam(m.kind, sub, doc.param(modId, sub))
+                    }
                     touchPillText = when {
                         notch != null -> "$baseTxt [NOTCH]"
                         fine -> "$baseTxt [FINE]"
@@ -2906,8 +3015,16 @@ class RackSession(
         val m = doc.moduleById(modId) ?: return
         when (TargetId.kind(id)) {
             TargetId.KIND_DIAL -> {
-                val (short, med, full) = ParamFormat.statusTiers(m.label, m.kind, sub, doc.param(modId, sub))
-                setStatus(short, nowMs, med, full)
+                if (sub >= CvExpanderRegistry.CV_ATTEN_BASE) {
+                    val realP = sub - CvExpanderRegistry.CV_ATTEN_BASE
+                    val lbl = CvExpanderRegistry.slotLabel(m.kind, realP)
+                    val pct = ((doc.cvAtten(modId, realP) - 0.5f) * 200f).roundToInt()
+                    val pStr = if (pct > 0) "+$pct%" else "$pct%"
+                    setStatus("${m.label} $lbl CV $pStr", nowMs, "${m.label} $lbl CV Attenuverter ($pStr) · Bipolar depth")
+                } else {
+                    val (short, med, full) = ParamFormat.statusTiers(m.label, m.kind, sub, doc.param(modId, sub))
+                    setStatus(short, nowMs, med, full)
+                }
             }
             TargetId.KIND_BTN -> {
                 if (m.kind == ModuleKind.SEQ_8 && sub in 10..17) {
@@ -2945,8 +3062,20 @@ class RackSession(
                     "$arrow $peerJack"
                 } else null
                 val (short, med, full) = ParamFormat.jackStatusTiers(m.label, m.kind, sub, isOut, peerSummary)
-                // Live Voltage Probe readout!
-                val peak = if (isOut) telemetry.outPeak(modId, sub) else telemetry.inPeak(modId, sub)
+                // Live Voltage Probe readout (supports CV Expander jacks >= 64 too!)
+                val peak = when {
+                    isOut -> telemetry.outPeak(modId, sub)
+                    sub >= CvExpanderRegistry.CV_PORT_BASE -> {
+                        var sum = 0f
+                        for (cb in doc.cables) {
+                            if (cb.toModule == modId && cb.toPort == sub) {
+                                sum += telemetry.outPeak(cb.fromModule, cb.fromPort)
+                            }
+                        }
+                        sum
+                    }
+                    else -> telemetry.inPeak(modId, sub)
+                }
                 val vTenths = (peak * 10f).roundToInt() / 10f
                 val vTag = when {
                     kotlin.math.abs(peak) < 0.05f -> "0.0V"

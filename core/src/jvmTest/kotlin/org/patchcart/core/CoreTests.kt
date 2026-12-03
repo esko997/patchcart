@@ -225,8 +225,8 @@ class CoreTests {
         // One-tap EDIT menu auto-tune back to C4 (0V = C4, A4=440 STD)
         session.menuTargetModId = vco.id
         session.menuKind = MenuKind.MODULE_EDIT
-        assertEquals(11, session.menuItemCount()) // L, R, Up, Down, Skiff, Replace, Guide, Fold, Del + C4 + A440!
-        session.executeMenuItem(9, 60L) // TUNE -> C4!
+        assertEquals(12, session.menuItemCount()) // L, R, Up, Dn, Skiff, Replace, Guide, Fold, Expand CV, Del + C4 + A440!
+        session.executeMenuItem(10, 60L) // TUNE -> C4!
         assertEquals(0.5000f, session.doc.param(vco.id, 0), 0.0005f)
         assertEquals(0.5000f, session.doc.param(vco.id, 1), 0.0005f)
 
@@ -782,5 +782,75 @@ class CoreTests {
         session.viewports[0].mode = ViewportMode.RACK
         session.onTouchDown(0, session.viewports[0].jackX[TargetId.pack(TargetId.KIND_JACK_OUT, harm.id, 0)] ?: 10, session.viewports[0].jackY[TargetId.pack(TargetId.KIND_JACK_OUT, harm.id, 0)] ?: 10, 0f, 0f, 90L)
         assertTrue("Status should contain live voltage probe tag", session.statusMessage.contains("V]"))
+    }
+
+    @Test
+    fun cvExpanderWingAttenuvertersLiveRimModAndCollapsedAnchorsWorkEndToEnd() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // Load STUDIO DESK JAM (contains ACID·3 with 5 un-CV'd dials, FUNC·4 with 10 un-CV'd dials, and DSK·4 with 0!)
+        val deskIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "STUDIO DESK JAM" }
+        session.loadFactoryPreset(deskIdx, 10L)
+
+        // 1. Option B registry: ACID·3 exposes 5 un-CV'd dials (1-col wing), FUNC·4 exposes 10 (2-col wing), DSK·4 exposes 0!
+        val acid = session.doc.modules.first { it.kind == ModuleKind.VOX_ACID }
+        val func = session.doc.modules.first { it.kind == ModuleKind.ENV_FUNC4 }
+        val dsk  = session.doc.modules.first { it.kind == ModuleKind.PLAY_DSK4 }
+        assertEquals(5, CvExpanderRegistry.slotsFor(acid.kind).size)
+        assertEquals(10, CvExpanderRegistry.slotsFor(func.kind).size)
+        assertEquals(0, CvExpanderRegistry.slotsFor(dsk.kind).size)
+        assertTrue(!session.toggleExpandCvModule(dsk.id, 12L))
+
+        // 2. Expand ACID·3 (1-col) & FUNC·4 (2-col), check widths & render cleanly!
+        val baseAcidW = acid.displayWidthPx()
+        val baseFuncW = func.displayWidthPx()
+        assertTrue(session.toggleExpandCvModule(acid.id, 15L))
+        assertTrue(session.toggleExpandCvModule(func.id, 16L))
+        assertTrue(acid.expanded && acid.displayWidthPx() > baseAcidW + 40)
+        assertTrue(func.expanded && func.displayWidthPx() > baseFuncW + 90)
+
+        // Patch FUNC·4 OUT 1 -> ACID·3 CUT CV Expander jack (toPort = 64 + 1)!
+        val cvPort = CvExpanderRegistry.CV_PORT_BASE + 1
+        val cb = PatchCable(session.doc.nextCableId++, func.id, 0, acid.id, cvPort, 2)
+        session.doc.cables += cb
+        session.telemetry.outPeaks[func.id][0] = 4.0f // +4.0V live CV!
+
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+        painter.draw(px, displayIndex = 0, nowMs = 20L)
+        px.end()
+
+        val expJackTid = TargetId.pack(TargetId.KIND_JACK_IN, acid.id, cvPort)
+        assertTrue("Expanded CV jack must be registered in jackX", session.viewports[0].jackX.containsKey(expJackTid))
+        assertEquals("CUT CV", ParamFormat.jackName(acid.kind, cvPort, isOut = false))
+
+        // 3. Bipolar Attenuverter dial (default +75%, magnetic 0% center notch, negative inversion, JSON round-trip!)
+        assertEquals(0.875f, session.doc.cvAtten(acid.id, 1), 0.001f)
+        val deltaPos = session.liveCvExpanderModDelta(acid.id, 1)!!
+        assertTrue("Default +75% attenuverter should produce positive mod delta", deltaPos > 0.25f)
+
+        val notch = session.updateDialWithDetent(acid.id, CvExpanderRegistry.CV_ATTEN_BASE + 1, 0.51f, fine = false, nowMs = 25L)
+        assertTrue("Center 0% notch should snap cleanly", notch != null)
+        assertEquals(0.5f, session.doc.cvAtten(acid.id, 1), 0.001f)
+        assertEquals(0.0f, session.liveCvExpanderModDelta(acid.id, 1)!!, 0.001f)
+
+        session.updateCvAtten(acid.id, 1, 0.0f, 28L) // -100% inverted!
+        assertTrue("Negative attenuverter must invert modulation delta", session.liveCvExpanderModDelta(acid.id, 1)!! < -0.35f)
+
+        // 4. Collapsing the CV Expander Wing keeps the cable anchored to the right-edge CV badge!
+        assertTrue(session.toggleExpandCvModule(acid.id, 30L))
+        assertTrue(!acid.expanded)
+        assertEquals(baseAcidW, acid.displayWidthPx())
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 35L)
+        painter.draw(px, displayIndex = 0, nowMs = 35L)
+        px.end()
+        assertTrue("Collapsed CV expander cable must stay anchored!", session.viewports[0].jackX.containsKey(expJackTid))
+
+        // 5. JSON round-trip preserves expanded state & cvAtten map!
+        val json = session.toJson()
+        session.loadJson(json, 40L)
+        assertTrue(session.doc.moduleById(func.id)!!.expanded)
+        assertEquals(0.0f, session.doc.cvAtten(acid.id, 1), 0.001f)
     }
 }

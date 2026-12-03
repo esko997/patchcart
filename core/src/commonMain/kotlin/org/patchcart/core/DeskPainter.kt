@@ -116,7 +116,7 @@ private fun RackPainter.drawChannelStrip(
         val foc = isFocused(vp, tid)
         val held = foc && session.heldAdjust
         val v = strip.paramValue(pIdx)
-        px.dial(cx, cy, 5, v, col, foc, held, 0f)
+        px.dial(cx, cy, 4, v, col, foc, held, 0f)
         px.textCenter(lbl, cx, cy + 7, if (foc) Cart.GOLD else Cart.FOG)
         vp.hits.add(tid, TargetId.KIND_DIAL, cx - 9, cy - 8, 18, 21, cx, cy)
     }

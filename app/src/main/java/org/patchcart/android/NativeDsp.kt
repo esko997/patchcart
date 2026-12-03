@@ -50,6 +50,9 @@ class NativeDsp : DspBridge {
             for (i in m.params.indices) {
                 nativeSetParam(m.id, i, m.params[i])
             }
+            for ((pIdx, att) in m.cvAtten) {
+                nativeSetCvAtten(m.id, pIdx, att)
+            }
         }
         for (c in doc.cables) {
             nativeAddCable(c.fromModule, c.fromPort, c.toModule, c.toPort, c.id)
@@ -65,6 +68,10 @@ class NativeDsp : DspBridge {
 
     override fun setParam(modId: Int, paramIndex: Int, value: Float) {
         nativeSetParam(modId, paramIndex, value)
+    }
+
+    override fun setCvAtten(modId: Int, paramIndex: Int, value: Float) {
+        nativeSetCvAtten(modId, paramIndex, value)
     }
 
     override fun setDeskChannelParam(ch: Int, paramIdx: Int, value: Float) {
@@ -119,6 +126,7 @@ class NativeDsp : DspBridge {
     private external fun nativeClearPatch()
     private external fun nativeAddModule(typeOrd: Int, reqId: Int): Int
     private external fun nativeSetParam(modId: Int, paramIdx: Int, value: Float)
+    private external fun nativeSetCvAtten(modId: Int, paramIdx: Int, value: Float)
     private external fun nativeSetDeskChannelParam(ch: Int, paramIdx: Int, value: Float)
     private external fun nativeSetDeskMasterParam(paramIdx: Int, value: Float)
     private external fun nativeAddCable(fm: Int, fp: Int, tm: Int, tp: Int, reqId: Int): Int

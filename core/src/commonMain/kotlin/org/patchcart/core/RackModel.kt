@@ -146,8 +146,16 @@ data class ModuleInstance(
     val params: MutableList<Float>,
     val label: String = kind.title,
     var folded: Boolean = false,
+    var expanded: Boolean = false,
+    val cvAtten: MutableMap<Int, Float> = mutableMapOf(),
 ) {
-    fun displayWidthPx(): Int = if (folded) FOLDED_WIDTH_PX else kind.widthPx
+    fun cvAttenValue(paramIdx: Int): Float = cvAtten[paramIdx] ?: CvExpanderRegistry.DEFAULT_ATTEN
+
+    fun displayWidthPx(): Int = when {
+        folded -> FOLDED_WIDTH_PX
+        expanded && CvExpanderRegistry.supportsExpander(kind) -> kind.widthPx + CvExpanderRegistry.wingWidthPx(kind)
+        else -> kind.widthPx
+    }
 
     companion object {
         const val FOLDED_WIDTH_PX = 28
@@ -324,6 +332,14 @@ data class PatchDocument(
         if (idx in m.params.indices) m.params[idx] = value
     }
 
+    fun cvAtten(modId: Int, pIdx: Int): Float =
+        moduleById(modId)?.cvAttenValue(pIdx) ?: CvExpanderRegistry.DEFAULT_ATTEN
+
+    fun setCvAtten(modId: Int, pIdx: Int, value: Float) {
+        val m = moduleById(modId) ?: return
+        m.cvAtten[pIdx] = value.coerceIn(0f, 1f)
+    }
+
     fun isJackPlugged(modId: Int, portIdx: Int, isOutput: Boolean): Boolean =
         cables.any {
             if (isOutput) it.fromModule == modId && it.fromPort == portIdx
@@ -385,7 +401,11 @@ data class PatchDocument(
             val newFromMod = if (touchesFrom) newId else cb.fromModule
             val newToMod = if (touchesTo) newId else cb.toModule
             val fromOk = !touchesFrom || cb.fromPort in 0 until newKind.numOutputs
-            val toOk = !touchesTo || cb.toPort in 0 until newKind.numInputs
+            val toOk = !touchesTo || (
+                cb.toPort in 0 until newKind.numInputs ||
+                    (cb.toPort >= CvExpanderRegistry.CV_PORT_BASE &&
+                        CvExpanderRegistry.slotsFor(newKind).any { it.paramIdx == cb.toPort - CvExpanderRegistry.CV_PORT_BASE })
+                )
             if (fromOk && toOk) {
                 updated += cb.copy(fromModule = newFromMod, toModule = newToMod)
                 kept++

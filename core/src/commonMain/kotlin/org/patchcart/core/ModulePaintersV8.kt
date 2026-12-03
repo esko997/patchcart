@@ -267,9 +267,9 @@ internal object ModulePaintersV8 {
 
         // 3 DJ Isolator Band Kill buttons
         val kbW = (w - 16) / 3
-        rp.drawBtn(px, vp, m.id, 0, x + 5, y + 111, kbW, 13, "KILL LO", kLo, Cart.ERROR)
-        rp.drawBtn(px, vp, m.id, 1, x + 8 + kbW, y + 111, kbW, 13, "KILL MD", kMd, Cart.ERROR)
-        rp.drawBtn(px, vp, m.id, 2, x + 11 + kbW * 2, y + 111, kbW, 13, "KILL HI", kHi, Cart.ERROR)
+        rp.drawBtn(px, vp, m.id, 0, x + 5, y + 111, kbW, 13, "K·LO", kLo, Cart.ERROR)
+        rp.drawBtn(px, vp, m.id, 1, x + 8 + kbW, y + 111, kbW, 13, "K·MD", kMd, Cart.ERROR)
+        rp.drawBtn(px, vp, m.id, 2, x + 11 + kbW * 2, y + 111, kbW, 13, "K·HI", kHi, Cart.ERROR)
 
         rp.drawJack(px, vp, m.id, 0, false, "INL", xs4[0], y + 150, Cart.lane(3))
         rp.drawJack(px, vp, m.id, 1, false, "INR", xs4[1], y + 150, Cart.lane(3))

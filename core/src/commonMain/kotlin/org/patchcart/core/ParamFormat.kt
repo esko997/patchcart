@@ -737,7 +737,11 @@ object ParamFormat {
     val DRIV1_MODES = arrayOf("TAPE", "TUBE", "FUZZ", "FOLD")
     val FLNG1_MODES = arrayOf("TZ-FLNG", "JET", "BARB UP", "BARB DN")
 
-    fun jackName(kind: ModuleKind, portIdx: Int, isOut: Boolean): String = when (kind) {
+    fun jackName(kind: ModuleKind, portIdx: Int, isOut: Boolean): String {
+        if (!isOut && portIdx >= CvExpanderRegistry.CV_PORT_BASE) {
+            return "${CvExpanderRegistry.slotLabel(kind, portIdx - CvExpanderRegistry.CV_PORT_BASE)} CV"
+        }
+        return when (kind) {
         ModuleKind.VCO_COMPLEX -> if (isOut) arrayOf("OUT", "SUB", "SIN").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("V/OCT", "FM", "FOLD", "PWM").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.VCF_SVF     -> if (isOut) arrayOf("OUT", "LP", "HP").getOrElse(portIdx) { "O$portIdx" }
@@ -921,6 +925,7 @@ object ParamFormat {
                                   else arrayOf("IN L", "IN R", "DRIVE CV").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.FX_FLNG1    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("IN L", "IN R", "RATE CV", "MAN CV").getOrElse(portIdx) { "I$portIdx" }
+        }
     }
 
     /** Returns (Full Parameter Name, concise help description) for discoverable footer readouts. */
@@ -1590,8 +1595,14 @@ object ParamFormat {
         }
     }
 
-    /** Returns (Full Jack Name, concise explanation) for every jack across all 53 modules. */
+    /** Returns (Full Jack Name, concise explanation) for every jack across all 95 modules (incl. CV Expander jacks). */
     fun jackMeta(kind: ModuleKind, portIdx: Int, isOut: Boolean): Pair<String, String> {
+        if (!isOut && portIdx >= CvExpanderRegistry.CV_PORT_BASE) {
+            val pIdx = portIdx - CvExpanderRegistry.CV_PORT_BASE
+            val (pName, pDesc) = paramMeta(kind, pIdx)
+            val tail = if (pDesc.isNotEmpty()) " ($pDesc)" else ""
+            return "Expander CV: $pName" to "modulates $pName via bipolar attenuverter (±5V)$tail"
+        }
         // Module-specific overrides where jack role is specialized
         when (kind) {
             ModuleKind.BUS_6 -> return if (isOut) {

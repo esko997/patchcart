@@ -127,11 +127,19 @@ void Engine::setParam(int32_t moduleId, int paramIndex, float value) {
     if (needRecommit) commit();
 }
 
+void Engine::setCvAtten(int32_t moduleId, int paramIndex, float norm01) {
+    std::lock_guard<std::mutex> lock(ctrlMutex_);
+    auto it = modules_.find(moduleId);
+    if (it != modules_.end()) {
+        it->second->setCvAtten(paramIndex, norm01);
+    }
+}
+
 float Engine::getParam(int32_t moduleId, int paramIndex) const {
     std::lock_guard<std::mutex> lock(ctrlMutex_);
     auto it = modules_.find(moduleId);
     if (it != modules_.end()) {
-        return it->second->getParam(paramIndex);
+        return it->second->getBaseParam(paramIndex);
     }
     return 0.0f;
 }
@@ -143,7 +151,9 @@ int32_t Engine::addCable(int32_t fromMod, int32_t fromPort, int32_t toMod, int32
     auto itTo   = modules_.find(toMod);
     if (itFrom == modules_.end() || itTo == modules_.end()) return -1;
     if (fromPort < 0 || fromPort >= itFrom->second->numOutputs()) return -1;
-    if (toPort < 0 || toPort >= itTo->second->numInputs()) return -1;
+    const bool isBaseIn = (toPort >= 0 && toPort < itTo->second->numInputs());
+    const bool isCvExp  = (toPort >= CV_EXPANDER_PORT_BASE && toPort < CV_EXPANDER_PORT_BASE + itTo->second->numParams());
+    if (!isBaseIn && !isCvExp) return -1;
 
     // Prevent duplicate exact cable
     for (const auto& c : cables_) {
@@ -323,29 +333,40 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
     plan->buffers.assign(static_cast<size_t>(nextBuf) * BLOCK_SIZE, 0.0f);
     plan->prevBuffers.assign(static_cast<size_t>(nextBuf) * BLOCK_SIZE, 0.0f);
 
-    // Group copy operations to execute right before each target module
+    // Group copy operations & CV Expander modulation ops to execute right before each target module
     std::vector<std::vector<CompiledPlan::CopyOp>> perNodeCopies(plan->order.size());
+    std::vector<std::vector<CompiledPlan::CvModOp>> perNodeCvMods(plan->order.size());
     for (const auto& e : resolvedEdges) {
         const int srcOrd = orderIndex.at(e.fromMod);
         const int dstOrd = orderIndex.at(e.toMod);
         const int srcBuf = plan->order[srcOrd].outBufIdx[e.fromPort];
-        const int dstBuf = plan->order[dstOrd].inBufIdx[e.toPort];
         const bool isFeedback = (srcOrd >= dstOrd);
 
-        plan->order[dstOrd].inConnected[e.toPort] = true;
-        perNodeCopies[dstOrd].push_back({ srcBuf, dstBuf, isFeedback });
+        if (e.toPort >= CV_EXPANDER_PORT_BASE) {
+            const int pIdx = e.toPort - CV_EXPANDER_PORT_BASE;
+            if (pIdx >= 0 && pIdx < plan->order[dstOrd].mod->numParams()) {
+                perNodeCvMods[dstOrd].push_back({ srcBuf, pIdx, isFeedback });
+            }
+        } else {
+            const int dstBuf = plan->order[dstOrd].inBufIdx[e.toPort];
+            plan->order[dstOrd].inConnected[e.toPort] = true;
+            perNodeCopies[dstOrd].push_back({ srcBuf, dstBuf, isFeedback });
+        }
     }
 
-    // Also add copy ops from bus senders into busBufBase[ch] (executed at the end via a dummy pass in processBlock)
-    // Wait: we can populate busBufBase[ch] right in perNodeCopies or after all nodes run!
-    // Even cleaner: append bus-monitor copies in a trailing group!
     plan->copyOffset.reserve(plan->order.size() + 2);
+    plan->cvModOffset.reserve(plan->order.size() + 1);
     for (size_t i = 0; i < plan->order.size(); ++i) {
         plan->copyOffset.push_back(static_cast<int>(plan->preModuleCopies.size()));
         for (const auto& op : perNodeCopies[i]) {
             plan->preModuleCopies.push_back(op);
         }
+        plan->cvModOffset.push_back(static_cast<int>(plan->preModuleCvMods.size()));
+        for (const auto& cop : perNodeCvMods[i]) {
+            plan->preModuleCvMods.push_back(cop);
+        }
     }
+    plan->cvModOffset.push_back(static_cast<int>(plan->preModuleCvMods.size()));
     // Final group [order.size()] = bus channel accumulation for telemetry / bus LEDs
     plan->copyOffset.push_back(static_cast<int>(plan->preModuleCopies.size()));
     for (int ch = 0; ch < TOTAL_BUS_CHANNELS; ++ch) {
@@ -475,6 +496,26 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
         }
         for (int p = 0; p < node.numOutputs; ++p) {
             ctx.outputs[p] = curBase + static_cast<size_t>(node.outBufIdx[p]) * BLOCK_SIZE;
+        }
+
+        // Apply any CV Expander Wing modulation cables (active summing + per-jack bipolar attenuverter!)
+        node.mod->clearCvMod();
+        const int cvStart = plan.cvModOffset[ni];
+        const int cvEnd   = plan.cvModOffset[ni + 1];
+        if (cvStart < cvEnd) {
+            float cvSum[MAX_PARAMS]{};
+            bool cvHit[MAX_PARAMS]{};
+            for (int ci = cvStart; ci < cvEnd; ++ci) {
+                const auto& cop = plan.preModuleCvMods[ci];
+                const float* src = (cop.isFeedback ? prevBase : curBase) + static_cast<size_t>(cop.srcBuf) * BLOCK_SIZE;
+                // Average 4 evenly spaced taps across the 32-sample block (1.5 kHz silky smooth CV!)
+                const float v = sanitizeVolt(0.25f * (src[0] + src[8] + src[16] + src[24]));
+                cvSum[cop.paramIdx] = sanitizeVolt(cvSum[cop.paramIdx] + v);
+                cvHit[cop.paramIdx] = true;
+            }
+            for (int p = 0; p < MAX_PARAMS; ++p) {
+                if (cvHit[p]) node.mod->setCvModVoltage(p, cvSum[p]);
+            }
         }
 
         node.mod->process(ctx);

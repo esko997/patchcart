@@ -272,6 +272,10 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetParam(JNIEn
     getHost().engine.setParam(modId, paramIdx, value);
 }
 
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetCvAtten(JNIEnv*, jobject, jint modId, jint paramIdx, jfloat value) {
+    getHost().engine.setCvAtten(modId, paramIdx, value);
+}
+
 JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetDeskChannelParam(JNIEnv*, jobject, jint ch, jint paramIdx, jfloat value) {
     getHost().engine.setDeskChannelParam(ch, paramIdx, value);
 }
