@@ -20,6 +20,13 @@ cp packaging/patchcart.svg "$app/.DirIcon"
 chmod -R u=rwX,go=rX "$app"
 chmod a+x "$app/AppRun" "$app/usr/bin/patchcart"
 
+echo "DT_NEEDED for usr/bin/patchcart:"
+readelf -d "$app/usr/bin/patchcart" | grep NEEDED || true
+if readelf -d "$app/usr/bin/patchcart" | grep -q 'libcrypt\.so\.1'; then
+  echo "ERROR: unexpected DT_NEEDED libcrypt.so.1 (breaks Bazzite/Arch without libxcrypt-compat)" >&2
+  exit 1
+fi
+
 # Pinned appimagetool 1.9.1 and type2-runtime 20251108 verified by SHA-256
 tool=build/appimagetool-1.9.1-x86_64.AppImage
 runtime=build/appimage-runtime-20251108-x86_64

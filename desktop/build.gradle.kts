@@ -71,6 +71,7 @@ kotlin {
             baseName = "patchcart"
             entryPoint = "org.patchcart.desktop.main"
             linkerOpts(
+                "--as-needed",
                 "-L${deps.dir("lib").asFile}",
                 "-lSDL3",
                 "-lstdc++",
