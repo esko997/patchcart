@@ -158,10 +158,10 @@ class CoreTests {
     }
 
     @Test
-    fun all53ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
-        // 1. All 53 modules exist and contain zero third-party brand/artist trademarks
-        assertEquals(53, ModuleKind.entries.size)
-        val banned = listOf("DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD", "A-151", "A-156", "A-170")
+    fun all65ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
+        // 1. All 65 modules exist and contain zero third-party brand/artist trademarks
+        assertEquals(65, ModuleKind.entries.size)
+        val banned = listOf("DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD", "A-151", "A-156", "A-170", "ROLAND", "KORG", "SIMMONS", "CR-78", "MINIPOPS", "TB-303")
         for (k in ModuleKind.entries) {
             val hay = "${k.title} ${k.fullName}".uppercase()
             for (b in banned) assertTrue("Trademark '$b' leaked in $hay", !hay.contains(b))
@@ -473,5 +473,49 @@ class CoreTests {
         assertEquals(4, session.pickerOptions.size)
         session.executeMenuItem(2, 225L) // BANK C (B13-B18)
         assertEquals(2f, session.doc.param(newBus.id, 0), 0.01f)
+    }
+
+    @Test
+    fun wave5SynthAndEsotericDrumVoicesRenderAndPickCleanly() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // All 65 ModuleKinds exist & VOX / DRUM categories each contain 6 bespoke modules
+        assertEquals(65, ModuleKind.entries.size)
+        assertEquals(6, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
+        assertEquals(6, ModuleKind.entries.count { it.category == ModuleCategory.DRUM })
+
+        // Render both Wave 5 factory presets (COMPU-POP JAM & ESOTERIC SYNDROME) cleanly!
+        for (presetName in listOf("COMPU-POP JAM", "ESOTERIC SYNDROME")) {
+            val idx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == presetName }
+            assertTrue("Preset $presetName must exist", idx >= 0)
+            session.loadFactoryPreset(idx, 10L)
+            px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+            painter.draw(px, displayIndex = 0, nowMs = 20L)
+            px.end()
+            px.begin(1280, 800, zoomOutSteps = 1, full = true, nowMs = 25L)
+            painter.draw(px, displayIndex = 0, nowMs = 25L)
+            px.end()
+        }
+
+        // Value Picker on BELL·2 FM ratios (8 options) & DRON·3 Chords (8 options) & CHIP·4 Arps (6 options)
+        val bell = session.doc.modules.first { it.kind == ModuleKind.VOX_BELL }
+        assertTrue(session.openValuePickerForButton(bell.id, 0, 30L))
+        assertEquals(8, session.pickerOptions.size)
+        session.executeMenuItem(7, 35L) // 5.4 CLANG
+        assertEquals(7f, session.doc.param(bell.id, 1), 0.01f)
+
+        val dron = session.doc.modules.first { it.kind == ModuleKind.VOX_DRON }
+        assertTrue(session.openValuePickerForButton(dron.id, 0, 40L))
+        assertEquals(8, session.pickerOptions.size)
+        session.executeMenuItem(5, 45L) // MAJ9
+        assertEquals(5f, session.doc.param(dron.id, 1), 0.01f)
+
+        // Concert Auto-Tune works on Wave 5 Synth Voices!
+        assertTrue(TuningHelper.editActionsFor(ModuleKind.VOX_PLUK).isNotEmpty())
+        assertTrue(TuningHelper.editActionsFor(ModuleKind.VOX_ACID).isNotEmpty())
+        assertEquals("EXC PICK", ParamFormat.formatParam(ModuleKind.VOX_PLUK, 5, 0f))
+        assertTrue(ParamFormat.paramControlName(ModuleKind.VOX_ACID, 1) == "CUTOFF")
     }
 }

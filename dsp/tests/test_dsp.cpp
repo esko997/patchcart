@@ -493,5 +493,51 @@ int main() {
                   << std::sqrt(energy / buf.size()) << ", TUN_1 A440=" << measuredHz << " Hz\n";
     }
 
+    // 11. Wave 5: All 6 All-in-One Synth Voices (53..58) & 6 Esoteric Drum Voices (59..64)
+    {
+        auto testSoloVoice = [&](ModuleType type, int trigIn, const char* name) -> bool {
+            Engine eng(SR);
+            int32_t seq = eng.addModule(ModuleType::SEQ_8);
+            int32_t mod = eng.addModule(type);
+            int32_t out = eng.addModule(ModuleType::OUT_MASTER);
+            eng.setParam(seq, 0, 0.85f); // brisk trigger clock
+            if (trigIn >= 0) eng.addCable(seq, 1, mod, trigIn);
+            eng.addCable(mod, 0, out, 0);
+            eng.addCable(mod, 0, out, 1);
+            eng.commit();
+
+            std::vector<float> buf(16384 * 2, 0.0f);
+            eng.render(buf.data(), 16384);
+            double energy = 0.0;
+            for (float s : buf) {
+                if (!std::isfinite(s)) {
+                    std::cerr << name << " produced NaN/Inf\n";
+                    return false;
+                }
+                energy += s * s;
+            }
+            const double rms = std::sqrt(energy / buf.size());
+            if (rms < 0.015) {
+                std::cerr << name << " silent (RMS=" << rms << ")\n";
+                return false;
+            }
+            return true;
+        };
+
+        if (!testSoloVoice(ModuleType::VOX_PLUK,  1, "PLUK_1")) return fail("VOX_PLUK failed");
+        if (!testSoloVoice(ModuleType::VOX_ACID,  1, "ACID_3")) return fail("VOX_ACID failed");
+        if (!testSoloVoice(ModuleType::VOX_BELL,  1, "BELL_2")) return fail("VOX_BELL failed");
+        if (!testSoloVoice(ModuleType::VOX_DRON, -1, "DRON_3")) return fail("VOX_DRON failed");
+        if (!testSoloVoice(ModuleType::VOX_FORM,  1, "FORM_1")) return fail("VOX_FORM failed");
+        if (!testSoloVoice(ModuleType::VOX_CHIP,  1, "CHIP_4")) return fail("VOX_CHIP failed");
+        if (!testSoloVoice(ModuleType::DRM_POPK,  0, "POP_K"))  return fail("DRM_POPK failed");
+        if (!testSoloVoice(ModuleType::DRM_MTL78, 2, "MTL_78")) return fail("DRM_MTL78 (Guiro) failed");
+        if (!testSoloVoice(ModuleType::DRM_MINIP, 2, "MINI_P")) return fail("DRM_MINIP (Quijada) failed");
+        if (!testSoloVoice(ModuleType::DRM_ZAP,   0, "ZAP_1"))  return fail("DRM_ZAP failed");
+        if (!testSoloVoice(ModuleType::DRM_CLNG,  0, "CLNG_1")) return fail("DRM_CLNG failed");
+        if (!testSoloVoice(ModuleType::DRM_BONG,  0, "BONG_2")) return fail("DRM_BONG failed");
+        std::cout << "[PASS] All 12 Wave 5 Synth & Esoteric Drum Voices (53..64) individually verified!\n";
+    }
+
     return 0;
 }

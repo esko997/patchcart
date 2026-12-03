@@ -529,10 +529,14 @@ class RackPainter(val session: RackSession) {
             vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_DEST_ROW, 0), TargetId.KIND_BTN, dx, y, rwChip, 13)
             y += 15
 
-            // Category strip
+            // Category strip (wraps onto a second line cleanly on narrow portrait screens!)
             var tx = mx + 6
             for ((ci, cat) in ModuleCategory.entries.withIndex()) {
                 val tw = px.textWidth(cat.label) + 6
+                if (tx + tw > mx + mw - 6 && tx > mx + 6) {
+                    tx = mx + 6
+                    y += 14
+                }
                 val on = ci == session.menuCategory
                 px.rect(tx, y, tw, 12, if (on) Cart.GOLD else Cart.DEEP)
                 px.text(cat.label, tx + 3, y + 3, if (on) Cart.ON_ACCENT else Cart.BONE)

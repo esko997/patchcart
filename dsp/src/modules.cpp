@@ -588,6 +588,18 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::TUN_1:       return std::make_unique<ChromaticTuner>(id);
         case ModuleType::VCF_SEM:     return std::make_unique<VcfSem12>(id);
         case ModuleType::VCF_DIO:     return std::make_unique<VcfDiode18>(id);
+        case ModuleType::VOX_PLUK:    return std::make_unique<VoxPluck>(id);
+        case ModuleType::VOX_ACID:    return std::make_unique<VoxAcid3>(id);
+        case ModuleType::VOX_BELL:    return std::make_unique<VoxBell2>(id);
+        case ModuleType::VOX_DRON:    return std::make_unique<VoxDrone3>(id);
+        case ModuleType::VOX_FORM:    return std::make_unique<VoxFormant1>(id);
+        case ModuleType::VOX_CHIP:    return std::make_unique<VoxChip4>(id);
+        case ModuleType::DRM_POPK:    return std::make_unique<DrmPopKick>(id);
+        case ModuleType::DRM_MTL78:   return std::make_unique<DrmMetal78>(id);
+        case ModuleType::DRM_MINIP:   return std::make_unique<DrmMiniPop>(id);
+        case ModuleType::DRM_ZAP:     return std::make_unique<DrmZapSyndrum>(id);
+        case ModuleType::DRM_CLNG:    return std::make_unique<DrmClangFm>(id);
+        case ModuleType::DRM_BONG:    return std::make_unique<DrmVactrolBongo>(id);
     }
     return nullptr;
 }

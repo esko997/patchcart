@@ -343,6 +343,116 @@ object ParamFormat {
                 3 -> "DRIVE $pct"
                 else -> pct
             }
+            ModuleKind.VOX_PLUK -> when (paramIdx) {
+                0 -> "TUNE ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "DAMP $pct"
+                2 -> "BRIGHT $pct"
+                3 -> "POS $pct"
+                4 -> "BODY $pct"
+                5 -> "EXC ${arrayOf("PICK", "MALLET", "BOW", "NOISE")[v.roundToInt().coerceIn(0, 3)]}"
+                else -> pct
+            }
+            ModuleKind.VOX_ACID -> when (paramIdx) {
+                0 -> "TUNE ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "CUT ${hzStr(45.0 * 2.0.pow(v * 8.2))}"
+                2 -> "RESO $pct"
+                3 -> "ENV $pct"
+                4 -> "DECAY ${msStr(60.0 + v * 850.0)}"
+                5 -> "DRIVE $pct"
+                6 -> if (v >= 0.5f) "WAVE SQUARE" else "WAVE SAW"
+                else -> pct
+            }
+            ModuleKind.VOX_BELL -> when (paramIdx) {
+                0 -> "TUNE ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "RATIO ${arrayOf("0.5×", "1:1", "3:2", "2:1", "2.76 BELL", "3:1", "4:1", "5.4 CLNG")[v.roundToInt().coerceIn(0, 7)]}"
+                2 -> "INDEX $pct"
+                3 -> "IDEC ${msStr(15.0 * 2.0.pow(v * 7.5))}"
+                4 -> "ADEC ${msStr(30.0 * 2.0.pow(v * 7.5))}"
+                5 -> "FOLD $pct"
+                6 -> "FDBK $pct"
+                else -> pct
+            }
+            ModuleKind.VOX_DRON -> when (paramIdx) {
+                0 -> "TUNE ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "CHORD ${arrayOf("OCT", "5TH", "MIN", "MAJ", "MIN7", "MAJ9", "SUS4", "CLUST")[v.roundToInt().coerceIn(0, 7)]}"
+                2 -> "DETUNE $pct"
+                3 -> "CUT ${hzStr(80.0 * 2.0.pow(v * 7.5))}"
+                4 -> "DRIFT $pct"
+                5 -> "CHORUS $pct"
+                else -> pct
+            }
+            ModuleKind.VOX_FORM -> when (paramIdx) {
+                0 -> "TUNE ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "VOWEL ${arrayOf("A", "E", "I", "O", "U")[(v * 4f).roundToInt().coerceIn(0, 4)]} $pct"
+                2 -> "SHIFT $pct"
+                3 -> "RESO $pct"
+                4 -> "BREATH $pct"
+                5 -> "DECAY ${msStr(40.0 + v * 1400.0)}"
+                else -> pct
+            }
+            ModuleKind.VOX_CHIP -> when (paramIdx) {
+                0 -> "TUNE ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "WAVE ${arrayOf("12.5% PLS", "25% PLS", "50% SQR", "4-BIT TRI")[v.roundToInt().coerceIn(0, 3)]}"
+                2 -> "ARP ${arrayOf("OFF", "MINOR", "MAJOR", "OCTAVE", "FIFTH", "DIM")[v.roundToInt().coerceIn(0, 5)]}"
+                3 -> "ARPSPD ${(12f + v * 52f).roundToInt()} Hz"
+                4 -> "VIB $pct"
+                5 -> "DECAY ${msStr(30.0 + v * 1100.0)}"
+                else -> pct
+            }
+            ModuleKind.DRM_POPK -> when (paramIdx) {
+                0 -> "KTUN ${(36f + v * 58f).roundToInt()} Hz"
+                1 -> "KDEC ${msStr(60.0 + v * 550.0)}"
+                2 -> "BTUN ${(130f + v * 280f).roundToInt()} Hz"
+                3 -> "BDEC ${msStr(35.0 + v * 280.0)}"
+                4 -> "CLAVE ${hzStr(1100.0 + v * 1800.0)}"
+                5 -> "PUNCH $pct"
+                else -> pct
+            }
+            ModuleKind.DRM_MTL78 -> when (paramIdx) {
+                0 -> "METAL $pct"
+                1 -> "HDEC ${msStr(15.0 + v * 450.0)}"
+                2 -> "TAMB $pct"
+                3 -> "GSPD ${(18f + v * 65f).roundToInt()} Hz"
+                4 -> "GLEN ${msStr(60.0 + v * 420.0)}"
+                5 -> "TONE $pct"
+                else -> pct
+            }
+            ModuleKind.DRM_MINIP -> when (paramIdx) {
+                0 -> "TUNE $pct"
+                1 -> "SNARE $pct"
+                2 -> "QUIJ $pct"
+                3 -> "BRUSH $pct"
+                4 -> "DECAY $pct"
+                5 -> "AGE $pct"
+                else -> pct
+            }
+            ModuleKind.DRM_ZAP -> when (paramIdx) {
+                0 -> "PITCH ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "SWEEP ${signedPct((v - 0.5f) * 200f)}"
+                2 -> "STIME ${msStr(15.0 + v * 550.0)}"
+                3 -> "DECAY ${msStr(40.0 + v * 1100.0)}"
+                4 -> "SNAP $pct"
+                5 -> "CURVE ${arrayOf("EXP", "LIN", "BOUNCE")[v.roundToInt().coerceIn(0, 2)]}"
+                else -> pct
+            }
+            ModuleKind.DRM_CLNG -> when (paramIdx) {
+                0 -> "PITCH ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "METAL $pct"
+                2 -> "CHAOS $pct"
+                3 -> "DECAY ${msStr(30.0 + v * 1200.0)}"
+                4 -> "GRIT $pct"
+                5 -> "SNAP $pct"
+                else -> pct
+            }
+            ModuleKind.DRM_BONG -> when (paramIdx) {
+                0 -> "LO.P ${(85f + v * 260f).roundToInt()} Hz"
+                1 -> "LO.D ${msStr(30.0 + v * 420.0)}"
+                2 -> "HI.P ${(145f + v * 420f).roundToInt()} Hz"
+                3 -> "HI.D ${msStr(25.0 + v * 360.0)}"
+                4 -> "FM $pct"
+                5 -> "VACT $pct"
+                else -> pct
+            }
             else -> pct
         }
     }
@@ -447,6 +557,30 @@ object ParamFormat {
         ModuleKind.VCF_SEM     -> if (isOut) arrayOf("MORPH", "BP").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("IN", "CV", "MORPH CV").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.VCF_DIO     -> if (isOut) "OUT" else arrayOf("IN", "CV", "ACCENT").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VOX_PLUK    -> if (isOut) arrayOf("OUT", "ENV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "TRIG", "ACCENT", "DAMP CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VOX_ACID    -> if (isOut) arrayOf("OUT", "ENV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "GATE", "ACCENT", "SLIDE").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VOX_BELL    -> if (isOut) arrayOf("OUT", "ENV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "TRIG", "IDX CV", "FOLD CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VOX_DRON    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "CHORD CV", "CUT CV", "GATE").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VOX_FORM    -> if (isOut) arrayOf("OUT", "ENV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "GATE", "VOWEL CV", "SHIFT CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VOX_CHIP    -> if (isOut) arrayOf("OUT", "ENV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "GATE", "ARP CV", "PW CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.DRM_POPK    -> if (isOut) arrayOf("MIX", "KICK", "PERC").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("KICK TRG", "BONGO TRG", "CLAVE TRG", "TUNE CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.DRM_MTL78   -> if (isOut) arrayOf("MIX", "HAT+TMB", "GUIRO").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("HAT TRG", "TAMB TRG", "GUIRO TRG", "DEC CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.DRM_MINIP   -> if (isOut) arrayOf("MIX", "AUX").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("BD TRG", "SD TRG", "QUIJ TRG", "CYM TRG").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.DRM_ZAP     -> if (isOut) arrayOf("OUT", "ENV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("TRIG", "V/OCT", "SWEEP CV", "DEC CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.DRM_CLNG    -> if (isOut) arrayOf("OUT", "ENV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("TRIG", "V/OCT", "METAL CV", "CHAOS CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.DRM_BONG    -> if (isOut) arrayOf("MIX", "LO OUT", "HI OUT").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("LO TRIG", "HI TRIG", "LO V/O", "HI V/O").getOrElse(portIdx) { "I$portIdx" }
     }
 
     /** Returns (Full Parameter Name, concise help description) for discoverable footer readouts. */
@@ -766,6 +900,104 @@ object ParamFormat {
             2 -> "CV Amount" to "envelope/LFO cutoff sweep"
             3 -> "Input Drive" to "diode saturation grit"
             else -> "Param" to ""
+        }
+        ModuleKind.VOX_PLUK -> when (paramIdx) {
+            0 -> "String Pitch" to "1V/oct waveguide string fundamental"
+            1 -> "String Damping" to "sustain length of plucked/bowed string"
+            2 -> "Brightness" to "high-harmonic string crispness"
+            3 -> "Pick Position" to "bridge (twangy) ↔ neck (warm hollow)"
+            4 -> "Body Resonance" to "acoustic wood soundboard blend"
+            else -> "Exciter" to "pick, warm mallet, continuous bow, or noise"
+        }
+        ModuleKind.VOX_ACID -> when (paramIdx) {
+            0 -> "Bass Pitch" to "1V/oct acid voice pitch (default C3)"
+            1 -> "Filter Cutoff" to "18dB diode ladder corner frequency"
+            2 -> "Resonance" to "squelchy acid resonance peak"
+            3 -> "Env Mod" to "depth of filter envelope sweep"
+            4 -> "Decay" to "filter sweep decay time"
+            5 -> "Overdrive" to "post-filter acid distortion grit"
+            else -> "Waveform" to "sawtooth or hollow square core"
+        }
+        ModuleKind.VOX_BELL -> when (paramIdx) {
+            0 -> "Carrier Pitch" to "1V/oct fundamental note pitch"
+            1 -> "FM Ratio" to "harmonic or inharmonic bell ratio"
+            2 -> "FM Index" to "peak thru-zero modulation brightness"
+            3 -> "Index Decay" to "how fast FM overtones mellow out"
+            4 -> "Amp Decay" to "vactrol-like amplitude ring tail"
+            5 -> "Wavefold" to "West Coast harmonic folding"
+            else -> "Mod Feedback" to "self-modulation brassy/gritty edge"
+        }
+        ModuleKind.VOX_DRON -> when (paramIdx) {
+            0 -> "Root Pitch" to "1V/oct chord root frequency"
+            1 -> "Chord Voicing" to "4-oscillator chord interval map"
+            2 -> "Detune Swarm" to "analog spread across 4 voices"
+            3 -> "Filter Cutoff" to "warm low-pass tone shaper"
+            4 -> "Pitch Drift" to "slow organic stereo LFO wander"
+            else -> "Stereo Chorus" to "lush quadrature stereo widening"
+        }
+        ModuleKind.VOX_FORM -> when (paramIdx) {
+            0 -> "Voice Pitch" to "1V/oct vocal glottal fundamental"
+            1 -> "Vowel Morph" to "sweeps formants smoothly A ↔ E ↔ I ↔ O ↔ U"
+            2 -> "Formant Shift" to "shifts throat size (bass ↔ soprano)"
+            3 -> "Formant Focus" to "sharpness of vocal resonance peaks"
+            4 -> "Breath Noise" to "whisper air mixed into vocal tract"
+            else -> "Release Decay" to "note tail after gate closes"
+        }
+        ModuleKind.VOX_CHIP -> when (paramIdx) {
+            0 -> "Chip Pitch" to "1V/oct game-chip fundamental"
+            1 -> "Chip Wave" to "12.5%, 25%, 50% pulse or 4-bit triangle"
+            2 -> "Chord Arp" to "built-in tracker-style fast arpeggio"
+            3 -> "Arp Speed" to "hardware arpeggio step rate (12–64 Hz)"
+            4 -> "Vibrato" to "classic chiptune pitch wobble"
+            else -> "Decay" to "4-bit stepped envelope decay"
+        }
+        ModuleKind.DRM_POPK -> when (paramIdx) {
+            0 -> "Kick Tune" to "woody bridged-T kick pitch"
+            1 -> "Kick Decay" to "kick boom duration"
+            2 -> "Bongo Tune" to "analog bongo/conga resonator pitch"
+            3 -> "Bongo Decay" to "bongo ring length"
+            4 -> "Clave Pitch" to "damped twin-T woodblock/clave tone"
+            else -> "Punch Drive" to "warm vintage analog saturation"
+        }
+        ModuleKind.DRM_MTL78 -> when (paramIdx) {
+            0 -> "Metal Spread" to "tunes 6-oscillator Schmitt metallic bank"
+            1 -> "Hat Decay" to "tight tick ↔ shimmery open hi-hat"
+            2 -> "Tambourine" to "double-shake tambourine shimmer"
+            3 -> "Guiro Speed" to "ratcheted guiro scraper ridge rate"
+            4 -> "Guiro Length" to "duration of guiro scrape burst"
+            else -> "Metal Tone" to "resonant bandpass brightness"
+        }
+        ModuleKind.DRM_MINIP -> when (paramIdx) {
+            0 -> "Box Tune" to "master tuning of Pop-Box resonators"
+            1 -> "Brush Snare" to "papery brushed snare noise level"
+            2 -> "Quijada" to "vibrato-rattled jawbone woodblock depth"
+            3 -> "Cymbal Brush" to "airy filtered brushed cymbal shine"
+            4 -> "Master Decay" to "overall percussion ring time"
+            else -> "Vintage Age" to "studio clean ↔ dusty 1966 lounge box"
+        }
+        ModuleKind.DRM_ZAP -> when (paramIdx) {
+            0 -> "Base Pitch" to "resting drum pitch (1V/oct)"
+            1 -> "Sweep Depth" to "bipolar pitch sweep (+down pew / -up)"
+            2 -> "Sweep Time" to "how fast pitch sweeps to rest"
+            3 -> "Drum Decay" to "overall voice decay length"
+            4 -> "Strike Snap" to "transient stick click & noise burst"
+            else -> "Bend Curve" to "exponential, linear, or disco bounce"
+        }
+        ModuleKind.DRM_CLNG -> when (paramIdx) {
+            0 -> "Clang Pitch" to "fundamental metallic pitch (1V/oct)"
+            1 -> "Metal Spread" to "inharmonic overtone ratio spread"
+            2 -> "FM Chaos" to "3-operator cross-FM & ring depth"
+            3 -> "Ring Decay" to "metallic anvil/pipe ring length"
+            4 -> "Grit Drive" to "industrial wave-clipping distortion"
+            else -> "Hammer Snap" to "initial metallic strike transient"
+        }
+        ModuleKind.DRM_BONG -> when (paramIdx) {
+            0 -> "Low Pitch" to "low West Coast bongo fundamental"
+            1 -> "Low Decay" to "low voice strike decay"
+            2 -> "High Pitch" to "high bongo/timbale fundamental"
+            3 -> "High Decay" to "high voice strike decay"
+            4 -> "Timbale FM" to "woody FM overtone ping depth"
+            else -> "Vactrol Tail" to "organic LPG ring & brightness tail"
         }
         else -> kind.title to kind.fullName
     }

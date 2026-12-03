@@ -30,7 +30,7 @@ internal object ModulePaintersV4 {
             ModuleKind.TUN_1    -> drawTun1(rp, px, vp, m, x, y, w, h)
             ModuleKind.VCF_SEM  -> drawSem12(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.VCF_DIO  -> drawDio18(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> ModulePaintersV5.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 

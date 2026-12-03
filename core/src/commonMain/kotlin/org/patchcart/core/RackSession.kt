@@ -605,6 +605,15 @@ class RackSession(
         ModuleKind.PHS_VC      -> Triple("PHS·1 ALL-PASS STAGES", 3, listOf("4 STAGES", "6 STAGES", "8 STAGES"))
         ModuleKind.ALIS_OSC    -> Triple("ALIS·1 DIGITAL MODE", 4, listOf("ALIASING", "3-NOTE CHORD", "WAVETABLE", "DIGITAL NOISE"))
         ModuleKind.WOBL_LFO    -> Triple("WOBL·1 PHYSICS MODEL", 3, listOf("BASIC LFO", "TWANG SPRING", "DOUBLE PENDULUM", "STEPPED CHAOS", "PHASED TWIN"))
+        ModuleKind.VOX_PLUK    -> Triple("PLUK·1 EXCITER", 5, listOf("PICK", "MALLET", "BOW", "NOISE"))
+        ModuleKind.VOX_BELL    -> Triple("BELL·2 FM RATIO", 1, listOf("0.5× SUB", "1:1 UNISON", "3:2 FIFTH", "2:1 OCTAVE", "2.76 BELL", "3:1 HARMONIC", "4:1 BRIGHT", "5.4 CLANG"))
+        ModuleKind.VOX_DRON    -> Triple("DRON·3 CHORD VOICING", 1, listOf("OCTAVES", "POWER 5TH", "MINOR TRIAD", "MAJOR TRIAD", "MINOR 7TH", "MAJOR 9TH", "SUSPENDED 4", "CLUSTER"))
+        ModuleKind.VOX_CHIP    -> if (sub == 0) {
+            Triple("CHIP·4 WAVEFORM", 1, listOf("12.5% PULSE", "25% PULSE", "50% SQUARE", "4-BIT TRIANGLE"))
+        } else {
+            Triple("CHIP·4 FAST ARP", 2, listOf("ARP OFF", "MINOR ARP", "MAJOR ARP", "OCTAVE ARP", "FIFTH ARP", "DIMINISHED"))
+        }
+        ModuleKind.DRM_ZAP     -> Triple("ZAP·1 SWEEP CURVE", 5, listOf("EXPONENTIAL", "LINEAR", "DISCO BOUNCE"))
         else -> null
     }
 
@@ -1903,6 +1912,35 @@ class RackSession(
             ModuleKind.TUN_1 -> {
                 val nv = if (doc.param(modId, 0) >= 0.5f) 0f else 1f
                 updateParam(modId, 0, nv, nowMs)
+            }
+            ModuleKind.VOX_PLUK -> {
+                val next = ((doc.param(modId, 5).roundToInt() + 1) % 4).toFloat()
+                updateParam(modId, 5, next, nowMs)
+            }
+            ModuleKind.VOX_ACID -> {
+                val nv = if (doc.param(modId, 6) >= 0.5f) 0f else 1f
+                updateParam(modId, 6, nv, nowMs)
+            }
+            ModuleKind.VOX_BELL -> {
+                val next = ((doc.param(modId, 1).roundToInt() + 1) % 8).toFloat()
+                updateParam(modId, 1, next, nowMs)
+            }
+            ModuleKind.VOX_DRON -> {
+                val next = ((doc.param(modId, 1).roundToInt() + 1) % 8).toFloat()
+                updateParam(modId, 1, next, nowMs)
+            }
+            ModuleKind.VOX_CHIP -> {
+                if (sub == 0) {
+                    val next = ((doc.param(modId, 1).roundToInt() + 1) % 4).toFloat()
+                    updateParam(modId, 1, next, nowMs)
+                } else {
+                    val next = ((doc.param(modId, 2).roundToInt() + 1) % 6).toFloat()
+                    updateParam(modId, 2, next, nowMs)
+                }
+            }
+            ModuleKind.DRM_ZAP -> {
+                val next = ((doc.param(modId, 5).roundToInt() + 1) % 3).toFloat()
+                updateParam(modId, 5, next, nowMs)
             }
             else -> {}
         }

@@ -80,6 +80,19 @@ enum class ModuleType : int32_t {
     TUN_1       = 50, // TUN·1 Chromatic Tuner + A440 / C4 Reference Sine
     VCF_SEM     = 51, // SEM·12 State-12 2-Pole Morph Filter (LP<->Notch<->HP)
     VCF_DIO     = 52, // DIO·18 Acid-18 Asymmetric Diode Ladder Filter
+    // Wave 5 — All-in-One Synth Voices (53..58) & Esoteric Vintage Drum Voices (59..64)
+    VOX_PLUK    = 53, // PLUK·1 Physical Plucked / Bowed String Voice
+    VOX_ACID    = 54, // ACID·3 Squelchy Acid Bassline Voice (Slide + 18dB Diode + Env)
+    VOX_BELL    = 55, // BELL·2 2-Op Thru-Zero FM & West Coast Bell Voice
+    VOX_DRON    = 56, // DRON·3 Paraphonic 4-Osc Chord / Drone Swarm Voice
+    VOX_FORM    = 57, // FORM·1 Vocal Formant & Phase-Distortion Voice
+    VOX_CHIP    = 58, // CHIP·4 Lo-Fi Game-Chip & Hardware Fast-Arp Voice
+    DRM_POPK    = 59, // POP·K Compu-Box Woody Kick, Bongo & Clave (CR-78 inspired)
+    DRM_MTL78   = 60, // MTL·78 Compu-Box Metallic Hat, Tambourine & Guiro Scraper
+    DRM_MINIP   = 61, // MINI·P Pop-Box Lounge Percussion (BD / Brush SD / Quijada / Cym)
+    DRM_ZAP     = 62, // ZAP·1 Disco Syndrum Analog Pitch-Sweep Drum
+    DRM_CLNG    = 63, // CLNG·1 Industrial Metallic FM Clang & Anvil Perc
+    DRM_BONG    = 64, // BONG·2 Dual West Coast Vactrol Bongo / Timbale
 };
 
 struct CableSpec {

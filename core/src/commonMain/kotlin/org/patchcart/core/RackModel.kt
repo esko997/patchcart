@@ -5,6 +5,8 @@ import org.cartridgeui.Cart
 
 @Serializable
 enum class ModuleCategory(val label: String) {
+    VOX("VOX"),
+    DRUM("DRUM"),
     OSC("OSC"),
     FILTER("FILT"),
     ENV("ENV"),
@@ -15,7 +17,7 @@ enum class ModuleCategory(val label: String) {
     CV("CV"),
 }
 
-/** All 53 PatchCart modules matching C++20 `patchcart::ModuleType` ordinals 1:1. */
+/** All 65 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
 @Serializable
 enum class ModuleKind(
     val nativeId: Int,
@@ -80,7 +82,20 @@ enum class ModuleKind(
     CRSH_1(49,      "CRSH·1", "Clockable Bit/SR Crush",  ModuleCategory.FX,     86,  7, 3, 1, 3),
     TUN_1(50,       "TUN·1",  "Chromatic Tuner + A440",  ModuleCategory.PLAY,   92,  0, 1, 2, 1),
     VCF_SEM(51,     "SEM·12", "State-12 Morph Filter",   ModuleCategory.FILTER, 92,  1, 3, 2, 4),
-    VCF_DIO(52,     "DIO·18", "Acid-18 Diode Ladder",    ModuleCategory.FILTER, 88,  3, 3, 1, 4);
+    VCF_DIO(52,     "DIO·18", "Acid-18 Diode Ladder",    ModuleCategory.FILTER, 88,  3, 3, 1, 4),
+    // Wave 5 — All-in-One Synth Voices (53..58) & Esoteric Vintage Drum Voices (59..64)
+    VOX_PLUK(53,    "PLUK·1", "Physical Plucked Voice",  ModuleCategory.VOX,    114, 0, 4, 2, 6),
+    VOX_ACID(54,    "ACID·3", "Squelchy Acid Voice",     ModuleCategory.VOX,    120, 4, 4, 2, 7),
+    VOX_BELL(55,    "BELL·2", "2-Op TZFM Bell Voice",    ModuleCategory.VOX,    116, 6, 4, 2, 7),
+    VOX_DRON(56,    "DRON·3", "4-Osc Chord Drone Voice", ModuleCategory.VOX,    122, 5, 4, 2, 6),
+    VOX_FORM(57,    "FORM·1", "Vocal Formant Voice",     ModuleCategory.VOX,    118, 2, 4, 2, 6),
+    VOX_CHIP(58,    "CHIP·4", "Lo-Fi Game-Chip + Arp",   ModuleCategory.VOX,    116, 1, 4, 2, 6),
+    DRM_POPK(59,    "POP·K",  "Compu-Box Kick/Bng/Clv",  ModuleCategory.DRUM,   118, 3, 4, 3, 6),
+    DRM_MTL78(60,   "MTL·78", "Compu-Box Hat/Tamb/Gui",  ModuleCategory.DRUM,   122, 7, 4, 3, 6),
+    DRM_MINIP(61,   "MINI·P", "Pop-Box Lounge Perc",     ModuleCategory.DRUM,   122, 3, 4, 2, 6),
+    DRM_ZAP(62,     "ZAP·1",  "Disco Syndrum Sweep",     ModuleCategory.DRUM,   114, 2, 4, 2, 6),
+    DRM_CLNG(63,    "CLNG·1", "Industrial FM Clang",     ModuleCategory.DRUM,   114, 7, 4, 2, 6),
+    DRM_BONG(64,    "BONG·2", "West Coast LPG Bongo",    ModuleCategory.DRUM,   118, 0, 4, 3, 6);
 
     fun accentColor(): Int = when (this) {
         OUT_MASTER, SW_MULT, JOY_AXIS -> Cart.GOLD
@@ -303,6 +318,18 @@ data class PatchDocument(
         ModuleKind.TUN_1       -> mutableListOf(0.0f)
         ModuleKind.VCF_SEM     -> mutableListOf(0.58f, 0.42f, 0.0f, 0.55f)
         ModuleKind.VCF_DIO     -> mutableListOf(0.50f, 0.65f, 0.65f, 0.45f)
+        ModuleKind.VOX_PLUK    -> mutableListOf(0.50f, 0.72f, 0.65f, 0.32f, 0.40f, 0.0f)
+        ModuleKind.VOX_ACID    -> mutableListOf(0.25f, 0.32f, 0.68f, 0.72f, 0.38f, 0.35f, 0.0f)
+        ModuleKind.VOX_BELL    -> mutableListOf(0.50f, 4.0f, 0.58f, 0.36f, 0.55f, 0.20f, 0.12f)
+        ModuleKind.VOX_DRON    -> mutableListOf(0.35f, 4.0f, 0.28f, 0.55f, 0.35f, 0.52f)
+        ModuleKind.VOX_FORM    -> mutableListOf(0.42f, 0.25f, 0.50f, 0.65f, 0.14f, 0.55f)
+        ModuleKind.VOX_CHIP    -> mutableListOf(0.50f, 1.0f, 1.0f, 0.55f, 0.18f, 0.48f)
+        ModuleKind.DRM_POPK    -> mutableListOf(0.42f, 0.50f, 0.52f, 0.42f, 0.58f, 0.55f)
+        ModuleKind.DRM_MTL78   -> mutableListOf(0.50f, 0.34f, 0.48f, 0.55f, 0.52f, 0.62f)
+        ModuleKind.DRM_MINIP   -> mutableListOf(0.50f, 0.58f, 0.65f, 0.52f, 0.48f, 0.38f)
+        ModuleKind.DRM_ZAP     -> mutableListOf(0.42f, 0.72f, 0.40f, 0.48f, 0.25f, 0.0f)
+        ModuleKind.DRM_CLNG    -> mutableListOf(0.48f, 0.62f, 0.55f, 0.45f, 0.42f, 0.35f)
+        ModuleKind.DRM_BONG    -> mutableListOf(0.35f, 0.48f, 0.62f, 0.38f, 0.45f, 0.55f)
     }
 
     companion object {
@@ -318,6 +345,8 @@ data class PatchDocument(
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
             "STUDIO STARTER (UNPATCHED)" to ::studioStarterUnpatchedPatch,
             "ACID DRIFT" to ::defaultFenixPatch,
+            "COMPU-POP JAM" to ::compuPopJamPatch,
+            "ESOTERIC SYNDROME" to ::esotericSyndromePatch,
             "IMPROV LIVE RIG" to ::improvLiveRigPatch,
             "VECTOR ALIAS LAB" to ::vectorAliasLabPatch,
             "KRELL GARDEN" to ::krellGardenPatch,
@@ -776,6 +805,125 @@ data class PatchDocument(
             doc.macros[3].apply { name = "CHAOS";  value = 0.55f; bindings += MacroBinding(wobl, 1, 0.05f, 0.95f) }
             doc.macros[4].apply { name = "COMB";   value = 0.80f; bindings += MacroBinding(comb, 3, 0.0f, 1.0f) }
             doc.macros[5].apply { name = "CRUSH";  value = 0.55f; bindings += MacroBinding(crsh, 0, 0.05f, 0.95f) }
+            return doc
+        }
+
+        /** Wave 5 Preset A: Vintage CR-78/MiniPops Compu-Box rhythm section + ACID·3 bass + PLUK·1 melody! */
+        fun compuPopJamPatch(): PatchDocument {
+            val doc = PatchDocument(name = "COMPU-POP JAM")
+            doc.cases += RackCase(0, "SKIFF A · VOX+DRUMS", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · CLOCK+SEQ", mutableListOf(RackRow()))
+
+            // Row 1: Complete voices + mixer + stereo delay + Master Out
+            val acid = doc.addModuleToRow(ModuleKind.VOX_ACID,   0, 0, "ACID·3").id
+            val pluk = doc.addModuleToRow(ModuleKind.VOX_PLUK,   0, 0, "PLUK·1").id
+            val mix  = doc.addModuleToRow(ModuleKind.MIX_4,      0, 0, "MIX·4").id
+            val dly  = doc.addModuleToRow(ModuleKind.DLY_BBD,    0, 0, "DLY·1").id
+            val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0, "OUT·M").id
+
+            // Row 2: Esoteric Vintage Compu-Box drums (POP·K + MTL·78 + MINI·P)
+            val popk = doc.addModuleToRow(ModuleKind.DRM_POPK,   0, 1, "POP·K").id
+            val mtl  = doc.addModuleToRow(ModuleKind.DRM_MTL78,  0, 1, "MTL·78").id
+            val mini = doc.addModuleToRow(ModuleKind.DRM_MINIP,  0, 1, "MINI·P").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,      0, 1, "BUS↔B").id
+
+            // Skiff B: Euclidean polyrhythm + Acid sequencer + Clock
+            val seq  = doc.addModuleToRow(ModuleKind.SEQ_8,      1, 0, "SEQ·8").id
+            val eucl = doc.addModuleToRow(ModuleKind.EUCL_4,     1, 0, "EUCL·4").id
+            val clk  = doc.addModuleToRow(ModuleKind.CLK_LOGIC,  1, 0, "CLK·D").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,      1, 0, "BUS↔A").id
+
+            doc.setParam(seq, 0, 0.46f) // ~123 BPM
+            doc.setParam(eucl, 0, 4f); doc.setParam(eucl, 1, 16f) // Ch1: Kick 4/16
+            doc.setParam(eucl, 2, 7f); doc.setParam(eucl, 3, 16f) // Ch2: Bongo/Hat 7/16
+            doc.setParam(eucl, 4, 3f); doc.setParam(eucl, 5, 16f) // Ch3: Guiro/Quijada 3/16
+            doc.setParam(eucl, 6, 5f); doc.setParam(eucl, 7, 16f) // Ch4: Pluck/Snare 5/16
+
+            // Clock & triggers over Bus B -> Bus A
+            wire(doc, seq,  1, eucl, 0, 3)
+            wire(doc, seq,  1, clk,  0, 3)
+            wire(doc, seq,  0, busB, 0, 1) // Pitch -> B1
+            wire(doc, seq,  1, busB, 1, 2) // Gate  -> B2
+            wire(doc, eucl, 0, busB, 2, 3) // Kick  -> B3
+            wire(doc, eucl, 1, busB, 3, 4) // Hat   -> B4
+            wire(doc, eucl, 2, busB, 4, 6) // Guiro -> B5
+            wire(doc, eucl, 3, busB, 5, 0) // Pluck -> B6
+
+            // Voices & Drums on Skiff A
+            wire(doc, busA, 0, acid, 0, 1); wire(doc, busA, 1, acid, 1, 2)
+            wire(doc, busA, 0, pluk, 0, 1); wire(doc, busA, 5, pluk, 1, 0)
+            wire(doc, busA, 2, popk, 0, 3); wire(doc, busA, 3, popk, 1, 4); wire(doc, busA, 4, popk, 2, 6)
+            wire(doc, busA, 3, mtl,  0, 4); wire(doc, busA, 5, mtl,  1, 0); wire(doc, busA, 4, mtl,  2, 6)
+            wire(doc, busA, 2, mini, 0, 3); wire(doc, busA, 5, mini, 1, 0); wire(doc, busA, 4, mini, 2, 6)
+
+            wire(doc, acid, 0, mix,  0, 4)
+            wire(doc, pluk, 0, dly,  0, 0)
+            wire(doc, dly,  0, mix,  1, 0)
+            wire(doc, popk, 0, mix,  2, 3)
+            wire(doc, mtl,  0, mix,  3, 7)
+            wire(doc, mini, 0, mix,  3, 3)
+            wire(doc, mix,  0, outM, 0, 5)
+            wire(doc, mix,  1, outM, 1, 5)
+
+            doc.macros[0].apply { name = "ACID CUT"; value = 0.35f; bindings += MacroBinding(acid, 1, 0.08f, 0.92f) }
+            doc.macros[1].apply { name = "ACID RES"; value = 0.68f; bindings += MacroBinding(acid, 2, 0.15f, 0.95f) }
+            doc.macros[2].apply { name = "PLUK DMP"; value = 0.72f; bindings += MacroBinding(pluk, 1, 0.15f, 0.96f) }
+            doc.macros[3].apply { name = "GUIRO";    value = 0.55f; bindings += MacroBinding(mtl,  3, 0.10f, 0.95f) }
+            doc.macros[4].apply { name = "POP AGE";  value = 0.38f; bindings += MacroBinding(mini, 5, 0.0f, 1.0f) }
+            doc.macros[5].apply { name = "TEMPO";    value = 0.46f; bindings += MacroBinding(seq,  0, 0.12f, 0.88f) }
+            return doc
+        }
+
+        /** Wave 5 Preset B: Paraphonic DRON·3 + Vocal FORM·1 + BELL·2 + ZAP·1/CLNG·1/BONG·2! */
+        fun esotericSyndromePatch(): PatchDocument {
+            val doc = PatchDocument(name = "ESOTERIC SYNDROME")
+            doc.cases += RackCase(0, "SKIFF A · SYNTH+PERC", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · MOD+SEQ", mutableListOf(RackRow()))
+
+            val dron = doc.addModuleToRow(ModuleKind.VOX_DRON,   0, 0, "DRON·3").id
+            val form = doc.addModuleToRow(ModuleKind.VOX_FORM,   0, 0, "FORM·1").id
+            val bell = doc.addModuleToRow(ModuleKind.VOX_BELL,   0, 0, "BELL·2").id
+            val rev  = doc.addModuleToRow(ModuleKind.REV_SPRING, 0, 0, "REV·1").id
+            val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0, "OUT·M").id
+
+            val chip = doc.addModuleToRow(ModuleKind.VOX_CHIP,   0, 1, "CHIP·4").id
+            val zap  = doc.addModuleToRow(ModuleKind.DRM_ZAP,    0, 1, "ZAP·1").id
+            val clng = doc.addModuleToRow(ModuleKind.DRM_CLNG,   0, 1, "CLNG·1").id
+            val bong = doc.addModuleToRow(ModuleKind.DRM_BONG,   0, 1, "BONG·2").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,      0, 1, "BUS↔B").id
+
+            val seq  = doc.addModuleToRow(ModuleKind.SEQ_8,      1, 0, "SEQ·8").id
+            val wobl = doc.addModuleToRow(ModuleKind.WOBL_LFO,   1, 0, "WOBL·1").id
+            val clk  = doc.addModuleToRow(ModuleKind.CLK_LOGIC,  1, 0, "CLK·D").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,      1, 0, "BUS↔A").id
+
+            wire(doc, seq,  1, clk,  0, 3)
+            wire(doc, seq,  0, busB, 0, 1) // Pitch -> B1
+            wire(doc, seq,  1, busB, 1, 2) // Gate  -> B2
+            wire(doc, clk,  0, busB, 2, 3) // /2    -> B3
+            wire(doc, clk,  1, busB, 3, 4) // /4    -> B4
+            wire(doc, wobl, 0, busB, 4, 6) // Chaos -> B5
+
+            wire(doc, busA, 4, form, 2, 6) // Wobble morphs vocal vowel A-E-I-O-U!
+            wire(doc, busA, 0, bell, 0, 1); wire(doc, busA, 2, bell, 1, 3)
+            wire(doc, busA, 0, chip, 0, 1); wire(doc, busA, 3, chip, 1, 4)
+            wire(doc, busA, 3, zap,  0, 2)
+            wire(doc, busA, 2, bong, 0, 0); wire(doc, busA, 1, bong, 1, 0)
+            wire(doc, busA, 3, clng, 0, 7)
+
+            wire(doc, dron, 0, outM, 0, 5); wire(doc, dron, 1, outM, 1, 5)
+            wire(doc, form, 0, rev,  0, 2); wire(doc, bell, 0, rev,  1, 6)
+            wire(doc, chip, 0, rev,  0, 1)
+            wire(doc, rev,  0, outM, 0, 5); wire(doc, rev,  1, outM, 1, 5)
+            wire(doc, zap,  0, outM, 0, 2); wire(doc, bong, 0, outM, 1, 0)
+            wire(doc, clng, 0, outM, 0, 7)
+
+            doc.macros[0].apply { name = "VOWEL";  value = 0.25f; bindings += MacroBinding(form, 1, 0.0f, 1.0f) }
+            doc.macros[1].apply { name = "DRONE";  value = 0.55f; bindings += MacroBinding(dron, 3, 0.08f, 0.95f) }
+            doc.macros[2].apply { name = "BELL FM";value = 0.58f; bindings += MacroBinding(bell, 2, 0.05f, 1.0f) }
+            doc.macros[3].apply { name = "ZAP SWP";value = 0.72f; bindings += MacroBinding(zap,  1, 0.05f, 0.95f) }
+            doc.macros[4].apply { name = "CLANG";  value = 0.62f; bindings += MacroBinding(clng, 1, 0.0f, 1.0f) }
+            doc.macros[5].apply { name = "SPACE";  value = 0.55f; bindings += MacroBinding(rev,  2, 0.0f, 0.90f) }
             return doc
         }
     }

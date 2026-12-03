@@ -762,6 +762,206 @@ private:
     ParamSmoother cutSm_, resSm_;
 };
 
+// ============================================================================
+// Wave 5 — 6 All-in-One Synth Voices (53..58) & 6 Esoteric Drum Voices (59..64)
+// ============================================================================
+
+// 53. PLUK·1 — Physical Plucked / Bowed String Voice
+class VoxPluck final : public Module {
+public:
+    explicit VoxPluck(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    static constexpr int MAX_STR = 4096;
+    std::vector<float> buf_;
+    int writeIdx_ = 0;
+    float dampLp_ = 0.0f;
+    float bodyIc1_ = 0.0f, bodyIc2_ = 0.0f;
+    float excEnv_ = 0.0f;
+    float ampEnv_ = 0.0f;
+    float accent_ = 1.0f;
+    uint32_t rng_ = 0x51A7F321u;
+    SchmittTrigger trig_;
+    ParamSmoother tuneSm_, dampSm_;
+};
+
+// 54. ACID·3 — Squelchy Acid Bassline Voice (Slide + 18dB Diode Ladder + Env)
+class VoxAcid3 final : public Module {
+public:
+    explicit VoxAcid3(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float phase_ = 0.0f;
+    float slidedPitch_ = 0.0f;
+    float filtEnv_ = 0.0f;
+    float ampEnv_ = 0.0f;
+    float accBoost_ = 0.0f;
+    float s_[4]{};
+    bool prevGate_ = false;
+    ParamSmoother cutSm_, resSm_;
+};
+
+// 55. BELL·2 — 2-Op Thru-Zero FM & West Coast Bell Voice
+class VoxBell2 final : public Module {
+public:
+    explicit VoxBell2(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float carPhase_ = 0.0f;
+    float modPhase_ = 0.0f;
+    float prevMod_ = 0.0f;
+    float idxEnv_ = 0.0f;
+    float ampEnv_ = 0.0f;
+    SchmittTrigger trig_;
+    ParamSmoother tuneSm_, idxSm_;
+};
+
+// 56. DRON·3 — Paraphonic 4-Osc Chord / Drone Swarm Voice
+class VoxDrone3 final : public Module {
+public:
+    explicit VoxDrone3(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float phases_[4]{};
+    float driftPhases_[4]{};
+    float lpL_ = 0.0f, lpR_ = 0.0f;
+    float gateEnv_ = 1.0f;
+    static constexpr int CHORUS_LEN = 1024;
+    float chorusL_[CHORUS_LEN]{};
+    float chorusR_[CHORUS_LEN]{};
+    int chorusIdx_ = 0;
+    float chorusPhase_ = 0.0f;
+    ParamSmoother tuneSm_, cutSm_;
+};
+
+// 57. FORM·1 — Vocal Formant & Phase-Distortion Voice
+class VoxFormant1 final : public Module {
+public:
+    explicit VoxFormant1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float phase_ = 0.0f;
+    float env_ = 0.0f;
+    float fIc1_[3]{}, fIc2_[3]{};
+    uint32_t rng_ = 0x7711A9B3u;
+    bool prevGate_ = false;
+    ParamSmoother tuneSm_, vowelSm_;
+};
+
+// 58. CHIP·4 — Lo-Fi Game-Chip & Hardware Fast-Arp Voice
+class VoxChip4 final : public Module {
+public:
+    explicit VoxChip4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float phase_ = 0.0f;
+    float vibPhase_ = 0.0f;
+    float arpPhase_ = 0.0f;
+    int arpStep_ = 0;
+    float env_ = 0.0f;
+    bool prevGate_ = false;
+    ParamSmoother tuneSm_;
+};
+
+// 59. POP·K — Vintage Compu-Box Woody Kick, Bongo & Clave (CR-78 inspired)
+class DrmPopKick final : public Module {
+public:
+    explicit DrmPopKick(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    SchmittTrigger kTrig_, bTrig_, cTrig_;
+    float kPhase_ = 0.0f, kEnv_ = 0.0f, kPitchEnv_ = 0.0f;
+    float bPhase_ = 0.0f, bEnv_ = 0.0f, bPitchEnv_ = 0.0f;
+    float cIc1_ = 0.0f, cIc2_ = 0.0f, cEnv_ = 0.0f;
+};
+
+// 60. MTL·78 — Vintage Compu-Box Metallic Hat, Tambourine & Guiro Scraper
+class DrmMetal78 final : public Module {
+public:
+    explicit DrmMetal78(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    SchmittTrigger hTrig_, tTrig_, gTrig_;
+    float oscPhases_[6]{};
+    float hEnv_ = 0.0f;
+    float tEnv_ = 0.0f, tDelay_ = 0.0f;
+    float gEnv_ = 0.0f, gScrapePhase_ = 0.0f;
+    float hpState_ = 0.0f, bpIc1_ = 0.0f, bpIc2_ = 0.0f;
+    float gIc1_ = 0.0f, gIc2_ = 0.0f;
+    uint32_t rng_ = 0xC781978u;
+};
+
+// 61. MINI·P — Pop-Box Lounge Percussion (BD / Brush Snare / Quijada / Brushed Cymbal)
+class DrmMiniPop final : public Module {
+public:
+    explicit DrmMiniPop(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    SchmittTrigger bdTrig_, sdTrig_, qujTrig_, cymTrig_;
+    float bdPhase_ = 0.0f, bdEnv_ = 0.0f;
+    float sdBodyPhase_ = 0.0f, sdEnv_ = 0.0f;
+    float qujPhase_ = 0.0f, qujVibPhase_ = 0.0f, qujEnv_ = 0.0f;
+    float cymEnv_ = 0.0f;
+    float bpIc1_ = 0.0f, bpIc2_ = 0.0f;
+    float ageLp_ = 0.0f;
+    uint32_t rng_ = 0x66196607u;
+};
+
+// 62. ZAP·1 — Disco Syndrum Analog Pitch-Sweep Drum
+class DrmZapSyndrum final : public Module {
+public:
+    explicit DrmZapSyndrum(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    SchmittTrigger trig_;
+    float phase_ = 0.0f;
+    float ampEnv_ = 0.0f;
+    float swpEnv_ = 0.0f;
+    float snapEnv_ = 0.0f;
+    float bouncePhase_ = 0.0f;
+    uint32_t rng_ = 0xD15C077u;
+};
+
+// 63. CLNG·1 — Industrial Metallic FM Clang & Anvil Perc
+class DrmClangFm final : public Module {
+public:
+    explicit DrmClangFm(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    SchmittTrigger trig_;
+    float ph_[3]{};
+    float env_ = 0.0f;
+    float snapEnv_ = 0.0f;
+    float bpIc1_ = 0.0f, bpIc2_ = 0.0f;
+    uint32_t rng_ = 0xC1A96001u;
+};
+
+// 64. BONG·2 — Dual West Coast Vactrol Bongo / Timbale
+class DrmVactrolBongo final : public Module {
+public:
+    explicit DrmVactrolBongo(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    SchmittTrigger trig_[2];
+    float carPh_[2]{};
+    float modPh_[2]{};
+    float env_[2]{};
+    float vact_[2]{};
+    float lp_[2]{};
+};
+
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);
 
 } // namespace patchcart

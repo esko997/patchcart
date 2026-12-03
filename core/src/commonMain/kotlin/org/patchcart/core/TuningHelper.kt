@@ -48,7 +48,14 @@ object TuningHelper {
             3 -> CENTER_NOTCH
             else -> emptyList()
         }
-        ModuleKind.ALIS_OSC -> if (paramIdx == 0) PITCH_4OCT_NOTCHES else emptyList()
+        ModuleKind.ALIS_OSC,
+        ModuleKind.VOX_PLUK, ModuleKind.VOX_ACID, ModuleKind.VOX_BELL,
+        ModuleKind.VOX_DRON, ModuleKind.VOX_FORM, ModuleKind.VOX_CHIP -> if (paramIdx == 0) PITCH_4OCT_NOTCHES else emptyList()
+        ModuleKind.DRM_ZAP -> when (paramIdx) {
+            0 -> PITCH_4OCT_NOTCHES
+            1 -> CENTER_NOTCH
+            else -> emptyList()
+        }
         ModuleKind.COMB_1 -> when (paramIdx) {
             0 -> PITCH_4OCT_NOTCHES
             1 -> CENTER_NOTCH
@@ -99,7 +106,9 @@ object TuningHelper {
             TuneAction("♪ TUNE → C4 (0V, A4=440 STD)", listOf(0 to 0.5000f, 3 to 0.5000f), "TUNED TO C4 (261.6 Hz · A4=440)"),
             TuneAction("♪ TUNE → A4 (440.0 Hz)", listOf(0 to 0.6875f, 3 to 0.5000f), "TUNED TO A4 (440.0 Hz)"),
         )
-        ModuleKind.ALIS_OSC, ModuleKind.COMB_1 -> listOf(
+        ModuleKind.ALIS_OSC, ModuleKind.COMB_1,
+        ModuleKind.VOX_PLUK, ModuleKind.VOX_ACID, ModuleKind.VOX_BELL,
+        ModuleKind.VOX_DRON, ModuleKind.VOX_FORM, ModuleKind.VOX_CHIP -> listOf(
             TuneAction("♪ TUNE → C4 (0V, A4=440 STD)", listOf(0 to 0.5000f), "TUNED TO C4 (261.6 Hz · A4=440)"),
             TuneAction("♪ TUNE → A4 (440.0 Hz)", listOf(0 to 0.6875f), "TUNED TO A4 (440.0 Hz)"),
         )
