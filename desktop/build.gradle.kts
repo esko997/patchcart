@@ -15,16 +15,9 @@ val nativeOut = layout.buildDirectory.dir("native")
 // runs cleanly on Bazzite, SteamOS, Ubuntu, Arch, etc. with zero glibc/GLIBCXX version mismatches!
 val konanDeps = File(System.getProperty("user.home"), ".konan/dependencies")
 val buildDesktopNative by tasks.registering(Exec::class) {
-    val cxxFiles = listOf(
-        dspDir.file("src/engine.cpp").asFile,
-        dspDir.file("src/modules.cpp").asFile,
-        dspDir.file("src/modules_ext.cpp").asFile,
-        dspDir.file("src/modules_v2.cpp").asFile,
-        dspDir.file("src/modules_v3.cpp").asFile,
-        dspDir.file("src/modules_v4.cpp").asFile,
-        dspDir.file("src/wav_recorder.cpp").asFile,
-        layout.projectDirectory.file("native/desktop_bridge.cpp").asFile,
-    )
+    val cxxFiles = dspDir.dir("src").asFile.listFiles { f -> f.isFile && f.extension == "cpp" }
+        ?.sortedBy { it.name }
+        .orEmpty() + listOf(layout.projectDirectory.file("native/desktop_bridge.cpp").asFile)
     val includeDirs = listOf(
         dspDir.dir("include").asFile,
         sdlInclude.asFile,
