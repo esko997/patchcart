@@ -10,4 +10,8 @@ local.properties
 *.apk
 *.aab
 *.wav
+*.AppImage
+*.bmp
+desktop/deps/
+dist/
 .DS_Store

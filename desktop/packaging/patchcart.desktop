@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PatchCart
+Comment=Pixel-Art Modular Synthesizer
+Exec=patchcart
+Icon=patchcart
+Categories=AudioVideo;Audio;Midi;Music;
+Terminal=false

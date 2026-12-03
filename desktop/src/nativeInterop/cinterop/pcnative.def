@@ -1,0 +1,4 @@
+headers = desktop_bridge.h
+headerFilter = desktop_bridge.h
+package = pcnative
+staticLibraries = libpatchcart_desktop.a
