@@ -2,6 +2,7 @@ package org.patchcart.core
 
 import kotlinx.serialization.Serializable
 import org.cartridgeui.Cart
+import kotlin.math.roundToInt
 
 @Serializable
 enum class ModuleCategory(val label: String) {
@@ -17,7 +18,7 @@ enum class ModuleCategory(val label: String) {
     CV("CV"),
 }
 
-/** All 85 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
+/** All 95 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
 @Serializable
 enum class ModuleKind(
     val nativeId: Int,
@@ -117,10 +118,21 @@ enum class ModuleKind(
     FX_GRAN1(81,    "GRAN·1", "Live Granular Looper",    ModuleCategory.FX,     122, 1, 5, 2, 6),
     VOX_RESO3(82,   "RESO·3", "Modal Physical Resonator",ModuleCategory.VOX,    122, 0, 4, 2, 6),
     MOD_CHAO1(83,   "CHAO·1", "3D Attractor Chaos Mod",  ModuleCategory.MOD,    112, 2, 3, 4, 4),
-    FX_TAPE3(84,    "TAPE·3", "Ensemble Chorus + Tape",  ModuleCategory.FX,     118, 5, 4, 2, 6);
+    FX_TAPE3(84,    "TAPE·3", "Ensemble Chorus + Tape",  ModuleCategory.FX,     118, 5, 4, 2, 6),
+    // Phase 2 + Wave 8 — Mixing Desk Rack Bridge (85) & Studio/Analog/Spectral Wave 8 (86..94)
+    PLAY_DSK4(85,   "DSK·4",  "4-Ch Mixing Desk Bridge", ModuleCategory.PLAY,   92,  6, 4, 4, 1),
+    ENV_FUNC4(86,   "FUNC·4", "4-Ch Function Computer",  ModuleCategory.ENV,    150, 2, 8, 7, 12),
+    ENV_MSEG1(87,   "MSEG·1", "6-Stage Bounce Envelope", ModuleCategory.ENV,    128, 2, 4, 3, 8),
+    MOD_VCA4(88,    "VCA·4",  "Quad Cascading VCA Mix",  ModuleCategory.MOD,    116, 4, 8, 4, 5),
+    FX_DYN2(89,     "DYN·2",  "Sidechain Bus Comp + DJ", ModuleCategory.FX,     128, 3, 4, 2, 8),
+    OSC_WAVE1(90,   "WAVE·1", "8-Bank Morph Wavetable",  ModuleCategory.OSC,    118, 0, 4, 2, 5),
+    OSC_HARM8(91,   "HARM·8", "8-Harmonic Drawbar Osc",  ModuleCategory.OSC,    144, 0, 3, 2, 12),
+    FX_VOC8(92,     "VOC·8",  "8-Band Analog Vocoder",   ModuleCategory.FX,     130, 6, 3, 2, 5),
+    FX_DRIV1(93,    "DRIV·1", "Analog Tube/Fuzz Drive",  ModuleCategory.FX,     110, 7, 3, 2, 5),
+    FX_FLNG1(94,    "FLNG·1", "TZ Flanger & Barberpole", ModuleCategory.FX,     122, 5, 4, 2, 6);
 
     fun accentColor(): Int = when (this) {
-        OUT_MASTER, SW_MULT, JOY_AXIS -> Cart.GOLD
+        OUT_MASTER, SW_MULT, JOY_AXIS, PLAY_DSK4 -> Cart.GOLD
         REC_WAV, MIC_ENV, VCF_SK20 -> Cart.ERROR
         A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3, CV_SH2, CV_ALU8 -> Cart.BONE
         else -> Cart.lane(accentLane)
@@ -179,6 +191,111 @@ data class MacroKnob(
     val bindings: MutableList<MacroBinding> = mutableListOf(),
 )
 
+/** Single channel strip on the dedicated 16-channel Mixing Desk (purely additive alongside in-rack mixers). */
+@Serializable
+data class DeskChannel(
+    var gain: Float = 0.75f,
+    var pan: Float = 0.50f,
+    var mute: Boolean = false,
+    var solo: Boolean = false,
+    var eqLow: Float = 0.50f,
+    var eqMid: Float = 0.50f,
+    var eqHigh: Float = 0.50f,
+    var comp: Float = 0.0f,
+    var sendA: Float = 0.0f,
+    var sendB: Float = 0.0f,
+    var stereoLink: Boolean = false,
+) {
+    fun paramValue(p: Int): Float = when (p) {
+        0 -> gain
+        1 -> pan
+        2 -> if (mute) 1f else 0f
+        3 -> if (solo) 1f else 0f
+        4 -> eqLow
+        5 -> eqMid
+        6 -> eqHigh
+        7 -> comp
+        8 -> sendA
+        9 -> sendB
+        10 -> if (stereoLink) 1f else 0f
+        else -> 0f
+    }
+
+    fun setParamValue(p: Int, v: Float) {
+        val c = v.coerceIn(0f, 1f)
+        when (p) {
+            0 -> gain = c
+            1 -> pan = c
+            2 -> mute = c >= 0.5f
+            3 -> solo = c >= 0.5f
+            4 -> eqLow = c
+            5 -> eqMid = c
+            6 -> eqHigh = c
+            7 -> comp = c
+            8 -> sendA = c
+            9 -> sendB = c
+            10 -> stereoLink = c >= 0.5f
+        }
+    }
+
+    companion object {
+        fun defaultParamValue(p: Int): Float = when (p) {
+            0 -> 0.75f
+            1, 4, 5, 6 -> 0.50f
+            else -> 0.0f
+        }
+    }
+}
+
+/** Dedicated 16-channel Mixing Desk + Master Bus + 24-bit WAV recorder state saved per patch. */
+@Serializable
+data class DeskState(
+    var visibleChannels: Int = 8,
+    val channels: MutableList<DeskChannel> = MutableList(16) { DeskChannel() },
+    var masterGain: Float = 0.78f,
+    var masterComp: Float = 0.18f,
+    var auxRetA: Float = 0.75f,
+    var auxRetB: Float = 0.75f,
+    var recArm: Boolean = false,
+    var recSaveCounter: Int = 0,
+) {
+    fun ensureSize() {
+        while (channels.size < 16) channels += DeskChannel()
+        visibleChannels = visibleChannels.coerceIn(4, 16)
+    }
+
+    fun masterParamValue(p: Int): Float = when (p) {
+        0 -> masterGain
+        1 -> masterComp
+        2 -> auxRetA
+        3 -> auxRetB
+        4 -> if (recArm) 1f else 0f
+        5 -> recSaveCounter.toFloat()
+        else -> 0f
+    }
+
+    fun setMasterParamValue(p: Int, v: Float) {
+        val c = v.coerceIn(0f, 1f)
+        when (p) {
+            0 -> masterGain = c
+            1 -> masterComp = c
+            2 -> auxRetA = c
+            3 -> auxRetB = c
+            4 -> recArm = c >= 0.5f
+            5 -> recSaveCounter = v.roundToInt()
+        }
+    }
+
+    companion object {
+        fun defaultMasterParamValue(p: Int): Float = when (p) {
+            0 -> 0.78f
+            1 -> 0.18f
+            2, 3 -> 0.75f
+            else -> 0.0f
+        }
+    }
+}
+
 @Serializable
 data class PatchDocument(
     var name: String = "ACID DRIFT",
@@ -188,6 +305,7 @@ data class PatchDocument(
     var nextModuleId: Int = 1,
     var nextCableId: Int = 1,
     val macros: MutableList<MacroKnob> = defaultMacros(),
+    val desk: DeskState = DeskState(),
 ) {
     /** Non-serialized scratch module used solely to render authentic 1:1 faceplates in +MOD / MODULE_GUIDE. */
     @kotlinx.serialization.Transient
@@ -458,6 +576,16 @@ data class PatchDocument(
         ModuleKind.VOX_RESO3   -> mutableListOf(0.50f, 0.25f, 0.65f, 0.68f, 0.35f, 0.0f)
         ModuleKind.MOD_CHAO1   -> mutableListOf(0.38f, 0.55f, 0.80f, 0.0f)
         ModuleKind.FX_TAPE3    -> mutableListOf(0.36f, 0.58f, 0.28f, 0.42f, 0.55f, 1.0f)
+        ModuleKind.PLAY_DSK4   -> mutableListOf(0.0f)
+        ModuleKind.ENV_FUNC4   -> mutableListOf(0.14f, 0.42f, 0.72f, 1.0f, 0.06f, 0.50f, 0.75f, 0.0f, 0.85f, 0.50f, 0.50f, 0.85f)
+        ModuleKind.ENV_MSEG1   -> mutableListOf(0.0f, 0.12f, 0.08f, 0.42f, 0.55f, 0.35f, 0.0f, 0.65f)
+        ModuleKind.MOD_VCA4    -> mutableListOf(0.80f, 0.80f, 0.80f, 0.80f, 0.50f)
+        ModuleKind.FX_DYN2     -> mutableListOf(0.45f, 0.55f, 0.35f, 0.35f, 0.50f, 0.0f, 0.0f, 0.0f)
+        ModuleKind.OSC_WAVE1   -> mutableListOf(0.50f, 0.35f, 0.15f, 0.30f, 0.0f)
+        ModuleKind.OSC_HARM8   -> mutableListOf(0.50f, 0.50f, 0.50f, 0.08f, 1.0f, 0.60f, 0.45f, 0.30f, 0.25f, 0.18f, 0.12f, 0.10f)
+        ModuleKind.FX_VOC8     -> mutableListOf(0.50f, 0.30f, 0.35f, 0.60f, 1.00f)
+        ModuleKind.FX_DRIV1    -> mutableListOf(0.48f, 0.50f, 0.50f, 0.85f, 1.0f)
+        ModuleKind.FX_FLNG1    -> mutableListOf(0.30f, 0.65f, 0.35f, 0.72f, 0.55f, 0.0f)
     }
 
     companion object {
@@ -472,6 +600,8 @@ data class PatchDocument(
 
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
             "STUDIO STARTER (UNPATCHED)" to ::studioStarterUnpatchedPatch,
+            "STUDIO DESK JAM" to ::studioDeskJamPatch,
+            "HARMONIC VOCODER LAB" to ::harmonicVocoderLabPatch,
             "ACID DRIFT" to ::defaultFenixPatch,
             "SHIMMER RAIN LAB" to ::shimmerRainLabPatch,
             "ANALOG BIT ENGINE" to ::analogBitEnginePatch,
@@ -1322,6 +1452,161 @@ data class PatchDocument(
             doc.macros[3].apply { name = "COMB TM"; value = 0.42f; bindings += MacroBinding(rain, 0, 0.05f, 0.90f) }
             doc.macros[4].apply { name = "CHAOS";   value = 0.55f; bindings += MacroBinding(chao, 1, 0.0f, 1.0f) }
             doc.macros[5].apply { name = "TEMPO";   value = 0.45f; bindings += MacroBinding(grid, 17, 0.12f, 0.88f) }
+            return doc
+        }
+
+        /** Wave 8 + Mixing Desk Preset A: Studio Desk Jam (DSK·4 CH1-4 + AUX A->RAIN·8 + AUX B->CLUD·1 + FUNC·4 + WAVE·1 + DYN·2). */
+        fun studioDeskJamPatch(): PatchDocument {
+            val doc = PatchDocument(name = "STUDIO DESK JAM")
+            doc.cases += RackCase(0, "SKIFF A · VOICES+DESK", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · AUX FX+MOD", mutableListOf(RackRow()))
+
+            // Row 0: WAVE·1 -> VCA·4, ACID·3, POP·K, DSK·4 (CH 1-4)
+            val wave = doc.addModuleToRow(ModuleKind.OSC_WAVE1, 0, 0, "WAVE·1").id
+            val vcf  = doc.addModuleToRow(ModuleKind.VCF_SEM,   0, 0, "SEM·12").id
+            val vca4 = doc.addModuleToRow(ModuleKind.MOD_VCA4,  0, 0, "VCA·4").id
+            val acid = doc.addModuleToRow(ModuleKind.VOX_ACID,  0, 0, "ACID·3").id
+            val popk = doc.addModuleToRow(ModuleKind.DRM_POPK,  0, 0, "POP·K").id
+            val dsk1 = doc.addModuleToRow(ModuleKind.PLAY_DSK4, 0, 0, "DSK 1-4").id
+
+            // Row 1: GRID·8 + DUAL·8 + FUNC·4 + DYN·2 (sidechain!) + BUS
+            val grid = doc.addModuleToRow(ModuleKind.SEQ_GRID8, 0, 1, "GRID·8").id
+            val dual = doc.addModuleToRow(ModuleKind.SEQ_DUAL8, 0, 1, "DUAL·8").id
+            val func = doc.addModuleToRow(ModuleKind.ENV_FUNC4, 0, 1, "FUNC·4").id
+            val dyn  = doc.addModuleToRow(ModuleKind.FX_DYN2,   0, 1, "DYN·2").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,     0, 1, "BUS↔B").id
+
+            // Skiff B: Shared Console Aux FX Rack (DSK·4 AUX -> RAIN·8 + CLUD·1 -> DSK·4 AUX RET!)
+            val dskX = doc.addModuleToRow(ModuleKind.PLAY_DSK4, 1, 0, "DSK AUX").id
+            val rain = doc.addModuleToRow(ModuleKind.FX_RAIN8,  1, 0, "RAIN·8").id
+            val clud = doc.addModuleToRow(ModuleKind.FX_CLUD1,  1, 0, "CLUD·1").id
+            val driv = doc.addModuleToRow(ModuleKind.FX_DRIV1,  1, 0, "DRIV·1").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,     1, 0, "BUS↔A").id
+
+            doc.setParam(dsk1, 0, 0.0f) // CH 1-4
+            doc.setParam(dskX, 0, 4.0f) // AUX RET bank!
+            doc.setParam(wave, 4, 2.0f) // GLASS FM wavetable
+            doc.setParam(driv, 4, 1.0f) // TUBE warmth
+            doc.setParam(driv, 3, 0.45f)
+
+            // Configure 8-strip Desk mix with tasteful Aux A (delay) & Aux B (shimmer cloud) sends!
+            doc.desk.visibleChannels = 8
+            doc.desk.channels[0].apply { gain = 0.78f; pan = 0.38f; sendA = 0.42f; sendB = 0.35f; comp = 0.25f }
+            doc.desk.channels[1].apply { gain = 0.74f; pan = 0.62f; sendA = 0.28f; sendB = 0.18f; eqHigh = 0.60f }
+            doc.desk.channels[2].apply { gain = 0.84f; pan = 0.50f; eqLow = 0.62f; comp = 0.45f }
+            doc.desk.channels[3].apply { gain = 0.72f; pan = 0.50f; sendB = 0.40f }
+
+            // Clock & triggers
+            wire(doc, grid, 0, popk, 0, 3) // Kick
+            wire(doc, grid, 1, popk, 1, 2) // Bongo
+            wire(doc, grid, 2, dual, 0, 3) // DUAL·8 step clock
+            wire(doc, grid, 3, func, 5, 2) // FUNC·4 Ch4 envelope trigger
+
+            // WAVE·1 -> SEM·12 -> VCA·4 -> DYN·2 (sidechained by Kick!) -> Desk CH1
+            wire(doc, dual, 0, wave, 0, 1)
+            wire(doc, func, 0, wave, 1, 2) // FUNC·4 Ch1 cycling LFO morphs wavetable!
+            wire(doc, wave, 0, vcf,  0, 0)
+            wire(doc, func, 4, vcf,  1, 4) // FUNC·4 SUM modulates SEM cutoff
+            wire(doc, vcf,  0, vca4, 0, 0)
+            wire(doc, func, 1, vca4, 1, 2) // FUNC·4 Ch4 shapes VCA·4 Ch1
+            wire(doc, vca4, 0, dyn,  0, 0)
+            wire(doc, popk, 1, dyn,  2, 3) // Kick ducks WAVE·1 via DYN·2 Sidechain!
+            wire(doc, dyn,  0, dsk1, 0, 0) // -> Desk CH 1
+
+            // ACID·3 -> Desk CH 2
+            wire(doc, dual, 0, acid, 0, 1)
+            wire(doc, dual, 2, acid, 1, 2)
+            wire(doc, dual, 3, acid, 2, 3)
+            wire(doc, acid, 0, dsk1, 1, 4) // -> Desk CH 2
+
+            // POP·K -> Desk CH 3 & BUS->DRIV·1 -> Desk CH 4
+            wire(doc, popk, 0, dsk1, 2, 3) // -> Desk CH 3
+            wire(doc, popk, 2, busA, 0, 7)
+            wire(doc, busB, 0, driv, 0, 7)
+            wire(doc, driv, 0, busB, 1, 7)
+            wire(doc, busA, 1, dsk1, 3, 7) // -> Desk CH 4 (Tube-driven Perc!)
+
+            // Shared Console Aux Sends A & B -> RAIN·8 & CLUD·1 -> Back into DSK AUX Returns!
+            wire(doc, dskX, 0, rain, 0, 5); wire(doc, dskX, 1, rain, 1, 5)
+            wire(doc, rain, 0, dskX, 0, 5); wire(doc, rain, 1, dskX, 1, 5)
+            wire(doc, dskX, 2, clud, 0, 6); wire(doc, dskX, 3, clud, 1, 6)
+            wire(doc, clud, 0, dskX, 2, 6); wire(doc, clud, 1, dskX, 3, 6)
+
+            doc.macros[0].apply { name = "WAVE MRP"; value = 0.35f; bindings += MacroBinding(wave, 1, 0.0f, 1.0f) }
+            doc.macros[1].apply { name = "DJ SWEEP"; value = 0.50f; bindings += MacroBinding(dyn,  4, 0.05f, 0.95f) }
+            doc.macros[2].apply { name = "ACID CUT"; value = 0.32f; bindings += MacroBinding(acid, 1, 0.08f, 0.92f) }
+            doc.macros[3].apply { name = "FUNC FAL"; value = 0.50f; bindings += MacroBinding(func, 5, 0.05f, 0.95f) }
+            doc.macros[4].apply { name = "TUBE DRV"; value = 0.48f; bindings += MacroBinding(driv, 0, 0.0f, 1.0f) }
+            doc.macros[5].apply { name = "TEMPO";    value = 0.45f; bindings += MacroBinding(grid, 17, 0.12f, 0.88f) }
+            return doc
+        }
+
+        /** Wave 8 Preset B: Harmonic Vocoder Lab (HARM·8 + VOC·8 + MSEG·1 Bounce + DRIV·1 + FLNG·1 + VCA·4). */
+        fun harmonicVocoderLabPatch(): PatchDocument {
+            val doc = PatchDocument(name = "HARMONIC VOCODER LAB")
+            doc.cases += RackCase(0, "SKIFF A · HARM+VOC", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · MOD+CLOCK", mutableListOf(RackRow()))
+
+            // Row 0: HARM·8 + MINI·P (modulator!) -> VOC·8 -> FLNG·1 -> OUT·M
+            val harm = doc.addModuleToRow(ModuleKind.OSC_HARM8,  0, 0, "HARM·8").id
+            val minp = doc.addModuleToRow(ModuleKind.DRM_MINIP,  0, 0, "MINI·P").id
+            val voc  = doc.addModuleToRow(ModuleKind.FX_VOC8,    0, 0, "VOC·8").id
+            val flng = doc.addModuleToRow(ModuleKind.FX_FLNG1,   0, 0, "FLNG·1").id
+            val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0, "OUT·M").id
+
+            // Row 1: WAVE·1 -> DRIV·1 -> VCA·4 + MSEG·1 (Bounce!) + BUS
+            val wave = doc.addModuleToRow(ModuleKind.OSC_WAVE1,  0, 1, "WAVE·1").id
+            val driv = doc.addModuleToRow(ModuleKind.FX_DRIV1,   0, 1, "DRIV·1").id
+            val vca4 = doc.addModuleToRow(ModuleKind.MOD_VCA4,   0, 1, "VCA·4").id
+            val mseg = doc.addModuleToRow(ModuleKind.ENV_MSEG1,  0, 1, "MSEG·1").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,      0, 1, "BUS↔B").id
+
+            // Skiff B: POLY·6 + PROG·4 + FUNC·4 + BUS
+            val poly = doc.addModuleToRow(ModuleKind.CLK_POLY6,  1, 0, "POLY·6").id
+            val prog = doc.addModuleToRow(ModuleKind.CV_PROG4,   1, 0, "PROG·4").id
+            val func = doc.addModuleToRow(ModuleKind.ENV_FUNC4,  1, 0, "FUNC·4").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,      1, 0, "BUS↔A").id
+
+            doc.setParam(mseg, 6, 2.0f) // Bouncing-Ball envelope mode!
+            doc.setParam(flng, 5, 2.0f) // Barberpole Endless Rising Phaser!
+            doc.setParam(wave, 4, 4.0f) // BRASS table
+
+            // Clock & chord progression on Skiff B
+            wire(doc, poly, 0, prog, 0, 3)
+            wire(doc, prog, 0, busB, 0, 1) // Root -> B1
+            wire(doc, prog, 2, busB, 1, 1) // 5th -> B2
+            wire(doc, poly, 0, busB, 2, 3) // 1x clk -> B3
+            wire(doc, poly, 1, busB, 3, 2) // /2 trig -> B4
+            wire(doc, poly, 3, busB, 4, 4) // /3 trig -> B5
+            wire(doc, func, 0, busB, 5, 6) // FUNC·4 cycling mod -> B6
+
+            // Carrier (HARM·8) + Modulator (MINI·P rhythm) -> VOC·8 -> FLNG·1
+            wire(doc, busA, 0, harm, 0, 1)
+            wire(doc, busA, 5, harm, 1, 6) // FUNC·4 sweeps spectral tilt!
+            wire(doc, busA, 2, minp, 0, 3)
+            wire(doc, busA, 3, minp, 1, 2)
+            wire(doc, busA, 4, minp, 2, 4)
+            wire(doc, minp, 0, voc,  0, 3) // Rhythmic modulator
+            wire(doc, harm, 0, voc,  1, 0) // Rich 8-harmonic carrier!
+            wire(doc, voc,  0, flng, 0, 6); wire(doc, voc, 1, flng, 1, 6)
+
+            // Secondary bouncing-ball lead: WAVE·1 -> DRIV·1 -> VCA·4 (shaped by MSEG·1 BOUNCE!)
+            wire(doc, busA, 1, wave, 0, 1)
+            wire(doc, busA, 3, mseg, 0, 2) // Triggers bouncing ball!
+            wire(doc, wave, 0, driv, 0, 7)
+            wire(doc, driv, 0, vca4, 0, 7)
+            wire(doc, mseg, 0, vca4, 1, 2)
+
+            // Sum to OUT·M
+            wire(doc, flng, 0, outM, 0, 5); wire(doc, flng, 1, outM, 1, 5)
+            wire(doc, vca4, 0, outM, 0, 4); wire(doc, vca4, 0, outM, 1, 4)
+
+            doc.macros[0].apply { name = "VOC SHFT"; value = 0.50f; bindings += MacroBinding(voc,  0, 0.05f, 0.95f) }
+            doc.macros[1].apply { name = "HARM TLT"; value = 0.50f; bindings += MacroBinding(harm, 1, 0.0f, 1.0f) }
+            doc.macros[2].apply { name = "BOUNC DC"; value = 0.42f; bindings += MacroBinding(mseg, 3, 0.08f, 0.85f) }
+            doc.macros[3].apply { name = "BARB RT";  value = 0.30f; bindings += MacroBinding(flng, 0, 0.05f, 0.85f) }
+            doc.macros[4].apply { name = "DRIVE";    value = 0.48f; bindings += MacroBinding(driv, 0, 0.0f, 1.0f) }
+            doc.macros[5].apply { name = "TEMPO";    value = 0.45f; bindings += MacroBinding(poly, 0, 0.12f, 0.88f) }
             return doc
         }
     }

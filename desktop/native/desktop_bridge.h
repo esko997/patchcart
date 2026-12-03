@@ -20,6 +20,8 @@ void pc_clear_patch(void);
 int  pc_add_module(int type_ord, int req_id);
 void pc_remove_module(int mod_id);
 void pc_set_param(int mod_id, int param_idx, float value);
+void pc_set_desk_channel_param(int ch, int param_idx, float value);
+void pc_set_desk_master_param(int param_idx, float value);
 int  pc_add_cable(int fm, int fp, int tm, int tp, int req_id);
 void pc_remove_cable(int cable_id);
 void pc_commit(void);

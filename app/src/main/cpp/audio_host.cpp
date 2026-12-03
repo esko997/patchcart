@@ -272,6 +272,14 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetParam(JNIEn
     getHost().engine.setParam(modId, paramIdx, value);
 }
 
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetDeskChannelParam(JNIEnv*, jobject, jint ch, jint paramIdx, jfloat value) {
+    getHost().engine.setDeskChannelParam(ch, paramIdx, value);
+}
+
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetDeskMasterParam(JNIEnv*, jobject, jint paramIdx, jfloat value) {
+    getHost().engine.setDeskMasterParam(paramIdx, value);
+}
+
 JNIEXPORT jint JNICALL Java_org_patchcart_android_NativeDsp_nativeAddCable(JNIEnv*, jobject, jint fm, jint fp, jint tm, jint tp, jint reqId) {
     return getHost().engine.addCable(fm, fp, tm, tp, reqId);
 }
@@ -313,13 +321,14 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeReadDiagnostic
 // [68..131] crtA[64]
 // [132..195] crtB[64]
 // [196..201] busPeak[6]
-// [202 + m*37]: modId, inPeak[16], outPeak[16], aux[4]
+// [202..217] deskPeak[16], [218] deskMasterPeakL, [219] deskMasterPeakR
+// [220 + m*37]: modId, inPeak[16], outPeak[16], aux[4]
 JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeReadTelemetry(JNIEnv* env, jobject, jfloatArray outArr) {
     const auto tel = getHost().engine.readTelemetry();
     const jsize len = env->GetArrayLength(outArr);
-    if (len < 202) return;
+    if (len < 220) return;
 
-    jfloat header[202];
+    jfloat header[220];
     header[0] = tel.masterPeakL;
     header[1] = tel.masterPeakR;
     header[2] = tel.cpuLoadPct;
@@ -328,9 +337,12 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeReadTelemetry(
     for (int i = 0; i < 64; ++i) header[68 + i]  = tel.crtA[i];
     for (int i = 0; i < 64; ++i) header[132 + i] = tel.crtB[i];
     for (int i = 0; i < 6; ++i)  header[196 + i] = tel.busPeak[i];
-    env->SetFloatArrayRegion(outArr, 0, 202, header);
+    for (int i = 0; i < 16; ++i) header[202 + i] = tel.deskPeak[i];
+    header[218] = tel.deskMasterPeakL;
+    header[219] = tel.deskMasterPeakR;
+    env->SetFloatArrayRegion(outArr, 0, 220, header);
 
-    int off = 202;
+    int off = 220;
     for (int m = 0; m < tel.moduleCount && off + 37 <= len; ++m) {
         const auto& mt = tel.modules[m];
         jfloat rec[37];

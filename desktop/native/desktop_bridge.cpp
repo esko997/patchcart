@@ -170,6 +170,14 @@ void pc_set_param(int mod_id, int param_idx, float value) {
     if (g_engine) g_engine->setParam(mod_id, param_idx, value);
 }
 
+void pc_set_desk_channel_param(int ch, int param_idx, float value) {
+    if (g_engine) g_engine->setDeskChannelParam(ch, param_idx, value);
+}
+
+void pc_set_desk_master_param(int param_idx, float value) {
+    if (g_engine) g_engine->setDeskMasterParam(param_idx, value);
+}
+
 int pc_add_cable(int fm, int fp, int tm, int tp, int req_id) {
     if (!g_engine) return -1;
     return g_engine->addCable(fm, fp, tm, tp, req_id);
@@ -184,20 +192,23 @@ void pc_commit(void) {
 }
 
 void pc_read_telemetry(float* out_buf, int max_floats) {
-    if (!out_buf || max_floats < 202 || !g_engine) return;
+    if (!out_buf || max_floats < 220 || !g_engine) return;
     const patchcart::EngineTelemetry t = g_engine->readTelemetry();
 
     out_buf[0] = t.masterPeakL;
     out_buf[1] = t.masterPeakR;
     out_buf[2] = g_cpuLoadPct.load(std::memory_order_relaxed);
-    const int maxMods = std::min(static_cast<int>(t.moduleCount), (max_floats - 202) / 37);
+    const int maxMods = std::min(static_cast<int>(t.moduleCount), (max_floats - 220) / 37);
     out_buf[3] = static_cast<float>(maxMods);
     for (int i = 0; i < 64; ++i) out_buf[4 + i] = t.scope[i];
     for (int i = 0; i < 64; ++i) out_buf[68 + i] = t.crtA[i];
     for (int i = 0; i < 64; ++i) out_buf[132 + i] = t.crtB[i];
     for (int i = 0; i < 6; ++i) out_buf[196 + i] = t.busPeak[i];
+    for (int i = 0; i < 16; ++i) out_buf[202 + i] = t.deskPeak[i];
+    out_buf[218] = t.deskMasterPeakL;
+    out_buf[219] = t.deskMasterPeakR;
 
-    int off = 202;
+    int off = 220;
     for (int m = 0; m < maxMods; ++m) {
         const auto& mt = t.modules[m];
         out_buf[off] = static_cast<float>(mt.moduleId);

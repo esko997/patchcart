@@ -43,6 +43,7 @@ class RackPainter(val session: RackSession) {
         when (vp.mode) {
             ViewportMode.OVERVIEW -> drawOverview(px, vp)
             ViewportMode.PERFORM -> drawPerformDeck(px, vp, nowMs)
+            ViewportMode.DESK -> drawDeskView(px, vp, nowMs)
             ViewportMode.RACK -> if (case != null) drawRackCase(px, vp, case, nowMs)
         }
 
@@ -119,6 +120,7 @@ class RackPainter(val session: RackSession) {
         hdrChip("INFO", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
         hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
         hdrChip("MUTE", TargetId.HDR_MUTE, session.masterMuted, Cart.ERROR)
+        hdrChip("DESK", TargetId.HDR_DESK, vp.mode == ViewportMode.DESK, Cart.GOLD)
         hdrChip("MACR", TargetId.HDR_PERF, vp.mode == ViewportMode.PERFORM, Cart.lane(2))
         hdrChip("EDIT", TargetId.HDR_EDIT, session.menuKind == MenuKind.MODULE_EDIT, Cart.lane(3))
         hdrChip("PATCH", TargetId.HDR_PATCH, session.menuKind == MenuKind.PATCHES, Cart.lane(1))
@@ -269,7 +271,13 @@ class RackPainter(val session: RackSession) {
             vp.hits.add(tid, TargetId.KIND_DIAL, cx - dialR - 6, dialCy - dialR - 6, (dialR + 6) * 2 + 1, (dialR + 6) * 2 + 16, cx, dialCy)
 
             val btnY = macTop + macH - 16
-            if (mk.bindings.isNotEmpty() && slotW >= 54) {
+            if (mk.bindings.isNotEmpty() && slotW >= 62) {
+                val inv = mk.bindings.first().min > mk.bindings.first().max
+                val bw = (slotW - 12) / 3
+                drawBtn(px, vp, TargetId.MOD_MACRO_BIND, i, cx - bw - bw / 2 - 2, btnY, bw, 12, "BND", session.macroLearnIdx == i, Cart.GOLD)
+                drawBtn(px, vp, TargetId.MOD_MACRO_BIND, 20 + i, cx - bw / 2, btnY, bw, 12, "INV", inv, Cart.lane(2))
+                drawBtn(px, vp, TargetId.MOD_MACRO_BIND, 10 + i, cx + bw / 2 + 2, btnY, bw, 12, "CLR", false, Cart.ERROR)
+            } else if (mk.bindings.isNotEmpty() && slotW >= 54) {
                 val bw = (slotW - 10) / 2
                 drawBtn(px, vp, TargetId.MOD_MACRO_BIND, i, cx - bw - 1, btnY, bw, 12, "BND", session.macroLearnIdx == i, Cart.GOLD)
                 drawBtn(px, vp, TargetId.MOD_MACRO_BIND, 10 + i, cx + 1, btnY, bw, 12, "CLR", false, Cart.ERROR)
@@ -673,11 +681,31 @@ class RackPainter(val session: RackSession) {
                     tx = mx + 6
                     y += 14
                 }
-                val on = ci == session.menuCategory
+                val on = session.menuSearchQuery.isBlank() && ci == session.menuCategory
                 px.rect(tx, y, tw, 12, if (on) Cart.GOLD else Cart.DEEP)
                 px.text(cat.label, tx + 3, y + 3, if (on) Cart.ON_ACCENT else Cart.BONE)
                 vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_CAT, ci), TargetId.KIND_BTN, tx, y, tw, 13)
                 tx += tw + 2
+            }
+            y += 14
+
+            // Quick Search & Tag Filter bar (type on keyboard OR tap quick tags!)
+            var sx = mx + 6
+            val qTxt = if (session.menuSearchQuery.isBlank()) "FIND: TYPE…" else "FIND: ${session.menuSearchQuery}_"
+            val qw = (px.textWidth(qTxt) + 8).coerceIn(72, 130)
+            px.frame(sx, y, qw, 12, Cart.INK, if (session.menuSearchQuery.isNotBlank()) Cart.GOLD else Cart.SLATE)
+            px.text(qTxt, sx + 4, y + 2, if (session.menuSearchQuery.isNotBlank()) Cart.GOLD else Cart.FOG)
+            sx += qw + 4
+            for ((ti, tag) in RackSession.SEARCH_TAGS.withIndex()) {
+                val lbl = if (tag.isEmpty()) "ALL" else tag
+                val tw = px.textWidth(lbl) + 6
+                if (sx + tw > mx + mw - 6) break
+                val active = (tag.isEmpty() && session.menuSearchQuery.isBlank()) ||
+                    (tag.isNotEmpty() && session.menuSearchQuery.equals(tag, ignoreCase = true))
+                px.rect(sx, y, tw, 12, if (active) Cart.lane(6) else Cart.DEEP)
+                px.text(lbl, sx + 3, y + 2, if (active) Cart.ON_ACCENT else Cart.FOG)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_SEARCH_TAG, ti), TargetId.KIND_BTN, sx, y, tw, 12)
+                sx += tw + 2
             }
             y += 15
 
@@ -791,25 +819,36 @@ class RackPainter(val session: RackSession) {
         } else if (session.menuKind == MenuKind.MODULE_GUIDE) {
             drawModuleGuideModal(px, vp, mx, my, mw, mh, y)
         } else if (session.menuKind == MenuKind.PATCHES) {
-            val rows = mutableListOf<Pair<String, Int>>()
-            rows += ("+ NEW BLANK PATCH" to Cart.GOLD)
-            for ((name, _) in PatchDocument.FACTORY_PRESETS) rows += ("PRESET · $name" to Cart.lane(0))
+            val named = session.storage.listNamedPatches()
+            val draftHint = if (session.patchNameDraft.isBlank()) "+ SAVE NAMED PATCH (TYPE NAME)" else "+ SAVE AS: \"${session.patchNameDraft}_\""
+            val rows = mutableListOf<Triple<String, Int, Int>>() // (label, color, namedIdxOrNeg1)
+            rows += Triple("+ NEW BLANK PATCH", Cart.GOLD, -1)
+            rows += Triple(draftHint, Cart.lane(6), -1)
+            for ((ni, nm) in named.withIndex()) rows += Triple("USER · $nm", Cart.GOLD, ni)
+            for ((name, _) in PatchDocument.FACTORY_PRESETS) rows += Triple("PRESET · $name", Cart.lane(0), -1)
             for (s in 0 until 4) {
                 val tag = if (session.storage.slotExists(s)) "SAVED" else "EMPTY"
-                rows += ("LOAD SLOT ${s + 1} ($tag)" to Cart.lane(1))
+                rows += Triple("LOAD SLOT ${s + 1} ($tag)", Cart.lane(1), -1)
             }
             for (s in 0 until 4) {
-                rows += ("SAVE TO SLOT ${s + 1}" to Cart.GOLD)
+                rows += Triple("SAVE TO SLOT ${s + 1}", Cart.GOLD, -1)
             }
             val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
             val start = (session.menuCursor - visible / 2).coerceIn(0, (rows.size - visible).coerceAtLeast(0))
             for (idx in start until minOf(rows.size, start + visible)) {
-                val (lbl, col) = rows[idx]
+                val (lbl, col, namedIdx) = rows[idx]
                 val sel = idx == session.menuCursor
-                px.rect(mx + 6, y, mw - 12, 13, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 5, y - 1, mw - 10, 15, Cart.GOLD)
+                val rowW = if (namedIdx >= 0) mw - 30 else mw - 12
+                px.rect(mx + 6, y, rowW, 13, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 5, y - 1, rowW + 2, 15, Cart.GOLD)
                 px.text(lbl, mx + 12, y + 3, if (sel) Cart.WHITE else col)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, mw - 12, 13)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, rowW, 13)
+                if (namedIdx >= 0) {
+                    val dx = mx + mw - 22
+                    px.rect(dx, y, 16, 13, Cart.DEEP)
+                    px.textCenter("×", dx + 8, y + 3, Cart.ERROR)
+                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_NAMED_DEL, namedIdx), TargetId.KIND_BTN, dx, y, 16, 13)
+                }
                 y += 14
             }
         } else if (session.menuKind == MenuKind.MODULE_EDIT) {
@@ -855,7 +894,7 @@ class RackPainter(val session: RackSession) {
                 "A / B"      to "Plug/toggle · B: cancel/unplug/gate",
                 "X / Y"      to "Cycle cables / integer zoom",
                 "R3 / L1·R1" to "Switch screen/skiff · Pan wide rack",
-                "SELECT"     to "Toggle MACR deck / bottom nav",
+                "SELECT"     to "Cycle MACR / DESK (F4) / RACK",
                 "START / R2" to "Patches (+Blank) · Add module",
                 "L2+↑ / ↓"   to "Master MUTE  ·  Module Jump Finder",
                 "L2+→ / ←"   to "Follow cable to peer  ·  Jump back",
@@ -872,7 +911,8 @@ class RackPainter(val session: RackSession) {
                 "2F DRAG"    to "Two-finger drag pans anywhere",
                 "2F PINCH"   to "Pinch steps integer zoom (down to 1×)",
                 "3F HOLD"    to "Hold 3 fingers to peek gestures",
-                "MACR/MUTE"  to "Macro Switchboard · Kill-all Mute",
+                "DESK/MACR"  to "16-Ch Mixing Desk (F4) · Macro Deck",
+                "G / GUIDE"  to "Press G or Right-Click mod for Blueprint",
                 "INFO/PATCH" to "Themes/Haptics/WAV · +Blank/Presets",
             )
             for ((k, desc) in binds) {
@@ -1032,8 +1072,18 @@ class RackPainter(val session: RackSession) {
                 var pxPin = previewVp.hits.cxOf(dialTid)
                 var pyPin = previewVp.hits.cyOf(dialTid)
                 if (pxPin == 0 && pyPin == 0) {
-                    // Fallback: look for matching button or step bar
+                    // Fallback: look for matching button or step bar (also checks common button ranges!)
                     val btnTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_PREVIEW_SCRATCH, pIdx)
+                    pxPin = previewVp.hits.cxOf(btnTid); pyPin = previewVp.hits.cyOf(btnTid)
+                }
+                if (pxPin == 0 && pyPin == 0) {
+                    val stepTid = TargetId.pack(TargetId.KIND_SEQ_STEP, TargetId.MOD_PREVIEW_SCRATCH, (pIdx - 5).coerceIn(0, 7))
+                    pxPin = previewVp.hits.cxOf(stepTid); pyPin = previewVp.hits.cyOf(stepTid)
+                }
+                if (pxPin == 0 && pyPin == 0) {
+                    // Last fallback: match sequential button slot 0..12
+                    val bIdx = callouts.size
+                    val btnTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_PREVIEW_SCRATCH, bIdx)
                     pxPin = previewVp.hits.cxOf(btnTid); pyPin = previewVp.hits.cyOf(btnTid)
                 }
                 callouts += Callout(pName, pDesc, pxPin, pyPin, kind.accentColor())
@@ -1118,6 +1168,10 @@ class RackPainter(val session: RackSession) {
             CableVisibility.HIDE -> 0
         }
         if (alpha > 0) {
+            val spotMod = if (session.cableSpotlightEnabled && session.cableVisibility == CableVisibility.FULL && session.menuKind == MenuKind.NONE) {
+                session.focusedModIdForViewport(vp)
+            } else -1
+            val hasSpotlight = spotMod > 0 && session.doc.cables.any { it.fromModule == spotMod || it.toModule == spotMod }
             for (i in session.doc.cables.indices) {
                 val c = session.doc.cables[i]
                 val outTid = TargetId.pack(TargetId.KIND_JACK_OUT, c.fromModule, c.fromPort)
@@ -1126,9 +1180,11 @@ class RackPainter(val session: RackSession) {
                 val y0 = vp.jackY[outTid] ?: continue
                 val x1 = vp.jackX[inTid] ?: continue
                 val y1 = vp.jackY[inTid] ?: continue
+                val lit = !hasSpotlight || c.fromModule == spotMod || c.toModule == spotMod
+                val cAlpha = if (hasSpotlight) (if (lit) 245 else 78) else alpha
                 val sway = if (px.full) sin(nowMs * 0.002f + i * 1.3f) * 1.4f else 0f
-                val pulse = if (px.full) ((nowMs * 0.00055f + i * 0.19f) % 1f) else -1f
-                px.cable(x0, y0, x1, y1, Cart.lane(c.colorLane), sway, alpha, pulse)
+                val pulse = if (px.full && lit) ((nowMs * 0.00055f + i * 0.19f) % 1f) else -1f
+                px.cable(x0, y0, x1, y1, Cart.lane(c.colorLane), sway, cAlpha, pulse)
             }
         }
         if (session.dragCableFromTarget > 0 && session.dragDisplay == vp.displayIndex) {

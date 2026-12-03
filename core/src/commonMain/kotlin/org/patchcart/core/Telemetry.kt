@@ -12,6 +12,9 @@ class TelemetryFrame {
     val crtA = FloatArray(64)
     val crtB = FloatArray(64)
     val busPeak = FloatArray(6)
+    val deskPeak = FloatArray(16)
+    var deskMasterPeakL: Float = 0f
+    var deskMasterPeakR: Float = 0f
 
     // Indexed by moduleId up to 127 for O(1) zero-allocation lookups during painting
     val inPeaks = Array(128) { FloatArray(16) }
@@ -51,6 +54,8 @@ interface DspBridge {
     fun readDiagnostics(out: AudioDiagnostics) {}
     fun setMicEnabled(enabled: Boolean) {}
     fun setMasterMute(muted: Boolean) {}
+    fun setDeskChannelParam(ch: Int, paramIdx: Int, value: Float) {}
+    fun setDeskMasterParam(paramIdx: Int, value: Float) {}
 }
 
 /** No-op bridge for headless UI/layout tests on JVM. */

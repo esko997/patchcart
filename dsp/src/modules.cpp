@@ -620,6 +620,16 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::VOX_RESO3:   return std::make_unique<VoxReso3>(id);
         case ModuleType::MOD_CHAO1:   return std::make_unique<ModChaos1>(id);
         case ModuleType::FX_TAPE3:    return std::make_unique<FxTape3>(id);
+        case ModuleType::PLAY_DSK4:   return std::make_unique<PlayDsk4>(id);
+        case ModuleType::ENV_FUNC4:   return std::make_unique<EnvFunc4>(id);
+        case ModuleType::ENV_MSEG1:   return std::make_unique<EnvMseg1>(id);
+        case ModuleType::MOD_VCA4:    return std::make_unique<ModVca4>(id);
+        case ModuleType::FX_DYN2:     return std::make_unique<FxDyn2>(id);
+        case ModuleType::OSC_WAVE1:   return std::make_unique<OscWave1>(id);
+        case ModuleType::OSC_HARM8:   return std::make_unique<OscHarm8>(id);
+        case ModuleType::FX_VOC8:     return std::make_unique<FxVoc8>(id);
+        case ModuleType::FX_DRIV1:    return std::make_unique<FxDriv1>(id);
+        case ModuleType::FX_FLNG1:    return std::make_unique<FxFlng1>(id);
     }
     return nullptr;
 }

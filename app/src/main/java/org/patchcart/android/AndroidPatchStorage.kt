@@ -25,6 +25,43 @@ class AndroidPatchStorage(context: Context) : PatchStorage {
 
     override fun slotExists(slot: Int): Boolean = slotFile(slot).exists()
 
+    private fun namedFile(name: String): File {
+        val slug = name.trim().uppercase().replace(Regex("[^A-Z0-9_-]+"), "_").trim('_').ifEmpty { "USER_PATCH" }.take(32)
+        return File(dir, "named_$slug.json")
+    }
+
+    override fun listNamedPatches(): List<String> = try {
+        dir.listFiles()
+            ?.mapNotNull { f ->
+                val n = f.name
+                if (n.startsWith("named_") && n.endsWith(".json")) n.removePrefix("named_").removeSuffix(".json").replace('_', ' ') else null
+            }
+            ?.sorted()
+            ?: emptyList()
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    override fun saveNamedPatch(name: String, json: String): Boolean = try {
+        namedFile(name).writeText(json)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    override fun loadNamedPatch(name: String): String? = try {
+        val f = namedFile(name)
+        if (f.exists()) f.readText() else null
+    } catch (_: Exception) {
+        null
+    }
+
+    override fun deleteNamedPatch(name: String): Boolean = try {
+        namedFile(name).delete()
+    } catch (_: Exception) {
+        false
+    }
+
     override fun saveTheme(name: String) {
         try { File(dir, "theme.txt").writeText(name) } catch (_: Exception) {}
     }

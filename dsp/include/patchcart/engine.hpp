@@ -105,6 +105,11 @@ public:
     void setMasterMute(bool muted) noexcept { masterMuted_.store(muted, std::memory_order_relaxed); }
     bool masterMuted() const noexcept { return masterMuted_.load(std::memory_order_relaxed); }
 
+    // Lock-free Dedicated Mixing Desk control API (16 strips + Master Strip w/ Bus Comp & 24-bit WAV Rec)
+    void setDeskChannelParam(int ch, int paramIndex, float value) noexcept;
+    void setDeskMasterParam(int paramIndex, float value) noexcept;
+    void resetDeskDefaults() noexcept;
+
     // --- Real-time audio thread API (ZERO allocations, ZERO locks!) ---
     // Pushes normalized [-1.0, +1.0] mono mic samples into a lock-free SPSC ring (safe from input callback).
     void pushMicSamples(const float* monoSamples, int count) noexcept;
@@ -156,8 +161,31 @@ private:
     std::atomic<int> telemetryReadIdx_{ 0 };
     uint64_t blockCounter_ = 0;
 
-    // Shared lock-free 24-bit stereo WAV tape recorder (used by REC·1)
+    // Shared lock-free 24-bit stereo WAV tape recorder (used by REC·1 and DESK Master)
     WavRecorder recorder_;
+
+    // Dedicated 16-channel Mixing Desk DSP state (zero-allocation, purely additive to OUT·M!)
+    struct DeskStripDsp {
+        float lpLow = 0.0f;
+        float midIc1 = 0.0f, midIc2 = 0.0f;
+        float lpHigh = 0.0f;
+        float compEnv = 0.0f;
+        float peak = 0.0f;
+        bool active = false;
+    };
+    std::atomic<float> deskChParams_[DESK_CHANNELS][DESK_CH_PARAMS]{};
+    std::atomic<float> deskMasterParams_[DESK_MASTER_PARAMS]{};
+    DeskStripDsp deskStrip_[DESK_CHANNELS]{};
+    float deskInBuf_[DESK_CHANNELS][BLOCK_SIZE]{};
+    float deskAuxSendA_[2][BLOCK_SIZE]{};
+    float deskAuxSendB_[2][BLOCK_SIZE]{};
+    float deskAuxRetA_[2][BLOCK_SIZE]{};
+    float deskAuxRetB_[2][BLOCK_SIZE]{};
+    float deskMasterCompEnv_ = 0.0f;
+    float deskMasterPeakL_ = 0.0f;
+    float deskMasterPeakR_ = 0.0f;
+    bool deskRecPrevArm_ = false;
+    float deskRecLastSave_ = 0.0f;
 
     // Clickless master mute state
     std::atomic<bool> masterMuted_{ false };

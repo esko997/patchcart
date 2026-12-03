@@ -1359,6 +1359,143 @@ private:
     ParamSmoother mixSm_;
 };
 
+// ============================================================================
+// Phase 2 + Wave 8 — Mixing Desk Bridge & 9 Studio/Analog/Spectral Modules (85..94)
+// ============================================================================
+
+// 85. DSK·4 — 4-Ch Mixing Desk Send & Aux Return Bridge
+class PlayDsk4 final : public Module {
+public:
+    explicit PlayDsk4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+};
+
+// 86. FUNC·4 — 4-Ch Analog Function Computer (Slew/Trig/Log-Exp/Attenuverters/Sum/Inv/OR)
+class EnvFunc4 final : public Module {
+public:
+    explicit EnvFunc4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = val_[0];
+        aux[1] = val_[1];
+    }
+private:
+    SchmittTrigger trig_[2];
+    float val_[2]{};
+    bool rising_[2]{};
+    bool eorHigh_ = false;
+    bool eocHigh_ = false;
+};
+
+// 87. MSEG·1 — 6-Stage Looping & Bouncing-Ball Envelope (DAHDSR)
+class EnvMseg1 final : public Module {
+public:
+    explicit EnvMseg1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(stage_);
+        aux[1] = level_;
+    }
+private:
+    int stage_ = 0; // 0=IDLE, 1=DLY, 2=ATK, 3=HLD, 4=DEC, 5=SUS, 6=REL
+    float stageTime_ = 0.0f;
+    float level_ = 0.0f;
+    float bounceAmp_ = 1.0f;
+    bool prevGate_ = false;
+    int eocCnt_ = 0;
+};
+
+// 88. VCA·4 — Quad Cascading VCA & Mixer
+class ModVca4 final : public Module {
+public:
+    explicit ModVca4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+};
+
+// 89. DYN·2 — Sidechain Bus Compressor + DJ Performance Isolator
+class FxDyn2 final : public Module {
+public:
+    explicit FxDyn2(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override { aux[0] = grMeter_; }
+private:
+    float env_ = 0.0f;
+    float grMeter_ = 0.0f;
+    float loL_ = 0.0f, loR_ = 0.0f;
+    float hiL_ = 0.0f, hiR_ = 0.0f;
+    float djIc1L_ = 0.0f, djIc2L_ = 0.0f, djIc1R_ = 0.0f, djIc2R_ = 0.0f;
+};
+
+// 90. WAVE·1 — Morphing 8-Bank Wavetable & Spectral Oscillator
+class OscWave1 final : public Module {
+public:
+    explicit OscWave1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float phase_ = 0.0f;
+    float subPhase_ = 0.0f;
+    ParamSmoother tuneSm_, morphSm_;
+};
+
+// 91. HARM·8 — 8-Harmonic Additive Drawbar Oscillator
+class OscHarm8 final : public Module {
+public:
+    explicit OscHarm8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float phases_[8]{};
+    ParamSmoother tuneSm_;
+};
+
+// 92. VOC·8 — 8-Band Analog Filter-Bank Vocoder
+class FxVoc8 final : public Module {
+public:
+    explicit FxVoc8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    static constexpr int BANDS = 8;
+    float modIc1_[BANDS]{}, modIc2_[BANDS]{};
+    float carIc1_[BANDS]{}, carIc2_[BANDS]{};
+    float bandEnv_[BANDS]{};
+    float sibHp_ = 0.0f;
+};
+
+// 93. DRIV·1 — Multi-Stage Analog Saturator / Tube / Fuzz + Tilt EQ
+class FxDriv1 final : public Module {
+public:
+    explicit FxDriv1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float lpL_ = 0.0f, lpR_ = 0.0f;
+    float dcL_ = 0.0f, dcR_ = 0.0f;
+};
+
+// 94. FLNG·1 — Through-Zero Stereo BBD Flanger & Barberpole Phaser
+class FxFlng1 final : public Module {
+public:
+    explicit FxFlng1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    static constexpr int BUF_LEN = 2048;
+    static constexpr int BUF_MASK = BUF_LEN - 1;
+    std::vector<float> bufL_, bufR_;
+    int wIdx_ = 0;
+    float lfoPh_ = 0.0f;
+    float fbL_ = 0.0f, fbR_ = 0.0f;
+    float apStateL_[6]{}, apStateR_[6]{};
+};
+
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);
 
 } // namespace patchcart

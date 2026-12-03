@@ -25,7 +25,7 @@ internal object ModulePaintersV7 {
             ModuleKind.VOX_RESO3 -> drawVoxReso3(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.MOD_CHAO1 -> drawModChao1(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.FX_TAPE3  -> drawFxTape3(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> ModulePaintersV8.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 

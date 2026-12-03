@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
  * Kotlin/Native Linux desktop [DspBridge] calling libpatchcart_dsp + SDL3 audio via `pcnative` cinterop.
  */
 class DesktopDsp(private val recordDirPath: String) : DspBridge {
-    private val rawTelemetry = FloatArray(202 + 128 * 37)
+    private val rawTelemetry = FloatArray(220 + 128 * 37)
     private val rawDiag = IntArray(4)
 
     fun initAndStart(): Boolean {
@@ -48,11 +48,25 @@ class DesktopDsp(private val recordDirPath: String) : DspBridge {
         for (c in doc.cables) {
             pc_add_cable(c.fromModule, c.fromPort, c.toModule, c.toPort, c.id)
         }
+        // Sync 16-channel Mixing Desk + Master Strip state
+        for (ch in 0 until doc.desk.channels.size.coerceAtMost(16)) {
+            val strip = doc.desk.channels[ch]
+            for (p in 0..10) pc_set_desk_channel_param(ch, p, strip.paramValue(p))
+        }
+        for (p in 0..4) pc_set_desk_master_param(p, doc.desk.masterParamValue(p))
         pc_commit()
     }
 
     override fun setParam(modId: Int, paramIndex: Int, value: Float) {
         pc_set_param(modId, paramIndex, value)
+    }
+
+    override fun setDeskChannelParam(ch: Int, paramIdx: Int, value: Float) {
+        pc_set_desk_channel_param(ch, paramIdx, value)
+    }
+
+    override fun setDeskMasterParam(paramIdx: Int, value: Float) {
+        pc_set_desk_master_param(paramIdx, value)
     }
 
     override fun addCable(cable: PatchCable) {
@@ -77,8 +91,11 @@ class DesktopDsp(private val recordDirPath: String) : DspBridge {
         for (i in 0 until 64) out.crtA[i] = rawTelemetry[68 + i]
         for (i in 0 until 64) out.crtB[i] = rawTelemetry[132 + i]
         for (i in 0 until 6) out.busPeak[i] = rawTelemetry[196 + i]
+        for (i in 0 until 16) out.deskPeak[i] = rawTelemetry[202 + i]
+        out.deskMasterPeakL = rawTelemetry[218]
+        out.deskMasterPeakR = rawTelemetry[219]
 
-        var off = 202
+        var off = 220
         for (m in 0 until mCount) {
             val id = rawTelemetry[off].roundToInt()
             if (id in out.inPeaks.indices) {

@@ -40,6 +40,35 @@ class DesktopPatchStorage : PatchStorage {
     override fun slotExists(slot: Int): Boolean =
         access("$patchesDir/slot_${slot.coerceIn(0, 15)}.json", F_OK) == 0
 
+    private fun sanitizeName(name: String): String =
+        name.trim().uppercase().replace(Regex("[^A-Z0-9_-]+"), "_").trim('_').ifEmpty { "USER_PATCH" }.take(32)
+
+    override fun listNamedPatches(): List<String> {
+        val dir = opendir(patchesDir) ?: return emptyList()
+        val out = mutableListOf<String>()
+        try {
+            while (true) {
+                val ent = readdir(dir) ?: break
+                val fname = ent.pointed.d_name.toKString()
+                if (fname.startsWith("named_") && fname.endsWith(".json")) {
+                    out += fname.removePrefix("named_").removeSuffix(".json").replace('_', ' ')
+                }
+            }
+        } finally {
+            closedir(dir)
+        }
+        return out.sorted()
+    }
+
+    override fun saveNamedPatch(name: String, json: String): Boolean =
+        writeText("$patchesDir/named_${sanitizeName(name)}.json", json)
+
+    override fun loadNamedPatch(name: String): String? =
+        readText("$patchesDir/named_${sanitizeName(name)}.json")
+
+    override fun deleteNamedPatch(name: String): Boolean =
+        unlink("$patchesDir/named_${sanitizeName(name)}.json") == 0
+
     override fun saveTheme(name: String) {
         writeText("$prefsDir/theme.txt", name)
     }

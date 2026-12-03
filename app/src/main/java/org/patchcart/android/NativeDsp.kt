@@ -9,7 +9,7 @@ import java.io.File
 import kotlin.math.roundToInt
 
 class NativeDsp : DspBridge {
-    private val rawTelemetry = FloatArray(202 + 128 * 37)
+    private val rawTelemetry = FloatArray(220 + 128 * 37)
     private val rawDiag = IntArray(4)
     private var recordDirPath: String = ""
 
@@ -54,11 +54,25 @@ class NativeDsp : DspBridge {
         for (c in doc.cables) {
             nativeAddCable(c.fromModule, c.fromPort, c.toModule, c.toPort, c.id)
         }
+        // Sync 16-channel Mixing Desk + Master Strip state
+        for (ch in 0 until doc.desk.channels.size.coerceAtMost(16)) {
+            val strip = doc.desk.channels[ch]
+            for (p in 0..10) nativeSetDeskChannelParam(ch, p, strip.paramValue(p))
+        }
+        for (p in 0..4) nativeSetDeskMasterParam(p, doc.desk.masterParamValue(p))
         nativeCommit()
     }
 
     override fun setParam(modId: Int, paramIndex: Int, value: Float) {
         nativeSetParam(modId, paramIndex, value)
+    }
+
+    override fun setDeskChannelParam(ch: Int, paramIdx: Int, value: Float) {
+        nativeSetDeskChannelParam(ch, paramIdx, value)
+    }
+
+    override fun setDeskMasterParam(paramIdx: Int, value: Float) {
+        nativeSetDeskMasterParam(paramIdx, value)
     }
 
     override fun addCable(cable: PatchCable) {
@@ -81,8 +95,11 @@ class NativeDsp : DspBridge {
         for (i in 0 until 64) out.crtA[i] = rawTelemetry[68 + i]
         for (i in 0 until 64) out.crtB[i] = rawTelemetry[132 + i]
         for (i in 0 until 6) out.busPeak[i] = rawTelemetry[196 + i]
+        for (i in 0 until 16) out.deskPeak[i] = rawTelemetry[202 + i]
+        out.deskMasterPeakL = rawTelemetry[218]
+        out.deskMasterPeakR = rawTelemetry[219]
 
-        var off = 202
+        var off = 220
         for (m in 0 until mCount) {
             val id = rawTelemetry[off].roundToInt()
             if (id in out.inPeaks.indices) {
@@ -102,6 +119,8 @@ class NativeDsp : DspBridge {
     private external fun nativeClearPatch()
     private external fun nativeAddModule(typeOrd: Int, reqId: Int): Int
     private external fun nativeSetParam(modId: Int, paramIdx: Int, value: Float)
+    private external fun nativeSetDeskChannelParam(ch: Int, paramIdx: Int, value: Float)
+    private external fun nativeSetDeskMasterParam(paramIdx: Int, value: Float)
     private external fun nativeAddCable(fm: Int, fp: Int, tm: Int, tp: Int, reqId: Int): Int
     private external fun nativeRemoveCable(cableId: Int)
     private external fun nativeCommit()

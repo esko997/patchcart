@@ -10,7 +10,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 enum class CableVisibility { FULL, DIM, HIDE }
-enum class ViewportMode { RACK, PERFORM, OVERVIEW }
+enum class ViewportMode { RACK, PERFORM, DESK, OVERVIEW }
 enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE }
 
 data class PerfPadBinding(
@@ -54,12 +54,15 @@ object TargetId {
     const val HDR_MUTE = 113
     const val HDR_MOD_BODY = 114
     const val HDR_MOD_UNFOLD = 115 // modId holds the folded module ID!
+    const val HDR_DESK = 116
     const val HDR_TAB_BASE = 200 // + caseIndex
 
-    // Performance Switchboard virtual module IDs
+    // Performance Switchboard & Mixing Desk virtual module IDs
     const val MOD_MACRO_DIAL = 0xFE00 // KIND_DIAL, subIdx = 0..5
-    const val MOD_MACRO_BIND = 0xFE01 // KIND_BTN, subIdx = 0..5 (bind), 10..15 (clear)
+    const val MOD_MACRO_BIND = 0xFE01 // KIND_BTN, subIdx = 0..5 (bind), 10..15 (clear), 20..25 (invert)
     const val MOD_PERF_PAD   = 0xFE02 // KIND_BTN, subIdx = 0..7
+    const val MOD_DESK_DIAL  = 0xFE10 // KIND_DIAL, subIdx = ch*16 + paramIdx (ch 0..15, ch=16 Master)
+    const val MOD_DESK_BTN   = 0xFE11 // KIND_BTN, subIdx = ch*16 + btnIdx (ch 0..15 M/S/LK, ch=16 REC/SAVE/+4/-4)
 
     // Menu item overlay targets (modId = 0xFF00..0xFF07, subIdx = row/tab index)
     const val MOD_MENU_ITEM = 0xFF00
@@ -70,6 +73,8 @@ object TargetId {
     const val MOD_MENU_GUIDE_OPEN = 0xFF05
     const val MOD_MENU_GUIDE_TAB  = 0xFF06
     const val MOD_MENU_GUIDE_ITEM = 0xFF07
+    const val MOD_MENU_SEARCH_TAG = 0xFF08
+    const val MOD_MENU_NAMED_DEL  = 0xFF09
     const val MOD_PREVIEW_SCRATCH = 0xFD00
 
     fun pack(kind: Int, modId: Int, subIdx: Int): Int =
@@ -152,6 +157,11 @@ class RackSession(
     var guideTab: Int = 0 // 0=OVERVIEW, 1=CONTROLS, 2=JACKS
     var guideReturnMenu: MenuKind = MenuKind.NONE
     var guideItemCount: Int = 0
+
+    // +MOD / REPLACE search filter & Named Patch draft
+    var menuSearchQuery: String = ""
+    var patchNameDraft: String = ""
+    var cableSpotlightEnabled: Boolean = true
 
     // Multi-value picker state (Hold A or long-press on multi-choice buttons like QNT·2 Scale/Root!)
     var pickerTitle: String = ""
@@ -384,7 +394,8 @@ class RackSession(
         val vp = viewports[1]
         vp.mode = when (vp.mode) {
             ViewportMode.RACK -> ViewportMode.PERFORM
-            ViewportMode.PERFORM -> ViewportMode.OVERVIEW
+            ViewportMode.PERFORM -> ViewportMode.DESK
+            ViewportMode.DESK -> ViewportMode.OVERVIEW
             ViewportMode.OVERVIEW -> ViewportMode.RACK
         }
         vp.focusTargetId = -1
@@ -398,6 +409,128 @@ class RackSession(
         vp.focusTargetId = -1
         if (vp.mode == ViewportMode.PERFORM) macroLearnIdx = -1
         setStatus(if (vp.mode == ViewportMode.PERFORM) "MACRO SWITCHBOARD" else "RACK VIEW", nowMs)
+    }
+
+    fun toggleDeskMode(displayIndex: Int, nowMs: Long) {
+        val vp = viewports[displayIndex.coerceIn(0, 1)]
+        vp.mode = if (vp.mode == ViewportMode.DESK) ViewportMode.RACK else ViewportMode.DESK
+        vp.focusTargetId = -1
+        vp.scrollX = 0
+        vp.scrollY = 0
+        if (vp.mode == ViewportMode.DESK) macroLearnIdx = -1
+        setStatus(
+            if (vp.mode == ViewportMode.DESK) "MIXING DESK (${doc.desk.visibleChannels}CH)" else "RACK VIEW",
+            nowMs,
+            if (vp.mode == ViewportMode.DESK) "MIXING DESK · Patch DSK·4 to route signals · +4 expands to 16CH" else "RACK VIEW",
+        )
+    }
+
+    /** Returns source module ID patched into a `DSK·4` bank feeding Desk channel [ch] (0..15), or -1 if unpatched. */
+    fun deskChannelSourceModId(ch: Int): Int {
+        if (ch !in 0..15) return -1
+        val targetBank = ch / 4
+        val targetPort = ch % 4
+        for (m in doc.modules) {
+            if (m.kind == ModuleKind.PLAY_DSK4 && doc.param(m.id, 0).roundToInt() == targetBank) {
+                val cb = doc.cables.lastOrNull { it.toModule == m.id && it.toPort == targetPort }
+                if (cb != null) return cb.fromModule
+            }
+        }
+        return -1
+    }
+
+    /** Auto-labels Mixing Desk channel [ch] from the module patched into `DSK·4`, falling back to `CH 1..16`. */
+    fun deskChannelLabel(ch: Int): String {
+        val srcId = deskChannelSourceModId(ch)
+        if (srcId > 0) {
+            doc.moduleById(srcId)?.let { return it.label }
+        }
+        return "CH ${ch + 1}"
+    }
+
+    fun getDeskDialValue(sub: Int): Float {
+        doc.desk.ensureSize()
+        val ch = sub / 16
+        val pIdx = sub % 16
+        return if (ch == 16) doc.desk.masterParamValue(pIdx)
+        else doc.desk.channels.getOrNull(ch)?.paramValue(pIdx) ?: 0.5f
+    }
+
+    fun formatDeskDial(sub: Int, v: Float): String {
+        val ch = sub / 16
+        val pIdx = sub % 16
+        val pct = (v * 100f).roundToInt()
+        if (ch == 16) {
+            return when (pIdx) {
+                0 -> "MASTER ${formatDeskGainDb(v)}"
+                1 -> "BUS GLUE $pct%"
+                2 -> "AUX RET A $pct%"
+                3 -> "AUX RET B $pct%"
+                else -> "MASTER $pct%"
+            }
+        }
+        val lbl = deskChannelLabel(ch)
+        return when (pIdx) {
+            0 -> "$lbl ${formatDeskGainDb(v)}"
+            1 -> "$lbl PAN ${formatDeskPan(v)}"
+            4 -> "$lbl LO ${formatDeskEqDb(v)}"
+            5 -> "$lbl MID ${formatDeskEqDb(v)}"
+            6 -> "$lbl HI ${formatDeskEqDb(v)}"
+            7 -> "$lbl COMP $pct%"
+            8 -> "$lbl AUX A $pct%"
+            9 -> "$lbl AUX B $pct%"
+            else -> "$lbl $pct%"
+        }
+    }
+
+    private fun formatDeskGainDb(v: Float): String {
+        if (v <= 0.01f) return "-INF dB"
+        val db = ((v - 0.75f) * 32f).roundToInt()
+        return "${if (db >= 0) "+" else ""}${db}dB"
+    }
+
+    private fun formatDeskEqDb(v: Float): String {
+        val db = ((v - 0.5f) * 24f).roundToInt()
+        return "${if (db >= 0) "+" else ""}${db}dB"
+    }
+
+    private fun formatDeskPan(v: Float): String {
+        val p = ((v - 0.5f) * 100f).roundToInt()
+        return when {
+            p in -3..3 -> "CTR"
+            p < 0 -> "L${-p}"
+            else -> "R$p"
+        }
+    }
+
+    fun setDeskDialValue(sub: Int, value: Float, nowMs: Long) {
+        doc.desk.ensureSize()
+        val c = value.coerceIn(0f, 1f)
+        val ch = sub / 16
+        val pIdx = sub % 16
+        if (ch == 16) {
+            doc.desk.setMasterParamValue(pIdx, c)
+            dsp.setDeskMasterParam(pIdx, c)
+        } else if (ch in 0..15) {
+            val strip = doc.desk.channels[ch]
+            strip.setParamValue(pIdx, c)
+            dsp.setDeskChannelParam(ch, pIdx, c)
+            // If Stereo-Linked on even channel, mirror fader/EQ/comp/sends to odd partner channel!
+            val pairCh = if (ch % 2 == 0) ch + 1 else ch - 1
+            val evenCh = ch and 1.inv()
+            if (doc.desk.channels[evenCh].stereoLink && pIdx in intArrayOf(0, 4, 5, 6, 7, 8, 9)) {
+                doc.desk.channels[pairCh].setParamValue(pIdx, c)
+                dsp.setDeskChannelParam(pairCh, pIdx, c)
+            }
+        }
+        setStatus(formatDeskDial(sub, c), nowMs)
+    }
+
+    fun resetDeskDial(sub: Int, nowMs: Long) {
+        val ch = sub / 16
+        val pIdx = sub % 16
+        val def = if (ch == 16) DeskState.defaultMasterParamValue(pIdx) else DeskChannel.defaultParamValue(pIdx)
+        setDeskDialValue(sub, def, nowMs)
     }
 
     /** Collects up to 8 live switchboard pads from SM·4 Switched Mults + MIX·4 Mutes + transport/live toggles. */
@@ -509,14 +642,16 @@ class RackSession(
         helpOverlayHeld = false
         replaceTargetModId = -1
         guideReturnMenu = MenuKind.NONE
+        menuSearchQuery = ""
+        patchNameDraft = ""
         menuKind = if (menuKind == kind) MenuKind.NONE else kind
         menuCursor = 0
         if (menuKind == MenuKind.ADD_MODULE) {
             val vp = activeViewport()
-            val defaultCase = if (vp.mode == ViewportMode.PERFORM) 0 else vp.caseIndex
+            val defaultCase = if (vp.mode != ViewportMode.RACK) 0 else vp.caseIndex
             addTargetCaseIndex = defaultCase.coerceIn(0, doc.cases.lastIndex.coerceAtLeast(0))
             val maxRow = (doc.cases.getOrNull(addTargetCaseIndex)?.rows?.lastIndex ?: 0).coerceAtLeast(0)
-            addTargetRowIndex = (if (vp.mode == ViewportMode.PERFORM) 0 else vp.activeRowIndex).coerceIn(0, maxRow)
+            addTargetRowIndex = (if (vp.mode != ViewportMode.RACK) 0 else vp.activeRowIndex).coerceIn(0, maxRow)
         }
         if (menuKind == MenuKind.INFO) {
             dsp.readDiagnostics(diagnostics)
@@ -732,6 +867,12 @@ class RackSession(
             ModuleKind.VOX_RESO3   -> ValuePickerSpec("RESO·3 MODEL", 5, listOf("MODAL BAR / BELL", "SYMPATHETIC STRINGS", "BOWED / PLUCK STRING"))
             ModuleKind.MOD_CHAO1   -> ValuePickerSpec("CHAO·1 ATTRACTOR", 3, listOf("LORENZ BUTTERFLY", "ROSSLER SPIRAL", "HALVORSEN 3-FOLD"))
             ModuleKind.FX_TAPE3    -> ValuePickerSpec("TAPE·3 STEREO MODE", 5, listOf("DIMENSION CHORUS", "3-PHASE ENSEMBLE", "VHS LO-FI TAPE"))
+            // Phase 2 + Wave 8 multi-value pickers
+            ModuleKind.PLAY_DSK4   -> ValuePickerSpec("DSK·4 DESK BANK", 0, listOf("CHANNELS 1–4", "CHANNELS 5–8", "CHANNELS 9–12", "CHANNELS 13–16", "AUX A & B RETURNS"))
+            ModuleKind.ENV_MSEG1   -> ValuePickerSpec("MSEG·1 MODE", 6, listOf("1-SHOT DAHDSR", "LOOPING LFO", "BOUNCING BALL"))
+            ModuleKind.OSC_WAVE1   -> ValuePickerSpec("WAVE·1 TABLE BANK", 4, listOf("ANALOG MORPH", "ORGAN DRAWBAR", "GLASS FM", "VOCAL FORMANT", "BRASS PHASE-DIST", "BELL INHARMONIC", "METAL RING", "CHIP 4-BIT"))
+            ModuleKind.FX_DRIV1    -> ValuePickerSpec("DRIV·1 CIRCUIT", 4, listOf("WARM TAPE", "TRIODE TUBE", "OCTAVE FUZZ", "WAVE-FOLD"))
+            ModuleKind.FX_FLNG1    -> ValuePickerSpec("FLNG·1 SWEEP MODE", 5, listOf("THRU-ZERO FLANGER", "JET FLANGER", "BARBERPOLE UP", "BARBERPOLE DOWN"))
             else -> null
         }
     }
@@ -1003,7 +1144,11 @@ class RackSession(
         pushUndoSnapshot()
         doc = preset.second()
         viewports[0].mode = ViewportMode.RACK
-        viewports[1].mode = if (index == 0) ViewportMode.PERFORM else ViewportMode.RACK
+        viewports[1].mode = when {
+            preset.first.contains("DESK") -> ViewportMode.DESK
+            index == 0 -> ViewportMode.PERFORM
+            else -> ViewportMode.RACK
+        }
         resetViewportsAndSync()
         menuKind = MenuKind.NONE
         setStatus("LOADED: ${preset.first}", nowMs)
@@ -1079,6 +1224,9 @@ class RackSession(
             if (modId == TargetId.MOD_MACRO_DIAL) {
                 val cur = doc.macros.getOrNull(sub)?.value ?: 0.5f
                 setMacroValue(sub, (cur + revs * sens).coerceIn(0f, 1f), nowMs)
+            } else if (modId == TargetId.MOD_DESK_DIAL) {
+                val cur = getDeskDialValue(sub)
+                setDeskDialValue(sub, (cur + revs * sens).coerceIn(0f, 1f), nowMs)
             } else {
                 adjustRawVal = (adjustRawVal + revs * sens).coerceIn(0f, 1f)
                 updateDialWithDetent(modId, sub, adjustRawVal, fine, nowMs)
@@ -1102,6 +1250,12 @@ class RackSession(
             }
             ModuleKind.MOD_CURV8 -> {
                 val pIdx = 5 + sub.coerceIn(0, 7)
+                val step = if (isRotary) amount * (if (fine) 0.14f else 0.50f) else amount * (if (fine) 0.015f else 0.05f)
+                val nv = (doc.param(modId, pIdx) + step).coerceIn(0f, 1f)
+                updateParam(modId, pIdx, nv, nowMs)
+            }
+            ModuleKind.OSC_HARM8 -> {
+                val pIdx = 4 + sub.coerceIn(0, 7)
                 val step = if (isRotary) amount * (if (fine) 0.14f else 0.50f) else amount * (if (fine) 0.015f else 0.05f)
                 val nv = (doc.param(modId, pIdx) + step).coerceIn(0f, 1f)
                 updateParam(modId, pIdx, nv, nowMs)
@@ -1148,6 +1302,9 @@ class RackSession(
                 if (modId == TargetId.MOD_MACRO_DIAL) {
                     val cur = doc.macros.getOrNull(sub)?.value ?: 0.5f
                     setMacroValue(sub, (cur + delta * step).coerceIn(0f, 1f), nowMs)
+                } else if (modId == TargetId.MOD_DESK_DIAL) {
+                    val cur = getDeskDialValue(sub)
+                    setDeskDialValue(sub, (cur + delta * step).coerceIn(0f, 1f), nowMs)
                 } else {
                     adjustRawVal = (adjustRawVal + delta * step).coerceIn(0f, 1f)
                     updateDialWithDetent(modId, sub, adjustRawVal, fine, nowMs)
@@ -1209,16 +1366,16 @@ class RackSession(
         val sub = TargetId.subIdx(id)
         when (kind) {
             TargetId.KIND_DIAL -> {
-                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL) {
+                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL && modId != TargetId.MOD_DESK_DIAL) {
                     bindMacroToDial(macroLearnIdx, modId, sub, nowMs)
                     return
                 }
                 heldAdjust = true
                 stickRotaryActive = false
-                adjustRawVal = if (modId == TargetId.MOD_MACRO_DIAL) {
-                    doc.macros.getOrNull(sub)?.value ?: 0.5f
-                } else {
-                    doc.param(modId, sub)
+                adjustRawVal = when (modId) {
+                    TargetId.MOD_MACRO_DIAL -> doc.macros.getOrNull(sub)?.value ?: 0.5f
+                    TargetId.MOD_DESK_DIAL -> getDeskDialValue(sub)
+                    else -> doc.param(modId, sub)
                 }
             }
             TargetId.KIND_SEQ_STEP -> {
@@ -1284,6 +1441,11 @@ class RackSession(
                     val pIdx = 5 + step.coerceIn(0, 7)
                     updateParam(modId, pIdx, 0.5f, nowMs)
                 }
+                ModuleKind.OSC_HARM8 -> {
+                    val pIdx = 4 + step.coerceIn(0, 7)
+                    val cur = doc.param(modId, pIdx)
+                    updateParam(modId, pIdx, if (cur > 0.05f) 0f else 0.75f, nowMs)
+                }
                 else -> {
                     val nextGate = if (doc.param(modId, 10 + step) >= 0.5f) 0f else 1f
                     updateParam(modId, 10 + step, nextGate, nowMs)
@@ -1295,7 +1457,94 @@ class RackSession(
 
     // ---- Menu Logic --------------------------------------------------------
 
+    /** Typed search / patch-name character input when `+MOD` or `PATCHES` modal is open (desktop keyboard). */
+    fun onMenuTextChar(ch: Char, nowMs: Long): Boolean {
+        val up = ch.uppercaseChar()
+        if (menuKind == MenuKind.ADD_MODULE) {
+            if (menuSearchQuery.length < 18) {
+                menuSearchQuery += up
+                menuCursor = 0
+                setStatus("FILTER: $menuSearchQuery", nowMs)
+            }
+            return true
+        }
+        if (menuKind == MenuKind.PATCHES) {
+            if (patchNameDraft.length < 20) {
+                patchNameDraft += up
+                setStatus("PATCH NAME: $patchNameDraft", nowMs)
+            }
+            return true
+        }
+        return false
+    }
+
+    fun onMenuBackspace(nowMs: Long): Boolean {
+        if (menuKind == MenuKind.ADD_MODULE && menuSearchQuery.isNotEmpty()) {
+            menuSearchQuery = menuSearchQuery.dropLast(1)
+            menuCursor = 0
+            setStatus(if (menuSearchQuery.isEmpty()) "FILTER CLEARED" else "FILTER: $menuSearchQuery", nowMs)
+            return true
+        }
+        if (menuKind == MenuKind.PATCHES && patchNameDraft.isNotEmpty()) {
+            patchNameDraft = patchNameDraft.dropLast(1)
+            setStatus(if (patchNameDraft.isEmpty()) "NAME CLEARED" else "PATCH NAME: $patchNameDraft", nowMs)
+            return true
+        }
+        return false
+    }
+
+    fun applySearchTag(tag: String, nowMs: Long) {
+        menuSearchQuery = if (menuSearchQuery.equals(tag, ignoreCase = true)) "" else tag
+        menuCursor = 0
+        setStatus(if (menuSearchQuery.isEmpty()) "ALL IN CATEGORY" else "FILTER: $menuSearchQuery", nowMs)
+    }
+
+    fun saveNamedPatchQuick(nowMs: Long) {
+        val existing = storage.listNamedPatches()
+        val chosen = patchNameDraft.trim().ifEmpty {
+            val base = doc.name.trim().ifEmpty { "USER PATCH" }.take(14)
+            var candidate = "$base ${existing.size + 1}"
+            var n = existing.size + 2
+            while (candidate in existing) {
+                candidate = "$base ${n++}"
+            }
+            candidate
+        }
+        doc.name = chosen
+        val ok = storage.saveNamedPatch(chosen, toJson())
+        patchNameDraft = ""
+        menuKind = MenuKind.NONE
+        setStatus(if (ok) "SAVED PATCH: $chosen" else "SAVE FAILED", nowMs)
+    }
+
+    fun loadNamedPatch(name: String, nowMs: Long) {
+        val raw = storage.loadNamedPatch(name)
+        if (raw == null) {
+            setStatus("COULD NOT LOAD $name", nowMs)
+            return
+        }
+        pushUndoSnapshot()
+        loadJson(raw, nowMs)
+        menuKind = MenuKind.NONE
+    }
+
+    fun deleteNamedPatch(name: String, nowMs: Long) {
+        if (storage.deleteNamedPatch(name)) {
+            menuCursor = menuCursor.coerceAtMost((menuItemCount() - 1).coerceAtLeast(0))
+            setStatus("DELETED PATCH: $name", nowMs)
+        }
+    }
+
     fun modulesInMenuCategory(): List<ModuleKind> {
+        val q = menuSearchQuery.trim()
+        if (q.isNotEmpty()) {
+            val tokens = q.uppercase().split(' ').filter { it.isNotEmpty() }
+            return ModuleKind.entries.filter { k ->
+                val g = ModuleGuides.guideFor(k)
+                val hay = "${k.title} ${k.fullName} ${k.category.label} ${g.summary}".uppercase()
+                tokens.all { hay.contains(it) }
+            }
+        }
         val cat = ModuleCategory.entries[menuCategory.coerceIn(0, ModuleCategory.entries.lastIndex)]
         return ModuleKind.entries.filter { it.category == cat }
     }
@@ -1307,7 +1556,7 @@ class RackSession(
 
     fun menuItemCount(): Int = when (menuKind) {
         MenuKind.ADD_MODULE -> if (replaceTargetModId > 0) modulesInMenuCategory().size else modulesInMenuCategory().size + 3
-        MenuKind.PATCHES -> 1 + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + Presets + 4 Load + 4 Save
+        MenuKind.PATCHES -> 2 + storage.listNamedPatches().size + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + SaveNamed + Named + Presets + 4 Load + 4 Save
         MenuKind.MODULE_EDIT -> 9 + moduleEditTuneActions().size // L, R, Up, Dn, Skiff, Replace, Guide, Fold, Delete + Auto-Tune!
         MenuKind.INFO -> 6 // Theme, Haptics, Notches, Master Mute, Undo, Redo
         MenuKind.VALUE_PICKER -> pickerOptions.size
@@ -1406,12 +1655,17 @@ class RackSession(
                 }
             }
             MenuKind.PATCHES -> {
+                val named = storage.listNamedPatches()
+                val nNamed = named.size
                 val nFact = PatchDocument.FACTORY_PRESETS.size
+                val factStart = 2 + nNamed
                 when {
                     index == 0 -> newBlankPatch(nowMs)
-                    index in 1..nFact -> loadFactoryPreset(index - 1, nowMs)
-                    index in (nFact + 1)..(nFact + 4) -> loadUserSlot(index - nFact - 1, nowMs)
-                    index in (nFact + 5)..(nFact + 8) -> saveUserSlot(index - nFact - 5, nowMs)
+                    index == 1 -> saveNamedPatchQuick(nowMs)
+                    index in 2 until factStart -> loadNamedPatch(named[index - 2], nowMs)
+                    index in factStart until (factStart + nFact) -> loadFactoryPreset(index - factStart, nowMs)
+                    index in (factStart + nFact) until (factStart + nFact + 4) -> loadUserSlot(index - factStart - nFact, nowMs)
+                    index in (factStart + nFact + 4) until (factStart + nFact + 8) -> saveUserSlot(index - factStart - nFact - 4, nowMs)
                 }
             }
             MenuKind.MODULE_EDIT -> {
@@ -1575,6 +1829,14 @@ class RackSession(
                 }
                 TargetId.MOD_MENU_GUIDE_TAB -> { guideTab = sub.coerceIn(0, 2); menuCursor = 0 }
                 TargetId.MOD_MENU_GUIDE_ITEM -> { menuCursor = sub }
+                TargetId.MOD_MENU_SEARCH_TAG -> {
+                    val tag = SEARCH_TAGS.getOrNull(sub) ?: ""
+                    applySearchTag(tag, nowMs)
+                }
+                TargetId.MOD_MENU_NAMED_DEL -> {
+                    val named = storage.listNamedPatches()
+                    named.getOrNull(sub)?.let { deleteNamedPatch(it, nowMs) }
+                }
                 TargetId.MOD_MENU_ITEM -> {
                     if (menuKind == MenuKind.ADD_MODULE && menuCursor != sub && sub in modulesInMenuCategory().indices) {
                         // First tap selects & previews the module's faceplate + blurb; second tap (or Add button) inserts it!
@@ -1642,20 +1904,22 @@ class RackSession(
         when (kind) {
             TargetId.KIND_DIAL -> {
                 // If in Macro Learn mode, tapping ANY rack dial immediately binds it!
-                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL) {
+                if (macroLearnIdx >= 0 && modId != TargetId.MOD_MACRO_DIAL && modId != TargetId.MOD_DESK_DIAL) {
                     bindMacroToDial(macroLearnIdx, modId, sub, nowMs)
                     return
                 }
                 // Double-tap resets dial to its musical default!
                 if (lastTapDialTarget == hit && (nowMs - lastTapDialMs) < 320L) {
-                    if (modId == TargetId.MOD_MACRO_DIAL) {
-                        setMacroValue(sub, 0.5f, nowMs)
-                    } else {
-                        val m = doc.moduleById(modId)
-                        if (m != null) {
-                            val def = doc.defaultParamsFor(m.kind).getOrNull(sub) ?: 0.5f
-                            updateParam(modId, sub, def, nowMs)
-                            setStatus("RESET ${m.label} ${ParamFormat.formatParam(m.kind, sub, def)}", nowMs)
+                    when (modId) {
+                        TargetId.MOD_MACRO_DIAL -> setMacroValue(sub, 0.5f, nowMs)
+                        TargetId.MOD_DESK_DIAL -> resetDeskDial(sub, nowMs)
+                        else -> {
+                            val m = doc.moduleById(modId)
+                            if (m != null) {
+                                val def = doc.defaultParamsFor(m.kind).getOrNull(sub) ?: 0.5f
+                                updateParam(modId, sub, def, nowMs)
+                                setStatus("RESET ${m.label} ${ParamFormat.formatParam(m.kind, sub, def)}", nowMs)
+                            }
                         }
                     }
                     lastTapDialTarget = -1
@@ -1667,10 +1931,10 @@ class RackSession(
                 dragDialTarget = hit
                 dragStartX = physX
                 dragStartY = physY
-                dragStartVal = if (modId == TargetId.MOD_MACRO_DIAL) {
-                    doc.macros.getOrNull(sub)?.value ?: 0.5f
-                } else {
-                    doc.param(modId, sub)
+                dragStartVal = when (modId) {
+                    TargetId.MOD_MACRO_DIAL -> doc.macros.getOrNull(sub)?.value ?: 0.5f
+                    TargetId.MOD_DESK_DIAL -> getDeskDialValue(sub)
+                    else -> doc.param(modId, sub)
                 }
                 if (modId == TargetId.MOD_MACRO_DIAL) {
                     val mk = doc.macros.getOrNull(sub)
@@ -1680,6 +1944,11 @@ class RackSession(
                         touchPillY = (ly - 26).coerceAtLeast(22)
                         touchPillDisplay = activeDisplay
                     }
+                } else if (modId == TargetId.MOD_DESK_DIAL) {
+                    touchPillText = formatDeskDial(sub, dragStartVal)
+                    touchPillX = lx
+                    touchPillY = (ly - 26).coerceAtLeast(22)
+                    touchPillDisplay = activeDisplay
                 } else {
                     val m = doc.moduleById(modId)
                     if (m != null) {
@@ -1732,6 +2001,15 @@ class RackSession(
                         val norm = (1f - (ly - (cy - halfH)).toFloat() / (halfH * 2f)).coerceIn(0f, 1f)
                         updateParam(modId, 5 + sub.coerceIn(0, 7), norm, nowMs)
                     }
+                    ModuleKind.OSC_HARM8 -> {
+                        val halfH = 27
+                        dragStepModId = modId
+                        dragStepRowGroup = 0
+                        dragStepCenterY = cy
+                        dragStepHalfH = halfH
+                        val norm = (1f - (ly - (cy - halfH)).toFloat() / (halfH * 2f)).coerceIn(0f, 1f)
+                        updateParam(modId, 4 + sub.coerceIn(0, 7), norm, nowMs)
+                    }
                     else -> {
                         if (ly > cy + 20) {
                             val ng = if (doc.param(modId, 10 + sub) >= 0.5f) 0f else 1f
@@ -1782,6 +2060,13 @@ class RackSession(
                     touchPillY = (ly - 28).coerceAtLeast(22)
                     touchPillDisplay = displayIndex
                 }
+            } else if (modId == TargetId.MOD_DESK_DIAL) {
+                setDeskDialValue(sub, nv, nowMs)
+                val baseTxt = formatDeskDial(sub, nv)
+                touchPillText = if (fine) "$baseTxt [FINE]" else baseTxt
+                touchPillX = lx
+                touchPillY = (ly - 28).coerceAtLeast(22)
+                touchPillDisplay = displayIndex
             } else {
                 val notch = updateDialWithDetent(modId, sub, nv, fine, nowMs)
                 val m = doc.moduleById(modId)
@@ -1834,6 +2119,9 @@ class RackSession(
                     }
                     ModuleKind.MOD_CURV8 -> {
                         updateParam(dragStepModId, 5 + sub2.coerceIn(0, 7), norm, nowMs)
+                    }
+                    ModuleKind.OSC_HARM8 -> {
+                        updateParam(dragStepModId, 4 + sub2.coerceIn(0, 7), norm, nowMs)
                     }
                     else -> {}
                 }
@@ -1928,6 +2216,7 @@ class RackSession(
             sub == TargetId.HDR_REDO -> redo(nowMs)
             sub == TargetId.HDR_NEXT_SKIFF -> switchDisplayOrCase(nowMs)
             sub == TargetId.HDR_PERF -> togglePerformMode(activeDisplay, nowMs)
+            sub == TargetId.HDR_DESK -> toggleDeskMode(activeDisplay, nowMs)
             sub == TargetId.HDR_MUTE -> toggleMasterMute(nowMs)
             sub == TargetId.HDR_CANCEL_BIND -> {
                 macroLearnIdx = -1
@@ -1980,6 +2269,19 @@ class RackSession(
                     mk.name = "MACRO ${idx + 1}"
                     setStatus("CLEARED M${idx + 1} BINDINGS", nowMs)
                 }
+            } else if (sub in 20..25) {
+                // Toggle INVERTED range (swaps min <-> max on all bindings of this macro!)
+                val idx = sub - 20
+                val mk = doc.macros.getOrNull(idx)
+                if (mk != null && mk.bindings.isNotEmpty()) {
+                    for (bi in mk.bindings.indices) {
+                        val b = mk.bindings[bi]
+                        mk.bindings[bi] = b.copy(min = b.max, max = b.min)
+                    }
+                    setMacroValue(idx, mk.value, nowMs)
+                    val inv = mk.bindings.first().min > mk.bindings.first().max
+                    setStatus("M${idx + 1} (${mk.name}) ${if (inv) "INVERTED" else "NORMAL"}", nowMs)
+                }
             }
             return
         }
@@ -1989,6 +2291,56 @@ class RackSession(
             updateParam(pad.modId, pad.paramIdx, nv, nowMs)
             if (doc.moduleById(pad.modId)?.kind == ModuleKind.MIC_ENV) syncMicFromDoc()
             setStatus("${pad.label} ${pad.subLabel}: ${if (nv >= 0.5f) "ON" else "OFF"}", nowMs)
+            return
+        }
+        if (modId == TargetId.MOD_DESK_BTN) {
+            doc.desk.ensureSize()
+            val ch = sub / 16
+            val btn = sub % 16
+            if (ch == 16) {
+                when (btn) {
+                    4 -> {
+                        doc.desk.recArm = !doc.desk.recArm
+                        dsp.setDeskMasterParam(4, if (doc.desk.recArm) 1f else 0f)
+                        setStatus(if (doc.desk.recArm) "DESK REC: ARMED (24-BIT WAV)" else "DESK REC: STOPPED", nowMs)
+                    }
+                    5 -> {
+                        doc.desk.recSaveCounter++
+                        dsp.setDeskMasterParam(5, doc.desk.recSaveCounter.toFloat())
+                        setStatus("DESK WAV TAKE SAVED (#${doc.desk.recSaveCounter})", nowMs)
+                    }
+                    12 -> {
+                        doc.desk.visibleChannels = (doc.desk.visibleChannels + 4).coerceAtMost(16)
+                        setStatus("DESK EXPANDED TO ${doc.desk.visibleChannels} CHANNELS", nowMs)
+                    }
+                    13 -> {
+                        doc.desk.visibleChannels = (doc.desk.visibleChannels - 4).coerceAtLeast(4)
+                        setStatus("DESK COMPACTED TO ${doc.desk.visibleChannels} CHANNELS", nowMs)
+                    }
+                }
+            } else if (ch in 0..15) {
+                val strip = doc.desk.channels[ch]
+                val lbl = deskChannelLabel(ch)
+                when (btn) {
+                    2 -> {
+                        strip.mute = !strip.mute
+                        dsp.setDeskChannelParam(ch, 2, if (strip.mute) 1f else 0f)
+                        setStatus("$lbl ${if (strip.mute) "MUTED" else "UNMUTED"}", nowMs)
+                    }
+                    3 -> {
+                        strip.solo = !strip.solo
+                        dsp.setDeskChannelParam(ch, 3, if (strip.solo) 1f else 0f)
+                        setStatus("$lbl SOLO ${if (strip.solo) "ON" else "OFF"}", nowMs)
+                    }
+                    10 -> {
+                        val evenCh = ch and 1.inv()
+                        val st = doc.desk.channels[evenCh]
+                        st.stereoLink = !st.stereoLink
+                        dsp.setDeskChannelParam(evenCh, 10, if (st.stereoLink) 1f else 0f)
+                        setStatus("CH ${evenCh + 1}-${evenCh + 2} STEREO LINK ${if (st.stereoLink) "ON" else "OFF"}", nowMs)
+                    }
+                }
+            }
             return
         }
         val m = doc.moduleById(modId) ?: return
@@ -2407,6 +2759,21 @@ class RackSession(
             ModuleKind.VOX_RESO3 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 3).toFloat(), nowMs)
             ModuleKind.MOD_CHAO1 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % 3).toFloat(), nowMs)
             ModuleKind.FX_TAPE3 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 3).toFloat(), nowMs)
+            ModuleKind.PLAY_DSK4 -> updateParam(modId, 0, ((doc.param(modId, 0).roundToInt() + 1) % 5).toFloat(), nowMs)
+            ModuleKind.ENV_FUNC4 -> {
+                val pIdx = if (sub == 0) 3 else 7
+                updateParam(modId, pIdx, if (doc.param(modId, pIdx) >= 0.5f) 0f else 1f, nowMs)
+            }
+            ModuleKind.ENV_MSEG1 -> updateParam(modId, 6, ((doc.param(modId, 6).roundToInt() + 1) % 3).toFloat(), nowMs)
+            ModuleKind.FX_DYN2 -> when (sub) {
+                0, 1, 2 -> {
+                    val pIdx = 5 + sub
+                    updateParam(modId, pIdx, if (doc.param(modId, pIdx) >= 0.5f) 0f else 1f, nowMs)
+                }
+            }
+            ModuleKind.OSC_WAVE1 -> updateParam(modId, 4, ((doc.param(modId, 4).roundToInt() + 1) % 8).toFloat(), nowMs)
+            ModuleKind.FX_DRIV1 -> updateParam(modId, 4, ((doc.param(modId, 4).roundToInt() + 1) % 4).toFloat(), nowMs)
+            ModuleKind.FX_FLNG1 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 4).toFloat(), nowMs)
             else -> {}
         }
     }
@@ -2482,7 +2849,40 @@ class RackSession(
             return
         }
         if (modId == TargetId.MOD_MACRO_BIND) {
-            setStatus(if (sub < 10) "BIND MACRO ${sub + 1} TO ANY DIAL" else "CLEAR MACRO ${sub - 9}", nowMs)
+            setStatus(
+                when {
+                    sub >= 20 -> "INVERT MACRO ${sub - 19} RANGE"
+                    sub >= 10 -> "CLEAR MACRO ${sub - 9}"
+                    else -> "BIND MACRO ${sub + 1} TO ANY DIAL"
+                },
+                nowMs,
+            )
+            return
+        }
+        if (modId == TargetId.MOD_DESK_DIAL) {
+            val txt = formatDeskDial(sub, getDeskDialValue(sub))
+            setStatus(txt, nowMs, "$txt · Double-tap to reset")
+            return
+        }
+        if (modId == TargetId.MOD_DESK_BTN) {
+            val ch = sub / 16
+            val btn = sub % 16
+            val msg = if (ch == 16) when (btn) {
+                4 -> if (doc.desk.recArm) "DESK REC ON · Tap to stop" else "DESK REC · Arm 24-bit stereo WAV"
+                5 -> "DESK SAVE · Finalize & save WAV take"
+                12 -> "EXPAND DESK +4 CHANNELS (up to 16)"
+                13 -> "COMPACT DESK -4 CHANNELS (down to 4)"
+                else -> "DESK MASTER"
+            } else {
+                val lbl = deskChannelLabel(ch)
+                when (btn) {
+                    2 -> "$lbl MUTE · Tap to toggle"
+                    3 -> "$lbl SOLO · Tap to isolate channel"
+                    10 -> "CH ${ch + 1}-${ch + 2} STEREO LINK"
+                    else -> lbl
+                }
+            }
+            setStatus(msg, nowMs)
             return
         }
         if (TargetId.kind(id) == TargetId.KIND_HEADER) {
@@ -2491,6 +2891,7 @@ class RackSession(
                 sub == TargetId.HDR_PATCH -> "PATCH · Blank patch, presets & save slots"
                 sub == TargetId.HDR_EDIT -> "EDIT · Move or delete focused module"
                 sub == TargetId.HDR_PERF -> "MACR · Macro dials & live switchboard"
+                sub == TargetId.HDR_DESK -> "DESK · 16-Ch Mixing Console, 3-Band EQ, Comp & WAV Rec (F4)"
                 sub == TargetId.HDR_MUTE -> if (masterMuted) "MUTE ON · Tap or L3 to unmute audio" else "MUTE · Kill all sound output (L3)"
                 sub == TargetId.HDR_ZOOM -> "ZOOM · Step integer pixel magnification"
                 sub == TargetId.HDR_INFO -> "INFO · Theme, Mute, Audio Engine & WAV takes"
@@ -2544,7 +2945,16 @@ class RackSession(
                     "$arrow $peerJack"
                 } else null
                 val (short, med, full) = ParamFormat.jackStatusTiers(m.label, m.kind, sub, isOut, peerSummary)
-                setStatus(short, nowMs, med, full)
+                // Live Voltage Probe readout!
+                val peak = if (isOut) telemetry.outPeak(modId, sub) else telemetry.inPeak(modId, sub)
+                val vTenths = (peak * 10f).roundToInt() / 10f
+                val vTag = when {
+                    kotlin.math.abs(peak) < 0.05f -> "0.0V"
+                    peak >= 4.5f -> "+${vTenths}V HI"
+                    peak >= 0f -> "+${vTenths}V"
+                    else -> "${vTenths}V"
+                }
+                setStatus("$short [$vTag]", nowMs, "$med [$vTag]", "$full [$vTag]")
             }
             TargetId.KIND_SEQ_STEP -> {
                 when (m.kind) {
@@ -2558,6 +2968,11 @@ class RackSession(
                         val pIdx = 5 + sub.coerceIn(0, 7)
                         val pStr = ParamFormat.formatParam(m.kind, pIdx, doc.param(modId, pIdx))
                         setStatus("${m.label} $pStr", nowMs, "${m.label} Stage ${sub + 1}: $pStr · Drag or Hold A+Stick")
+                    }
+                    ModuleKind.OSC_HARM8 -> {
+                        val pIdx = 4 + sub.coerceIn(0, 7)
+                        val pStr = ParamFormat.formatParam(m.kind, pIdx, doc.param(modId, pIdx))
+                        setStatus("${m.label} $pStr", nowMs, "${m.label} Harmonic ${sub + 1}: $pStr · Drag across drawbars")
                     }
                     else -> {
                         val pStr = ParamFormat.formatParam(m.kind, 2 + sub, doc.param(modId, 2 + sub))
@@ -2580,6 +2995,7 @@ class RackSession(
     }
 
     companion object {
+        val SEARCH_TAGS = listOf("", "S&H", "CLK", "DELAY", "REVERB", "DRUM", "LFO", "HARM", "MIX")
         private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
     }
 }

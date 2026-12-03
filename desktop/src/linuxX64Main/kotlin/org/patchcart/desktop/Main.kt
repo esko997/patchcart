@@ -361,6 +361,10 @@ private class PatchCartDesktopApp(
 
     private fun handleKey(key: SDL_Keycode, down: Boolean, repeat: Boolean, now: Long) {
         if (key == SDLK_SPACE) {
+            if (down && (session.menuKind == MenuKind.ADD_MODULE || session.menuKind == MenuKind.PATCHES)) {
+                session.onMenuTextChar(' ', now)
+                return
+            }
             spacePanHeld = down
             return
         }
@@ -387,6 +391,22 @@ private class PatchCartDesktopApp(
             return
         }
 
+        // Live text typing inside +MOD search or PATCHES named save!
+        if (session.menuKind == MenuKind.ADD_MODULE || session.menuKind == MenuKind.PATCHES) {
+            if (key == SDLK_BACKSPACE) {
+                if (session.onMenuBackspace(now)) return
+            } else if (key in SDLK_A..SDLK_Z) {
+                session.onMenuTextChar(('A'.code + (key - SDLK_A).toInt()).toChar(), now)
+                return
+            } else if (key in SDLK_0..SDLK_9) {
+                session.onMenuTextChar(('0'.code + (key - SDLK_0).toInt()).toChar(), now)
+                return
+            } else if (key == SDLK_MINUS) {
+                session.onMenuTextChar('-', now)
+                return
+            }
+        }
+
         when (key) {
             SDLK_ESCAPE, SDLK_BACKSPACE -> session.onButtonB(now)
             SDLK_LEFT -> routeDpad(-1, 0, now)
@@ -402,8 +422,14 @@ private class PatchCartDesktopApp(
             SDLK_I -> if (!repeat) session.openMenu(MenuKind.INFO, now)
             SDLK_E -> if (!repeat) session.openMenu(MenuKind.MODULE_EDIT, now)
             SDLK_F -> if (!repeat) session.openMenu(MenuKind.MODULE_JUMP, now)
+            SDLK_G -> if (!repeat && session.menuKind == MenuKind.NONE) {
+                val mid = session.focusedModIdForViewport(session.activeViewport())
+                val m = session.doc.moduleById(mid)
+                if (m != null) session.openModuleGuide(m.kind, MenuKind.NONE, now)
+            }
             SDLK_F1, SDLK_SLASH -> if (!repeat) session.openMenu(MenuKind.HELP, now)
             SDLK_F2 -> if (!repeat) session.togglePerformMode(session.activeDisplay, now)
+            SDLK_F4 -> if (!repeat) session.toggleDeskMode(session.activeDisplay, now)
             SDLK_F3 -> if (!repeat) {
                 session.dualDisplayActive = !session.dualDisplayActive
                 if (session.dualDisplayActive) {

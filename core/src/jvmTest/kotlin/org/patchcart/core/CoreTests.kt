@@ -158,14 +158,15 @@ class CoreTests {
     }
 
     @Test
-    fun all85ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
-        // 1. All 85 modules exist and contain zero third-party brand/artist trademarks
-        assertEquals(85, ModuleKind.entries.size)
+    fun all95ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
+        // 1. All 95 modules exist and contain zero third-party brand/artist trademarks
+        assertEquals(95, ModuleKind.entries.size)
         val banned = listOf(
             "DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD",
             "A-151", "A-155", "A-156", "A-170", "ROLAND", "KORG", "SIMMONS",
             "CR-78", "MINIPOPS", "TB-303", "TEMPI", "CIRCADIAN", "TURING", "RENE", "MAKE NOISE",
             "RAINMAKER", "INTELLIJEL", "MUTABLE", "RINGS", "CLOUDS", "BENJOLIN",
+            "MATHS", "VEILS", "SSL", "SOLINA",
         )
         for (k in ModuleKind.entries) {
             val hay = "${k.title} ${k.fullName}".uppercase()
@@ -313,7 +314,8 @@ class CoreTests {
         assertEquals(MenuKind.NONE, session.menuKind)
 
         // v0.9.0 controller ergonomics: Hold-B module jump, Hold-A Value Picker, L2 chords, SEQ·8 gate buttons!
-        session.loadFactoryPreset(1, 200L) // ACID DRIFT (patched cables)
+        val acidIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "ACID DRIFT" }
+        session.loadFactoryPreset(acidIdx, 200L) // ACID DRIFT (patched cables)
         session.gamepadConnected = true
         val firstMod = session.doc.cases[0].rows[0].moduleIds[0]
         val secondMod = session.doc.cases[0].rows[0].moduleIds[1]
@@ -486,8 +488,8 @@ class CoreTests {
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
 
-        // All 85 ModuleKinds exist & VOX (7 incl. RESO·3) / DRUM (6) categories are populated
-        assertEquals(85, ModuleKind.entries.size)
+        // All 95 ModuleKinds exist & VOX (7 incl. RESO·3) / DRUM (6) categories are populated
+        assertEquals(95, ModuleKind.entries.size)
         assertEquals(7, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
         assertEquals(6, ModuleKind.entries.count { it.category == ModuleCategory.DRUM })
 
@@ -672,5 +674,113 @@ class CoreTests {
         // Pressing B returns back to ADD_MODULE!
         session.onButtonB(100L)
         assertEquals(MenuKind.ADD_MODULE, session.menuKind)
+    }
+
+    @Test
+    fun v014RefinementsMixingDeskAndWave8ModulesWorkEndToEnd() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // 1. Phase 1 Refinements: +MOD Search & Quick-Filter Tag Chips
+        session.openMenu(MenuKind.ADD_MODULE, 10L)
+        session.applySearchTag("REVERB", 12L)
+        val revMatches = session.modulesInMenuCategory()
+        assertTrue("Search tag REVERB should match CLUD·1 and REV·1", revMatches.contains(ModuleKind.FX_CLUD1) && revMatches.contains(ModuleKind.REV_SPRING))
+        session.applySearchTag("HARM", 14L)
+        assertTrue("Search tag HARM should match HARM·8", session.modulesInMenuCategory().contains(ModuleKind.OSC_HARM8))
+        session.onMenuBackspace(16L)
+        session.onMenuTextChar('M', 17L)
+        assertTrue(session.menuSearchQuery == "HARM")
+        px.begin(1920, 1080, zoomOutSteps = 1, full = true, nowMs = 18L)
+        painter.draw(px, displayIndex = 0, nowMs = 18L)
+        px.end()
+        session.onButtonB(19L)
+
+        // 2. Phase 1 Refinements: Unlimited Named User Patches (save / list / load / delete)
+        session.patchNameDraft = "MY DESK JAM"
+        session.saveNamedPatchQuick(20L)
+        val namedList = session.storage.listNamedPatches()
+        assertTrue("Named patch list must contain saved patch", namedList.contains("MY DESK JAM"))
+        session.openMenu(MenuKind.PATCHES, 22L)
+        px.begin(1920, 1080, zoomOutSteps = 1, full = true, nowMs = 23L)
+        painter.draw(px, displayIndex = 0, nowMs = 23L)
+        px.end()
+        session.loadNamedPatch("MY DESK JAM", 25L)
+        assertEquals("MY DESK JAM", session.doc.name)
+        session.deleteNamedPatch("MY DESK JAM", 26L)
+        assertTrue(!session.storage.listNamedPatches().contains("MY DESK JAM"))
+
+        // 3. Phase 1 Refinements: Invertible Macro Bindings (swaps min <-> max)
+        val m0 = session.doc.macros[0]
+        assertTrue(m0.bindings.isNotEmpty())
+        val origMin = m0.bindings[0].min
+        val origMax = m0.bindings[0].max
+        session.viewports[0].mode = ViewportMode.PERFORM
+        px.begin(1920, 1080, zoomOutSteps = 1, full = true, nowMs = 30L)
+        painter.draw(px, displayIndex = 0, nowMs = 30L)
+        px.end()
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MACRO_BIND, 20)
+        session.onButtonADown(32L)
+        assertEquals(origMax, session.doc.macros[0].bindings[0].min, 0.001f)
+        assertEquals(origMin, session.doc.macros[0].bindings[0].max, 0.001f)
+
+        // 4. Phase 2 Dedicated Mixing Desk: STUDIO DESK JAM preset, auto-labeled strips, expand +4 CH, Mute/Solo/Link, Fader, WAV Rec, JSON persistence!
+        val deskIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "STUDIO DESK JAM" }
+        assertTrue("STUDIO DESK JAM preset must exist", deskIdx >= 0)
+        session.loadFactoryPreset(deskIdx, 40L)
+        assertEquals("STUDIO DESK JAM should open secondary viewport on DESK", ViewportMode.DESK, session.viewports[1].mode)
+        assertEquals("CH1 auto-labels from DYN·2 patched into DSK·4", "DYN·2", session.deskChannelLabel(0))
+        assertEquals("CH2 auto-labels from ACID·3 patched into DSK·4", "ACID·3", session.deskChannelLabel(1))
+        assertEquals("CH3 auto-labels from POP·K patched into DSK·4", "POP·K", session.deskChannelLabel(2))
+        assertEquals("Unpatched CH5 falls back to CH 5", "CH 5", session.deskChannelLabel(4))
+
+        session.toggleDeskMode(0, 45L)
+        assertEquals(ViewportMode.DESK, session.viewports[0].mode)
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 50L)
+        painter.draw(px, displayIndex = 0, nowMs = 50L)
+        px.end()
+        px.begin(960, 540, zoomOutSteps = 0, full = true, nowMs = 52L)
+        painter.draw(px, displayIndex = 0, nowMs = 52L)
+        px.end()
+
+        // Expand 8 -> 12 -> 16 channels, toggle Mute/Solo/Link & REC ARM, adjust fader, verify JSON round-trip!
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_DESK_BTN, 16 * 16 + 12)
+        session.onButtonADown(55L)
+        assertEquals(12, session.doc.desk.visibleChannels)
+        session.setDeskDialValue(0 * 16 + 0, 0.90f, 56L)
+        assertEquals(0.90f, session.doc.desk.channels[0].gain, 0.001f)
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_DESK_BTN, 0 * 16 + 2)
+        session.onButtonADown(57L)
+        assertTrue(session.doc.desk.channels[0].mute)
+        val savedJson = session.toJson()
+        session.loadJson(savedJson, 60L)
+        assertEquals(12, session.doc.desk.visibleChannels)
+        assertEquals(0.90f, session.doc.desk.channels[0].gain, 0.001f)
+        assertTrue(session.doc.desk.channels[0].mute)
+
+        // 5. Phase 3 Wave 8 Modules: HARMONIC VOCODER LAB + HARM·8 interactive drawbars + WAVE·1 Value Picker + Auto-Tune!
+        val vocIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "HARMONIC VOCODER LAB" }
+        assertTrue("HARMONIC VOCODER LAB preset must exist", vocIdx >= 0)
+        session.loadFactoryPreset(vocIdx, 70L)
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 75L)
+        painter.draw(px, displayIndex = 0, nowMs = 75L)
+        px.end()
+        val wave = session.doc.modules.first { it.kind == ModuleKind.OSC_WAVE1 }
+        assertTrue(session.openValuePickerForButton(wave.id, 0, 80L))
+        assertEquals(8, session.pickerOptions.size)
+        session.executeMenuItem(7, 82L) // CHIP 4-BIT
+        assertEquals(7f, session.doc.param(wave.id, 4), 0.01f)
+        assertTrue(TuningHelper.editActionsFor(ModuleKind.OSC_WAVE1).isNotEmpty())
+        assertTrue(TuningHelper.editActionsFor(ModuleKind.OSC_HARM8).isNotEmpty())
+        // Live Voltage Probe appears in footer when focusing a jack!
+        val harm = session.doc.modules.first { it.kind == ModuleKind.OSC_HARM8 }
+        session.telemetry.outPeaks[harm.id][0] = 3.4f
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_JACK_OUT, harm.id, 0)
+        session.onDpad(0, 0, fine = false, nowMs = 85L)
+        // Directly describe jack to confirm live voltage tag
+        session.viewports[0].mode = ViewportMode.RACK
+        session.onTouchDown(0, session.viewports[0].jackX[TargetId.pack(TargetId.KIND_JACK_OUT, harm.id, 0)] ?: 10, session.viewports[0].jackY[TargetId.pack(TargetId.KIND_JACK_OUT, harm.id, 0)] ?: 10, 0f, 0f, 90L)
+        assertTrue("Status should contain live voltage probe tag", session.statusMessage.contains("V]"))
     }
 }

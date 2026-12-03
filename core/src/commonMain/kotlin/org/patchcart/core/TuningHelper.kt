@@ -51,7 +51,12 @@ object TuningHelper {
         ModuleKind.ALIS_OSC,
         ModuleKind.VOX_PLUK, ModuleKind.VOX_ACID, ModuleKind.VOX_BELL,
         ModuleKind.VOX_DRON, ModuleKind.VOX_FORM, ModuleKind.VOX_CHIP,
-        ModuleKind.VOX_RESO3 -> if (paramIdx == 0) PITCH_4OCT_NOTCHES else emptyList()
+        ModuleKind.VOX_RESO3, ModuleKind.OSC_WAVE1, ModuleKind.OSC_HARM8 -> if (paramIdx == 0) PITCH_4OCT_NOTCHES else emptyList()
+        ModuleKind.ENV_FUNC4 -> if (paramIdx in 8..11 || paramIdx == 2 || paramIdx == 6) CENTER_NOTCH else emptyList()
+        ModuleKind.FX_DYN2 -> if (paramIdx == 4) CENTER_NOTCH else emptyList()
+        ModuleKind.FX_VOC8 -> if (paramIdx == 0) CENTER_NOTCH else emptyList()
+        ModuleKind.FX_DRIV1 -> if (paramIdx == 1 || paramIdx == 2) CENTER_NOTCH else emptyList()
+        ModuleKind.FX_FLNG1 -> if (paramIdx == 3) CENTER_NOTCH else emptyList()
         ModuleKind.FX_RAIN8 -> if (paramIdx == 2 || paramIdx == 3) CENTER_NOTCH else emptyList()
         ModuleKind.FX_GRAN1 -> if (paramIdx == 3) CENTER_NOTCH else emptyList()
         ModuleKind.CV_ALU8 -> if (paramIdx == 2) CENTER_NOTCH else emptyList()
@@ -113,7 +118,7 @@ object TuningHelper {
         ModuleKind.ALIS_OSC, ModuleKind.COMB_1,
         ModuleKind.VOX_PLUK, ModuleKind.VOX_ACID, ModuleKind.VOX_BELL,
         ModuleKind.VOX_DRON, ModuleKind.VOX_FORM, ModuleKind.VOX_CHIP,
-        ModuleKind.VOX_RESO3 -> listOf(
+        ModuleKind.VOX_RESO3, ModuleKind.OSC_WAVE1, ModuleKind.OSC_HARM8 -> listOf(
             TuneAction("♪ TUNE → C4 (0V, A4=440 STD)", listOf(0 to 0.5000f), "TUNED TO C4 (261.6 Hz · A4=440)"),
             TuneAction("♪ TUNE → A4 (440.0 Hz)", listOf(0 to 0.6875f), "TUNED TO A4 (440.0 Hz)"),
         )

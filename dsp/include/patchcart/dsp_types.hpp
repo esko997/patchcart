@@ -15,6 +15,9 @@ constexpr int MAX_CABLES = 512;
 constexpr int BUS_CHANNELS = 6;           // Ports per BUS·6 module (6 sends + 6 receives)
 constexpr int BUS_BANKS    = 4;           // 4 selectable Bus Banks (A:1-6, B:7-12, C:13-18, D:19-24)
 constexpr int TOTAL_BUS_CHANNELS = BUS_CHANNELS * BUS_BANKS; // 24 independent virtual summing rails!
+constexpr int DESK_CHANNELS      = 16;  // 16-channel dedicated Mixing Desk console (4 banks of DSK·4!)
+constexpr int DESK_CH_PARAMS     = 11;  // Gain, Pan, Mute, Solo, EqLow, EqMid, EqHigh, Comp, SendA, SendB, StereoLink
+constexpr int DESK_MASTER_PARAMS = 6;   // MasterGain, MasterComp, AuxRetA, AuxRetB, RecArm, RecSave
 constexpr int SCOPE_SAMPLES = 64;
 
 constexpr float AUDIO_NOMINAL_V = 5.0f;   // ±5V = 10 Vpp nominal audio
@@ -115,6 +118,17 @@ enum class ModuleType : int32_t {
     VOX_RESO3   = 82, // RESO·3 Sympathetic Triple Modal Physical Resonator
     MOD_CHAO1   = 83, // CHAO·1 3D Strange Attractor Chaos Modulator (Lorenz/Rossler/Halvorsen)
     FX_TAPE3    = 84, // TAPE·3 Stereo Ensemble Chorus & VHS Tape Wobble
+    // Phase 2 + Wave 8 — Mixing Desk Bridge & 9 New Studio/Analog/Spectral Modules (85..94 -> 95 total!)
+    PLAY_DSK4   = 85, // DSK·4 4-Ch Desk Send & Aux Return Bridge (CH 1-16 + AUX A/B)
+    ENV_FUNC4   = 86, // FUNC·4 4-Ch Analog Function Computer (Slew/Trig/Curve/Attenuverter/Sum/OR)
+    ENV_MSEG1   = 87, // MSEG·1 6-Stage Looping & Bouncing-Ball Envelope (DAHDSR)
+    MOD_VCA4    = 88, // VCA·4 Quad Cascading VCA & Mixer
+    FX_DYN2     = 89, // DYN·2 Sidechain Bus Compressor + DJ Performance Isolator
+    OSC_WAVE1   = 90, // WAVE·1 Morphing 8-Bank Wavetable & Spectral Oscillator
+    OSC_HARM8   = 91, // HARM·8 8-Harmonic Additive Drawbar Oscillator
+    FX_VOC8     = 92, // VOC·8 8-Band Analog Filter-Bank Vocoder
+    FX_DRIV1    = 93, // DRIV·1 Multi-Stage Analog Saturator / Tube / Fuzz + Tilt EQ
+    FX_FLNG1    = 94, // FLNG·1 Through-Zero Stereo BBD Flanger & Barberpole Phaser
 };
 
 struct CableSpec {
@@ -141,6 +155,9 @@ struct EngineTelemetry {
     float crtA[SCOPE_SAMPLES]{};
     float crtB[SCOPE_SAMPLES]{};
     float busPeak[BUS_CHANNELS]{};
+    float deskPeak[DESK_CHANNELS]{};
+    float deskMasterPeakL = 0.0f;
+    float deskMasterPeakR = 0.0f;
     int32_t moduleCount = 0;
     ModuleTelemetry modules[MAX_MODULES]{};
 };

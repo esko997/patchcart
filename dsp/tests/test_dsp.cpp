@@ -731,5 +731,102 @@ int main() {
                   << rms << "\n";
     }
 
+    // 15. Phase 2: Dedicated 16-Channel Mixing Desk + DSK·4 Send/Aux Loop + Solo/Mute + Additive with OUT·M!
+    {
+        Engine eng(SR);
+        int32_t vco  = eng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t dsk  = eng.addModule(ModuleType::PLAY_DSK4);
+        int32_t aux  = eng.addModule(ModuleType::PLAY_DSK4);
+        int32_t rev  = eng.addModule(ModuleType::FX_CLUD1);
+
+        eng.setParam(dsk, 0, 0.0f); // Bank 0 = CH 1-4
+        eng.setParam(aux, 0, 4.0f); // Bank 4 = AUX A/B Send & Return!
+        eng.setDeskChannelParam(0, 0, 0.85f); // CH1 Gain
+        eng.setDeskChannelParam(0, 4, 0.75f); // EQ Low boost
+        eng.setDeskChannelParam(0, 7, 0.45f); // Channel Comp
+        eng.setDeskChannelParam(0, 8, 0.65f); // Aux Send A -> CLUD·1!
+
+        eng.addCable(vco, 0, dsk, 0); // VCO -> Desk CH1
+        eng.addCable(aux, 0, rev, 0); // Aux A L -> CLUD·1 IN L
+        eng.addCable(aux, 1, rev, 1); // Aux A R -> CLUD·1 IN R
+        eng.addCable(rev, 0, aux, 0); // CLUD·1 OUT L -> Aux Ret A L
+        eng.addCable(rev, 1, aux, 1); // CLUD·1 OUT R -> Aux Ret A R
+        eng.commit();
+
+        std::vector<float> buf(16000 * 2, 0.0f);
+        eng.render(buf.data(), 16000);
+        double energy = 0.0;
+        for (float s : buf) {
+            if (!std::isfinite(s)) return fail("Mixing Desk + Aux loop produced NaN/Inf");
+            energy += s * s;
+        }
+        const double rmsLive = std::sqrt(energy / buf.size());
+        if (rmsLive < 0.08) return fail("Mixing Desk CH1 silent without OUT_MASTER");
+
+        const auto tel = eng.readTelemetry();
+        if (tel.deskPeak[0] < 0.05f || tel.deskMasterPeakL < 0.05f) {
+            return fail("Mixing Desk telemetry peaks missing");
+        }
+
+        // Mute CH1 -> output should drop cleanly to silence!
+        eng.setDeskChannelParam(0, 2, 1.0f); // MUTE
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        eng.render(buf.data(), 16000); // let reverb tail decay
+        eng.render(buf.data(), 16000);
+        double mutedEnergy = 0.0;
+        for (float s : buf) mutedEnergy += s * s;
+        const double rmsMuted = std::sqrt(mutedEnergy / buf.size());
+        if (rmsMuted >= rmsLive * 0.25) return fail("Mixing Desk CH1 mute did not silence strip");
+        std::cout << "[PASS] Dedicated 16-Ch Mixing Desk + DSK·4 + Aux A/B Send-Return + Mute verified: RMS="
+                  << rmsLive << " -> muted=" << rmsMuted << "\n";
+    }
+
+    // 16. Phase 3 / Wave 8: All 9 New Wave 8 Modules (86..94) verified end-to-end!
+    {
+        Engine eng(SR);
+        int32_t func = eng.addModule(ModuleType::ENV_FUNC4);
+        int32_t mseg = eng.addModule(ModuleType::ENV_MSEG1);
+        int32_t vca4 = eng.addModule(ModuleType::MOD_VCA4);
+        int32_t dyn  = eng.addModule(ModuleType::FX_DYN2);
+        int32_t wave = eng.addModule(ModuleType::OSC_WAVE1);
+        int32_t harm = eng.addModule(ModuleType::OSC_HARM8);
+        int32_t voc  = eng.addModule(ModuleType::FX_VOC8);
+        int32_t driv = eng.addModule(ModuleType::FX_DRIV1);
+        int32_t flng = eng.addModule(ModuleType::FX_FLNG1);
+        int32_t popk = eng.addModule(ModuleType::DRM_POPK);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        eng.setParam(mseg, 6, 2.0f); // BOUNCE mode!
+        eng.setParam(flng, 5, 2.0f); // BARB-UP barberpole!
+
+        eng.addCable(func, 2, mseg, 0); // FUNC EOR -> MSEG trigger
+        eng.addCable(func, 2, popk, 0); // FUNC EOR -> Kick (modulator + sidechain key!)
+        eng.addCable(func, 4, wave, 1); // FUNC SUM -> WAVE MORPH
+        eng.addCable(mseg, 0, vca4, 1); // MSEG -> VCA4 CV1
+        eng.addCable(wave, 0, vca4, 0); // WAVE -> VCA4 IN1
+        eng.addCable(harm, 0, voc,  1); // HARM -> VOC8 CARRIER
+        eng.addCable(popk, 0, voc,  0); // KICK -> VOC8 MODULATOR
+        eng.addCable(voc,  0, driv, 0); // VOC8 -> DRIV1
+        eng.addCable(driv, 0, flng, 0); // DRIV1 -> FLNG1
+        eng.addCable(vca4, 3, dyn,  0); // VCA4 MIX -> DYN2 L
+        eng.addCable(flng, 0, dyn,  1); // FLNG1 -> DYN2 R
+        eng.addCable(popk, 0, dyn,  2); // KICK -> DYN2 Sidechain Key!
+        eng.addCable(dyn,  0, out,  0);
+        eng.addCable(dyn,  1, out,  1);
+        eng.commit();
+
+        std::vector<float> buf(24000 * 2, 0.0f);
+        eng.render(buf.data(), 24000);
+        double energy = 0.0;
+        for (float s : buf) {
+            if (!std::isfinite(s)) return fail("Wave 8 9-module patch produced NaN/Inf");
+            energy += s * s;
+        }
+        const double rms = std::sqrt(energy / buf.size());
+        if (rms < 0.02) return fail("Wave 8 9-module patch silent");
+        std::cout << "[PASS] All 9 Wave 8 modules (86..94: FUNC·4, MSEG·1, VCA·4, DYN·2, WAVE·1, HARM·8, VOC·8, DRIV·1, FLNG·1) verified: RMS="
+                  << rms << "\n";
+    }
+
     return 0;
 }

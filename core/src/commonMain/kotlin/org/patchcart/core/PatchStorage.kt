@@ -7,6 +7,10 @@ interface PatchStorage {
     fun saveSlot(slot: Int, json: String): Boolean
     fun loadSlot(slot: Int): String?
     fun slotExists(slot: Int): Boolean
+    fun listNamedPatches(): List<String> = emptyList()
+    fun saveNamedPatch(name: String, json: String): Boolean = false
+    fun loadNamedPatch(name: String): String? = null
+    fun deleteNamedPatch(name: String): Boolean = false
     fun saveTheme(name: String) {}
     fun loadTheme(): String? = null
     fun saveBoolPref(key: String, value: Boolean) {}
@@ -15,11 +19,16 @@ interface PatchStorage {
 
 object MemoryPatchStorage : PatchStorage {
     private val map = HashMap<Int, String>()
+    private val named = LinkedHashMap<String, String>()
     private val bools = HashMap<String, Boolean>()
     private var savedTheme: String? = null
     override fun saveSlot(slot: Int, json: String): Boolean { map[slot] = json; return true }
     override fun loadSlot(slot: Int): String? = map[slot]
     override fun slotExists(slot: Int): Boolean = map.containsKey(slot)
+    override fun listNamedPatches(): List<String> = named.keys.toList()
+    override fun saveNamedPatch(name: String, json: String): Boolean { named[name] = json; return true }
+    override fun loadNamedPatch(name: String): String? = named[name]
+    override fun deleteNamedPatch(name: String): Boolean = named.remove(name) != null
     override fun saveTheme(name: String) { savedTheme = name }
     override fun loadTheme(): String? = savedTheme
     override fun saveBoolPref(key: String, value: Boolean) { bools[key] = value }

@@ -438,6 +438,56 @@ object ModuleGuides {
             "Dial RATE & DPTH for wide stereo swirl, WOBL for nostalgic tape wow & flutter, and WARM for cozy magnetic saturation.",
             "Drop TAPE·3 in ENSEMB mode after any dry VCO or CHIP·4 lead for instant widescreen vintage string-machine sheen.",
         )
+        ModuleKind.PLAY_DSK4 -> ModuleGuideEntry(
+            "Compact 4-channel bridge feeding the dedicated 16-Channel Mixing Desk (press DESK or F4) plus stereo Aux A & B Sends.",
+            "Tap the bank button to pick CH 1–4, 5–8, 9–12, 13–16, or AUX RET. Strips auto-label from whatever module you patch in!",
+            "Use a second DSK·4 in AUX RET mode: patch SAL/SAR -> CLUD·1 -> RAL/RAR for shared console reverb sends across all 16 strips!",
+        )
+        ModuleKind.ENV_FUNC4 -> ModuleGuideEntry(
+            "Legendary 4-channel analog function computer: two cycling/triggered/slew function generators + two DC/CV attenuverters + SUM/INV/OR.",
+            "Patch triggers to TR1/TR4 (or audio/CV to SG1/SG4 for slew limiting!), mix all 4 channels via ATN1–4 into SUM, INV, and OR.",
+            "Patch EOR -> TR4 and EOC -> TR1 for interlocking polyrhythmic LFOs, or use Ch2 (+10V norm) as a master macro offset!",
+        )
+        ModuleKind.ENV_MSEG1 -> ModuleGuideEntry(
+            "Expressive 6-stage DAHDSR envelope (Delay, Attack, Hold, Decay, Sustain, Release) with 1-Shot, Loop, and Bouncing-Ball modes.",
+            "Switch MODE to BOUNCE and ping GAT for accelerating gravity-ball envelopes; modulate SPD CV for dynamic polyrhythms.",
+            "Patch MSEG·1 in BOUNCE mode into a LPG·2 or VCA·4 CV to turn a single trigger into organic ping-pong percussive phrases!",
+        )
+        ModuleKind.MOD_VCA4 -> ModuleGuideEntry(
+            "Quad cascading VCA and active 4-channel mixer with continuous Linear-to-Exponential response curve.",
+            "Patch audio/CV to I1–I4 and envelopes/LFOs to C1–C4. Take individual O1–O3 outs or the summed cascading MIX at O4.",
+            "Turn LIN↔EXP left for clean CV modulation scaling, or right for punchy, percussive audio volume shaping.",
+        )
+        ModuleKind.FX_DYN2 -> ModuleGuideEntry(
+            "Stereo sidechain bus compressor with live Gain Reduction meter, 1-knob DJ LP↔HP sweep filter, and 3-band instant Isolator kills.",
+            "Patch your mix into INL/INR and a kick trigger/audio into KEY for classic pumping sidechain ducking!",
+            "Perform live breakdowns with the big center DJ LP↔HP dial and KILL LO / KILL MD / KILL HI buttons!",
+        )
+        ModuleKind.OSC_WAVE1 -> ModuleGuideEntry(
+            "Morphing 8-bank wavetable & spectral oscillator (Analog, Organ, Glass, Vocal, Brass, Bell, Metal, Chip) with wavefolder & sub.",
+            "Tap BANK (or Hold A to pick) and sweep MRPH live or via MRP CV; crank FOLD for rich harmonically folded timbres.",
+            "Patch a slow LFO into MRP and stepped S&H into BNK so every note morphs smoothly across entirely different spectral worlds!",
+        )
+        ModuleKind.OSC_HARM8 -> ModuleGuideEntry(
+            "8-harmonic additive drawbar oscillator with live interactive drawbars (1H–8H), Spectral Tilt, Odd/Even crossfade, and Detune.",
+            "Drag across the 8 drawbars to sculpt organ tones, hollow clarinets, or glassy bells; modulate TLT and O/E with CV!",
+            "Patch ALL OUT and EVN OUT to Left and Right channels (or a stereo delay) for huge harmonic stereo separation.",
+        )
+        ModuleKind.FX_VOC8 -> ModuleGuideEntry(
+            "8-band analog filter-bank vocoder with live 8-band spectrum analyzer, ±1 oct Formant Shift, Sibilance bypass, and Odd/Even stereo outs.",
+            "Patch speech (MIC·1) or drums (POP·K/MINIP) into MOD, and a rich chord or saw (DRON·3/HARM·8) into CAR!",
+            "Sweep SHFT up/down to transform talking synths from deep giant robots into bright crystalline choirs.",
+        )
+        ModuleKind.FX_DRIV1 -> ModuleGuideEntry(
+            "Multi-stage stereo analog saturator with Tape, Asymmetric Triode Tube, Octave Fuzz, and Wave-Fold circuits plus Tilt EQ & Mix.",
+            "Pick a CIRCUIT, dial DRIV and asymmetric BIAS for warm even harmonics, and balance lows vs highs with TILT.",
+            "Use lower MIX (~35%) in TUBE or FUZZ mode for thick parallel saturation that preserves punchy drum transients!",
+        )
+        ModuleKind.FX_FLNG1 -> ModuleGuideEntry(
+            "Through-Zero stereo BBD flanger & 6-stage endless-rising/falling Shepard Barberpole phaser with bipolar +/- feedback.",
+            "Try TZ-FLNG for deep tape-style zero-crossing cancellation, or BARB UP / BARB DN for hypnotic infinite rising/falling sweeps!",
+            "Sweep FDBK left of center for hollow negative-comb resonance, or right for soaring metallic jet sweeps.",
+        )
         else -> ModuleGuideEntry(
             kind.fullName,
             "Patch inputs at top/middle and take outputs at the bottom. Hover or focus any control for live readouts.",

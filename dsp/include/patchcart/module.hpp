@@ -39,6 +39,13 @@ struct ProcessContext {
     float* crtB = nullptr;
     int* crtWriteIdx = nullptr;
     const float* micBlock = nullptr;
+
+    // Dedicated 16-channel Mixing Desk buffers (written by DSK·4 modules, summed zero-latency!)
+    float* deskIn[DESK_CHANNELS]{};
+    const float* deskAuxSendA[2]{};
+    const float* deskAuxSendB[2]{};
+    float* deskAuxRetA[2]{};
+    float* deskAuxRetB[2]{};
 };
 
 struct SchmittTrigger {

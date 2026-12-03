@@ -33,7 +33,47 @@ inline void enableFlushToZero() noexcept {
 
 Engine::Engine(float sampleRate) {
     sampleRate_.store(sampleRate, std::memory_order_relaxed);
+    resetDeskDefaults();
     commit();
+}
+
+void Engine::resetDeskDefaults() noexcept {
+    for (int ch = 0; ch < DESK_CHANNELS; ++ch) {
+        deskChParams_[ch][0].store(0.75f, std::memory_order_relaxed); // GAIN (~0 dB)
+        deskChParams_[ch][1].store(0.50f, std::memory_order_relaxed); // PAN (center)
+        deskChParams_[ch][2].store(0.00f, std::memory_order_relaxed); // MUTE
+        deskChParams_[ch][3].store(0.00f, std::memory_order_relaxed); // SOLO
+        deskChParams_[ch][4].store(0.50f, std::memory_order_relaxed); // EQ LOW (0 dB)
+        deskChParams_[ch][5].store(0.50f, std::memory_order_relaxed); // EQ MID (0 dB)
+        deskChParams_[ch][6].store(0.50f, std::memory_order_relaxed); // EQ HIGH (0 dB)
+        deskChParams_[ch][7].store(0.00f, std::memory_order_relaxed); // COMP (off)
+        deskChParams_[ch][8].store(0.00f, std::memory_order_relaxed); // SEND A
+        deskChParams_[ch][9].store(0.00f, std::memory_order_relaxed); // SEND B
+        deskChParams_[ch][10].store(0.00f, std::memory_order_relaxed);// STEREO LINK
+        deskStrip_[ch] = DeskStripDsp{};
+    }
+    deskMasterParams_[0].store(0.78f, std::memory_order_relaxed); // MASTER GAIN
+    deskMasterParams_[1].store(0.18f, std::memory_order_relaxed); // MASTER GLUE COMP
+    deskMasterParams_[2].store(0.75f, std::memory_order_relaxed); // AUX RET A
+    deskMasterParams_[3].store(0.75f, std::memory_order_relaxed); // AUX RET B
+    deskMasterParams_[4].store(0.00f, std::memory_order_relaxed); // REC ARM
+    deskMasterParams_[5].store(0.00f, std::memory_order_relaxed); // REC SAVE
+    deskMasterCompEnv_ = 0.0f;
+    deskMasterPeakL_ = deskMasterPeakR_ = 0.0f;
+    deskRecPrevArm_ = false;
+    deskRecLastSave_ = 0.0f;
+    std::memset(deskAuxSendA_, 0, sizeof(deskAuxSendA_));
+    std::memset(deskAuxSendB_, 0, sizeof(deskAuxSendB_));
+}
+
+void Engine::setDeskChannelParam(int ch, int paramIndex, float value) noexcept {
+    if (ch < 0 || ch >= DESK_CHANNELS || paramIndex < 0 || paramIndex >= DESK_CH_PARAMS) return;
+    deskChParams_[ch][paramIndex].store(value, std::memory_order_relaxed);
+}
+
+void Engine::setDeskMasterParam(int paramIndex, float value) noexcept {
+    if (paramIndex < 0 || paramIndex >= DESK_MASTER_PARAMS) return;
+    deskMasterParams_[paramIndex].store(value, std::memory_order_relaxed);
 }
 
 Engine::~Engine() {
@@ -379,6 +419,11 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
     float* const curBase  = plan.buffers.data();
     float* const prevBase = plan.prevBuffers.data();
 
+    // Clear per-block Mixing Desk channel inputs & Aux returns before rack modules run
+    std::memset(deskInBuf_, 0, sizeof(deskInBuf_));
+    std::memset(deskAuxRetA_, 0, sizeof(deskAuxRetA_));
+    std::memset(deskAuxRetB_, 0, sizeof(deskAuxRetB_));
+
     for (int ni = 0; ni < nodeCount; ++ni) {
         const auto& node = plan.order[ni];
 
@@ -418,6 +463,11 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
         ctx.crtB = crtRingB_;
         ctx.crtWriteIdx = &crtWriteIdx_;
         ctx.micBlock = micBlock_;
+        for (int dc = 0; dc < DESK_CHANNELS; ++dc) ctx.deskIn[dc] = deskInBuf_[dc];
+        ctx.deskAuxSendA[0] = deskAuxSendA_[0]; ctx.deskAuxSendA[1] = deskAuxSendA_[1];
+        ctx.deskAuxSendB[0] = deskAuxSendB_[0]; ctx.deskAuxSendB[1] = deskAuxSendB_[1];
+        ctx.deskAuxRetA[0]  = deskAuxRetA_[0];  ctx.deskAuxRetA[1]  = deskAuxRetA_[1];
+        ctx.deskAuxRetB[0]  = deskAuxRetB_[0];  ctx.deskAuxRetB[1]  = deskAuxRetB_[1];
 
         for (int p = 0; p < node.numInputs; ++p) {
             ctx.inputs[p] = curBase + static_cast<size_t>(node.inBufIdx[p]) * BLOCK_SIZE;
@@ -453,6 +503,182 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
     // Save current buffers as previous block for any 1-block feedback edges next block
     if (!plan.buffers.empty()) {
         std::memcpy(prevBase, curBase, sizeof(float) * plan.buffers.size());
+    }
+
+    // --- Process Dedicated 16-Channel Mixing Desk (additive to OUT·M!) ---
+    bool anySolo = false;
+    for (int ch = 0; ch < DESK_CHANNELS; ++ch) {
+        if (deskChParams_[ch][3].load(std::memory_order_relaxed) >= 0.5f) {
+            anySolo = true;
+            break;
+        }
+    }
+    float deskSumL[BLOCK_SIZE]{};
+    float deskSumR[BLOCK_SIZE]{};
+    float nextAuxA_L[BLOCK_SIZE]{};
+    float nextAuxA_R[BLOCK_SIZE]{};
+    float nextAuxB_L[BLOCK_SIZE]{};
+    float nextAuxB_R[BLOCK_SIZE]{};
+    bool deskHasAudio = false;
+
+    const float eqLoAlpha = 1.0f - std::exp(-TWO_PI_F * 120.0f * invSr);
+    const float eqHiAlpha = 1.0f - std::exp(-TWO_PI_F * 4800.0f * invSr);
+    const float midG = std::tan(PI_F * 1100.0f * invSr);
+    const float midK = 0.85f;
+    const float midA1 = 1.0f / (1.0f + midG * (midG + midK));
+    const float midA2 = midG * midA1;
+    const float midA3 = midG * midA2;
+    const float compAtk = 1.0f - std::exp(-1.0f / (0.005f * sr));
+    const float compRel = 1.0f - std::exp(-1.0f / (0.090f * sr));
+
+    for (int ch = 0; ch < DESK_CHANNELS; ++ch) {
+        float inPeak = 0.0f;
+        for (int s = 0; s < BLOCK_SIZE; ++s) {
+            const float a = std::fabs(deskInBuf_[ch][s]);
+            if (a > inPeak) inPeak = a;
+        }
+        auto& st = deskStrip_[ch];
+        if (inPeak < 1e-6f && !st.active) {
+            st.peak *= 0.85f;
+            continue;
+        }
+        st.active = (inPeak >= 1e-6f || st.peak >= 1e-4f);
+        deskHasAudio = true;
+
+        const float gainP = std::clamp(deskChParams_[ch][0].load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const float panP  = std::clamp(deskChParams_[ch][1].load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const bool muted  = deskChParams_[ch][2].load(std::memory_order_relaxed) >= 0.5f;
+        const bool soloed = deskChParams_[ch][3].load(std::memory_order_relaxed) >= 0.5f;
+        const float eqLo  = (std::clamp(deskChParams_[ch][4].load(std::memory_order_relaxed), 0.0f, 1.0f) - 0.5f) * 2.0f; // -1..+1
+        const float eqMid = (std::clamp(deskChParams_[ch][5].load(std::memory_order_relaxed), 0.0f, 1.0f) - 0.5f) * 2.0f;
+        const float eqHi  = (std::clamp(deskChParams_[ch][6].load(std::memory_order_relaxed), 0.0f, 1.0f) - 0.5f) * 2.0f;
+        const float compP = std::clamp(deskChParams_[ch][7].load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const float sndA  = std::clamp(deskChParams_[ch][8].load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const float sndB  = std::clamp(deskChParams_[ch][9].load(std::memory_order_relaxed), 0.0f, 1.0f);
+        const bool linked = deskChParams_[ch & ~1][10].load(std::memory_order_relaxed) >= 0.5f;
+
+        const bool audible = !muted && (!anySolo || soloed);
+        // Fader taper: 0.75 = 0 dB unity, 1.0 = +4 dB boost
+        const float fader = audible ? (gainP * gainP * 1.78f) : 0.0f;
+        // Stereo-linked pairs automatically pan hard L (even) and hard R (odd)!
+        const float effPan = linked ? ((ch & 1) == 0 ? 0.0f : 1.0f) : panP;
+        const float panL = std::cos(effPan * 1.5707963f);
+        const float panR = std::sin(effPan * 1.5707963f);
+
+        const float loGain  = std::pow(2.0f, eqLo * 1.5f) - 1.0f;
+        const float midGain = std::pow(2.0f, eqMid * 1.5f) - 1.0f;
+        const float hiGain  = std::pow(2.0f, eqHi * 1.5f) - 1.0f;
+
+        float chPk = 0.0f;
+        for (int s = 0; s < BLOCK_SIZE; ++s) {
+            float x = deskInBuf_[ch][s];
+            // 3-band musical console EQ
+            st.lpLow += eqLoAlpha * (x - st.lpLow);
+            st.lpHigh += eqHiAlpha * (x - st.lpHigh);
+            const float v3 = x - st.midIc2;
+            const float v1 = midA1 * st.midIc1 + midA2 * v3;
+            const float v2 = st.midIc2 + midA2 * st.midIc1 + midA3 * v3;
+            st.midIc1 = 2.0f * v1 - st.midIc1;
+            st.midIc2 = 2.0f * v2 - st.midIc2;
+            const float hiBand = x - st.lpHigh;
+            x = x + st.lpLow * loGain + v1 * midGain + hiBand * hiGain;
+
+            // Per-channel punch compressor
+            if (compP > 0.01f) {
+                const float ax = std::fabs(x) * 0.2f; // normalize ±5V -> ±1
+                st.compEnv += ((ax > st.compEnv) ? compAtk : compRel) * (ax - st.compEnv);
+                const float thr = 0.55f - compP * 0.42f;
+                if (st.compEnv > thr) {
+                    const float over = st.compEnv - thr;
+                    const float gr = 1.0f / (1.0f + over * (2.5f + compP * 6.0f));
+                    x *= gr;
+                }
+                x *= (1.0f + compP * 0.55f); // automatic makeup gain
+            }
+
+            const float post = x * fader;
+            const float ap = std::fabs(post) * 0.2f;
+            if (ap > chPk) chPk = ap;
+
+            const float pL = post * panL;
+            const float pR = post * panR;
+            deskSumL[s] += pL;
+            deskSumR[s] += pR;
+            if (sndA > 0.005f) { nextAuxA_L[s] += pL * sndA; nextAuxA_R[s] += pR * sndA; }
+            if (sndB > 0.005f) { nextAuxB_L[s] += pL * sndB; nextAuxB_R[s] += pR * sndB; }
+        }
+        st.peak = std::max(chPk, st.peak * 0.88f);
+    }
+
+    // Store Aux Send A/B for next block's DSK·4 AUX outputs
+    for (int s = 0; s < BLOCK_SIZE; ++s) {
+        deskAuxSendA_[0][s] = sanitizeVolt(nextAuxA_L[s]);
+        deskAuxSendA_[1][s] = sanitizeVolt(nextAuxA_R[s]);
+        deskAuxSendB_[0][s] = sanitizeVolt(nextAuxB_L[s]);
+        deskAuxSendB_[1][s] = sanitizeVolt(nextAuxB_R[s]);
+    }
+
+    // Sum Aux Returns into Desk Master Bus
+    const float retA = std::clamp(deskMasterParams_[2].load(std::memory_order_relaxed), 0.0f, 1.0f) * 1.4f;
+    const float retB = std::clamp(deskMasterParams_[3].load(std::memory_order_relaxed), 0.0f, 1.0f) * 1.4f;
+    for (int s = 0; s < BLOCK_SIZE; ++s) {
+        const float rL = deskAuxRetA_[0][s] * retA + deskAuxRetB_[0][s] * retB;
+        const float rR = deskAuxRetA_[1][s] * retA + deskAuxRetB_[1][s] * retB;
+        if (std::fabs(rL) + std::fabs(rR) > 1e-6f) deskHasAudio = true;
+        deskSumL[s] += rL;
+        deskSumR[s] += rR;
+    }
+
+    // Desk Master Bus Glue Compressor + Soft Limiter + Additive Sum into Engine outL/outR!
+    const float mGainP = std::clamp(deskMasterParams_[0].load(std::memory_order_relaxed), 0.0f, 1.0f);
+    const float mCompP = std::clamp(deskMasterParams_[1].load(std::memory_order_relaxed), 0.0f, 1.0f);
+    const float mGain  = mGainP * mGainP * 1.65f;
+    float dmPkL = 0.0f, dmPkR = 0.0f;
+    if (deskHasAudio) {
+        for (int s = 0; s < BLOCK_SIZE; ++s) {
+            float l = deskSumL[s] * 0.2f; // normalize ±5V -> ±1.0
+            float r = deskSumR[s] * 0.2f;
+            if (mCompP > 0.01f) {
+                const float det = std::max(std::fabs(l), std::fabs(r));
+                deskMasterCompEnv_ += ((det > deskMasterCompEnv_) ? compAtk : compRel) * (det - deskMasterCompEnv_);
+                const float thr = 0.65f - mCompP * 0.42f;
+                if (deskMasterCompEnv_ > thr) {
+                    const float gr = 1.0f / (1.0f + (deskMasterCompEnv_ - thr) * (2.0f + mCompP * 5.0f));
+                    l *= gr; r *= gr;
+                }
+                const float mk = 1.0f + mCompP * 0.45f;
+                l *= mk; r *= mk;
+            }
+            l = fastTanh(l * mGain * 0.90f) * 1.11f;
+            r = fastTanh(r * mGain * 0.90f) * 1.11f;
+            dmPkL = std::max(dmPkL, std::fabs(l));
+            dmPkR = std::max(dmPkR, std::fabs(r));
+            // Sum cleanly into main stereo output alongside any OUT·M in the rack!
+            outL[s] = fastTanh((outL[s] + l) * 0.92f) * 1.08f;
+            outR[s] = fastTanh((outR[s] + r) * 0.92f) * 1.08f;
+            scopeRing_[scopeWriteIdx_] = 0.5f * (outL[s] + outR[s]);
+            scopeWriteIdx_ = (scopeWriteIdx_ + 1) & (SCOPE_SAMPLES - 1);
+        }
+    }
+    deskMasterPeakL_ = std::max(dmPkL, deskMasterPeakL_ * 0.88f);
+    deskMasterPeakR_ = std::max(dmPkR, deskMasterPeakR_ * 0.88f);
+
+    // Built-in Desk Master 24-bit WAV Recorder (records final stereo output when Desk REC is armed!)
+    const bool deskArm = deskMasterParams_[4].load(std::memory_order_relaxed) >= 0.5f;
+    const float deskSave = deskMasterParams_[5].load(std::memory_order_relaxed);
+    if (deskArm && !deskRecPrevArm_) {
+        recorder_.setSampleRate(static_cast<int>(sr));
+        recorder_.requestRecord(true);
+    } else if (!deskArm && deskRecPrevArm_) {
+        recorder_.requestRecord(false);
+    }
+    deskRecPrevArm_ = deskArm;
+    if (deskSave != deskRecLastSave_) {
+        deskRecLastSave_ = deskSave;
+        recorder_.requestFinalize();
+    }
+    if (deskArm) {
+        recorder_.pushBlock(outL, outR, BLOCK_SIZE);
     }
 
     // Publish lock-free UI telemetry every 8 blocks (~187 Hz, super cheap!)
@@ -495,6 +721,11 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
             }
             tel.busPeak[p] = best;
         }
+        for (int ch = 0; ch < DESK_CHANNELS; ++ch) {
+            tel.deskPeak[ch] = deskStrip_[ch].peak;
+        }
+        tel.deskMasterPeakL = deskMasterPeakL_;
+        tel.deskMasterPeakR = deskMasterPeakR_;
 
         int mCount = 0;
         for (int ni = 0; ni < nodeCount && mCount < MAX_MODULES; ++ni) {

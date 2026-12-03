@@ -628,6 +628,91 @@ object ParamFormat {
                 5 -> TAPE3_MODES[v.roundToInt().coerceIn(0, 2)]
                 else -> pct
             }
+            ModuleKind.PLAY_DSK4 -> DSK4_BANKS[v.roundToInt().coerceIn(0, 4)]
+            ModuleKind.ENV_FUNC4 -> when (paramIdx) {
+                0 -> "RISE1 ${msStr(1.5 * 2.0.pow(v * 11.4))}"
+                1 -> "FALL1 ${msStr(1.5 * 2.0.pow(v * 11.4))}"
+                2 -> "CRV1 ${if (v < 0.35f) "LOG" else if (v > 0.65f) "EXP" else "LIN"}"
+                3 -> if (v >= 0.5f) "CYC1 ON" else "CYC1 OFF"
+                4 -> "RISE4 ${msStr(1.5 * 2.0.pow(v * 11.4))}"
+                5 -> "FALL4 ${msStr(1.5 * 2.0.pow(v * 11.4))}"
+                6 -> "CRV4 ${if (v < 0.35f) "LOG" else if (v > 0.65f) "EXP" else "LIN"}"
+                7 -> if (v >= 0.5f) "CYC4 ON" else "CYC4 OFF"
+                8, 9, 10, 11 -> "ATN${paramIdx - 7} ${signedPct((v - 0.5f) * 200f)}"
+                else -> pct
+            }
+            ModuleKind.ENV_MSEG1 -> when (paramIdx) {
+                0 -> "DLY ${msStr(v * v * 1500.0)}"
+                1 -> "ATK ${msStr(1.5 * 2.0.pow(v * 11.4))}"
+                2 -> "HLD ${msStr(v * v * 1200.0)}"
+                3 -> "DEC ${msStr(1.5 * 2.0.pow(v * 11.4))}"
+                4 -> "SUS $pct"
+                5 -> "REL ${msStr(1.5 * 2.0.pow(v * 11.4))}"
+                6 -> MSEG1_MODES[v.roundToInt().coerceIn(0, 2)]
+                7 -> "CRV $pct"
+                else -> pct
+            }
+            ModuleKind.MOD_VCA4 -> when (paramIdx) {
+                in 0..3 -> "LVL${paramIdx + 1} $pct"
+                4 -> if (v < 0.3f) "LIN" else if (v > 0.7f) "EXP" else "HYB $pct"
+                else -> pct
+            }
+            ModuleKind.FX_DYN2 -> when (paramIdx) {
+                0 -> "THR $pct"
+                1 -> "RAT ${(1.5f + v * 10f).roundToInt()}:1"
+                2 -> "REL ${msStr(30.0 + v * v * 450.0)}"
+                3 -> "MKP +${(v * 12f).roundToInt()}dB"
+                4 -> when {
+                    v < 0.46f -> "DJ LP ${(v * 200f).roundToInt()}%"
+                    v > 0.54f -> "DJ HP ${((v - 0.5f) * 200f).roundToInt()}%"
+                    else -> "DJ OPEN"
+                }
+                5 -> if (v >= 0.5f) "LO KILL" else "LO LIVE"
+                6 -> if (v >= 0.5f) "MID KILL" else "MID LIVE"
+                7 -> if (v >= 0.5f) "HI KILL" else "HI LIVE"
+                else -> pct
+            }
+            ModuleKind.OSC_WAVE1 -> when (paramIdx) {
+                0 -> "${noteName(((v - 0.5f) * 48f).roundToInt())} ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "MORPH $pct"
+                2 -> "FOLD $pct"
+                3 -> "SUB $pct"
+                4 -> WAVE1_BANKS[v.roundToInt().coerceIn(0, 7)]
+                else -> pct
+            }
+            ModuleKind.OSC_HARM8 -> when (paramIdx) {
+                0 -> "${noteName(((v - 0.5f) * 48f).roundToInt())} ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "TILT ${signedPct((v - 0.5f) * 200f)}"
+                2 -> "O/E ${if (v < 0.42f) "ODD" else if (v > 0.58f) "EVEN" else "BAL"}"
+                3 -> "DET $pct"
+                in 4..11 -> "H${paramIdx - 3} $pct"
+                else -> pct
+            }
+            ModuleKind.FX_VOC8 -> when (paramIdx) {
+                0 -> "SHFT ${signedInt(((v - 0.5f) * 24f).roundToInt())}ST"
+                1 -> "REL ${msStr(12.0 + v * v * 250.0)}"
+                2 -> "SIBL $pct"
+                3 -> "Q $pct"
+                4 -> "MIX $pct"
+                else -> pct
+            }
+            ModuleKind.FX_DRIV1 -> when (paramIdx) {
+                0 -> "DRIV $pct"
+                1 -> "BIAS ${signedPct((v - 0.5f) * 200f)}"
+                2 -> "TILT ${signedPct((v - 0.5f) * 200f)}"
+                3 -> "MIX $pct"
+                4 -> DRIV1_MODES[v.roundToInt().coerceIn(0, 3)]
+                else -> pct
+            }
+            ModuleKind.FX_FLNG1 -> when (paramIdx) {
+                0 -> "RATE ${hzStr(0.05 * 2.0.pow(v * 6.8))}"
+                1 -> "DPTH $pct"
+                2 -> "MAN $pct"
+                3 -> "FDBK ${signedPct((v - 0.5f) * 200f)}"
+                4 -> "MIX $pct"
+                5 -> FLNG1_MODES[v.roundToInt().coerceIn(0, 3)]
+                else -> pct
+            }
             else -> pct
         }
     }
@@ -646,6 +731,11 @@ object ParamFormat {
     val RESO3_MODELS = arrayOf("MODAL BAR", "SYMPATH", "STRING")
     val CHAO1_ATTS = arrayOf("LORENZ", "ROSSLER", "HALVORS")
     val TAPE3_MODES = arrayOf("DIMENS", "ENSEMB", "VHS TAPE")
+    val DSK4_BANKS = arrayOf("CH 1–4", "CH 5–8", "CH 9–12", "CH 13–16", "AUX RET")
+    val MSEG1_MODES = arrayOf("1-SHOT", "LOOP", "BOUNCE")
+    val WAVE1_BANKS = arrayOf("ANALOG", "ORGAN", "GLASS", "VOCAL", "BRASS", "BELL", "METAL", "CHIP")
+    val DRIV1_MODES = arrayOf("TAPE", "TUBE", "FUZZ", "FOLD")
+    val FLNG1_MODES = arrayOf("TZ-FLNG", "JET", "BARB UP", "BARB DN")
 
     fun jackName(kind: ModuleKind, portIdx: Int, isOut: Boolean): String = when (kind) {
         ModuleKind.VCO_COMPLEX -> if (isOut) arrayOf("OUT", "SUB", "SIN").getOrElse(portIdx) { "O$portIdx" }
@@ -811,6 +901,26 @@ object ParamFormat {
                                   else arrayOf("SPD CV", "CHAOS CV", "RST").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.FX_TAPE3    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("IN L", "IN R", "RATE CV", "WOBL CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.PLAY_DSK4   -> if (isOut) arrayOf("AUX A L", "AUX A R", "AUX B L", "AUX B R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("DESK IN 1", "DESK IN 2", "DESK IN 3", "DESK IN 4").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.ENV_FUNC4   -> if (isOut) arrayOf("OUT 1", "OUT 4", "EOR 1", "EOC 4", "SUM", "INV SUM", "OR MAX").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("TRIG 1", "SIG 1", "BOTH 1", "IN 2 (+10V)", "IN 3 (+5V)", "TRIG 4", "SIG 4", "BOTH 4").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.ENV_MSEG1   -> if (isOut) arrayOf("ENV", "INV", "EOC").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("GATE", "SPD CV", "DEC CV", "RST").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MOD_VCA4    -> if (isOut) arrayOf("OUT 1", "OUT 2", "OUT 3", "MIX").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN 1", "CV 1", "IN 2", "CV 2", "IN 3", "CV 3", "IN 4", "CV 4").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FX_DYN2     -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN L", "IN R", "SIDECHAIN", "SWEEP CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.OSC_WAVE1   -> if (isOut) arrayOf("OUT", "SUB").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "MORPH CV", "BANK CV", "FOLD CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.OSC_HARM8   -> if (isOut) arrayOf("ALL OUT", "EVEN OUT").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "TILT CV", "ODD/EV CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FX_VOC8     -> if (isOut) arrayOf("ODD L", "EVEN R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("MOD IN", "CAR IN", "SHIFT CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FX_DRIV1    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN L", "IN R", "DRIVE CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FX_FLNG1    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN L", "IN R", "RATE CV", "MAN CV").getOrElse(portIdx) { "I$portIdx" }
     }
 
     /** Returns (Full Parameter Name, concise help description) for discoverable footer readouts. */
@@ -1379,6 +1489,75 @@ object ParamFormat {
             3 -> "Tape Warmth" to "soft magnetic saturation, HF rolloff & subtle hiss"
             4 -> "Dry / Wet Mix" to "blend dry signal with stereo ensemble/tape"
             else -> "Stereo Mode" to "Dimension chorus, 3-phase Ensemble, or VHS Tape"
+        }
+        ModuleKind.PLAY_DSK4 -> "Desk Bank" to "routes 4 inputs to Desk strips 1–16 or stereo Aux A/B Returns"
+        ModuleKind.ENV_FUNC4 -> when (paramIdx) {
+            0, 4 -> "Rise Time" to "attack or upward slew speed"
+            1, 5 -> "Fall Time" to "decay or downward slew speed"
+            2, 6 -> "Slope Curve" to "logarithmic ↔ linear ↔ exponential response"
+            3, 7 -> "Cycle Toggle" to "self-oscillate as audio/LFO function generator"
+            in 8..11 -> "Attenuverter ${paramIdx - 7}" to "bipolar level into SUM / INV / OR bus (Ch2=+10V, Ch3=+5V norm)"
+            else -> "Function" to ""
+        }
+        ModuleKind.ENV_MSEG1 -> when (paramIdx) {
+            0 -> "Pre-Delay" to "wait time after gate before attack begins"
+            1 -> "Attack" to "rise time to peak"
+            2 -> "Hold" to "flat plateau duration at peak"
+            3 -> "Decay" to "fall time to sustain (or bounce spacing)"
+            4 -> "Sustain" to "held level while gate is active"
+            5 -> "Release" to "fade time after gate drops"
+            6 -> "Envelope Mode" to "1-Shot DAHDSR, Looping LFO, or Bouncing-Ball physics"
+            else -> "Slope Curve" to "linear to snappy exponential decay shape"
+        }
+        ModuleKind.MOD_VCA4 -> when (paramIdx) {
+            in 0..3 -> "Channel ${paramIdx + 1} Gain" to "VCA level (Ch 4 output sums cascading mix)"
+            else -> "Response Curve" to "linear (CV) ↔ exponential (audio punch)"
+        }
+        ModuleKind.FX_DYN2 -> when (paramIdx) {
+            0 -> "Threshold" to "compression trigger level (supports external Sidechain)"
+            1 -> "Ratio" to "gentle glue (2:1) up to hard limiting (11:1)"
+            2 -> "Release" to "pumping recovery speed"
+            3 -> "Makeup Gain" to "boosts compressed signal"
+            4 -> "DJ Sweep" to "center=open, left=Low-Pass sweep, right=High-Pass sweep"
+            5, 6, 7 -> "Band Kill" to "instant DJ isolator band mute"
+            else -> "Dynamics" to ""
+        }
+        ModuleKind.OSC_WAVE1 -> when (paramIdx) {
+            0 -> "Pitch" to "1V/oct fundamental frequency (0V = C4)"
+            1 -> "Table Morph" to "scans smoothly across selected wavetable"
+            2 -> "Wavefold" to "adds rich folded overtones post-table"
+            3 -> "Sub Level" to "blends -1 octave square sub into main out"
+            else -> "Wavetable Bank" to "8 distinct spectral wavetable banks"
+        }
+        ModuleKind.OSC_HARM8 -> when (paramIdx) {
+            0 -> "Pitch" to "1V/oct fundamental frequency (0V = C4)"
+            1 -> "Spectral Tilt" to "darkens lows or brightens upper harmonics"
+            2 -> "Odd / Even" to "crossfades hollow odd vs lush even harmonics"
+            3 -> "Harmonic Detune" to "stretches upper partials into bells & shimmer"
+            in 4..11 -> "Harmonic ${paramIdx - 3} Drawbar" to "additive sine partial level (drag across bars)"
+            else -> "Harmonic" to ""
+        }
+        ModuleKind.FX_VOC8 -> when (paramIdx) {
+            0 -> "Formant Shift" to "shifts synthesis filter bank ±1 octave (robot ↔ chipmunk)"
+            1 -> "Envelope Release" to "smoothing time of the 8 band followers"
+            2 -> "Sibilance" to "bypasses high-frequency consonants from MOD for clarity"
+            3 -> "Filter Q" to "band sharpness from smooth choir to razor robotics"
+            else -> "Dry / Wet Mix" to "blends carrier with 8-band vocoded stereo out"
+        }
+        ModuleKind.FX_DRIV1 -> when (paramIdx) {
+            0 -> "Saturation Drive" to "input gain into analog waveshaper"
+            1 -> "Asymmetric Bias" to "shifts DC bias for rich even-order tube harmonics"
+            2 -> "Tilt EQ" to "one-knob dark warmth ↔ bright bite tone balance"
+            3 -> "Dry / Wet Mix" to "parallel compression/saturation blend"
+            else -> "Analog Circuit" to "Warm Tape, Triode Tube, Octave Fuzz, or Wave-Fold"
+        }
+        ModuleKind.FX_FLNG1 -> when (paramIdx) {
+            0 -> "Sweep Rate" to "flanger / barberpole modulation speed"
+            1 -> "Sweep Depth" to "comb excursion range"
+            2 -> "Manual Delay" to "base comb notch center (VC-able)"
+            3 -> "Regen Feedback" to "positive metallic jet ↔ negative hollow pipe"
+            4 -> "Dry / Wet Mix" to "blend dry with stereo flanger/phaser"
+            else -> "Sweep Mode" to "Through-Zero Flanger, Jet, Barberpole Up, or Barberpole Down"
         }
         else -> kind.title to kind.fullName
     }
