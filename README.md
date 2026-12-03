@@ -4,7 +4,7 @@
 
 **PatchCart** is a pixel-art modular synthesizer for **Android handhelds, phones, tablets** (including dual-screen devices like the AYN Thor and Retroid Pocket Duo) and **Linux `x86_64` AppImage** (Bazzite, Steam Deck, Arch, Ubuntu) — built in the integer-scaled **Cartridge** visual language shared with [Thor Tracker](https://github.com/esko997/thortracker) via [cartridge-ui](https://github.com/esko997/cartridge-ui).
 
-All 95 modules, presets, and UI controls are **100% original and brand-clean** while speaking real Eurorack voltage conventions (`±5 V` audio, `1 V/oct` pitch, audio-rate modulation everywhere).
+All **100 modules**, presets, and UI controls are **100% original and brand-clean** while speaking real Eurorack voltage conventions (`±5 V` audio, `1 V/oct` pitch, audio-rate modulation everywhere).
 
 ---
 
@@ -24,41 +24,42 @@ All 95 modules, presets, and UI controls are **100% original and brand-clean** w
 
 ## Unique Features
 
-- **95 Brand-Clean Modules & 16 Factory Presets:** Spanning classic analog oscillators/filters, West Coast wavefolders & LPGs, physical modeling (`PLUK·1`, `RESO·3`, `COMB·1`), vintage-inspired esoteric drum machines (`POP·K`, `MTL·78`, `MINI·P`, `ZAP·1`, `CLNG·1`, `BONG·2`), polymetric & generative sequencers (`GRID·8`, `DUAL·8`, `CART·4`, `TURG·1`, `POLY·6`, `PROG·4`, `CHRD·3`, `MARK·1`, `CURV·8`), dedicated S&H / VC frequency divider / 8-bit analog computer (`SH·2`, `FDIV·2`, `ALU·8`), deep VC FX (`RAIN·8`, `CLUD·1`, `GRAN·1`, `TAPE·3`, `VOC·8`, `DRIV·1`, `FLNG·1`), and an analog function computer (`FUNC·4`) + bouncing-ball envelope (`MSEG·1`).
+- **100 Brand-Clean Modules & 20 Factory Presets (incl. 4 Unpatched Studio Racks):** Spanning classic analog oscillators/filters, West Coast wavefolders & LPGs, Phase-Distortion (`PD·1`) & Dual Thru-Zero Linear Phase-Modulation (`PHAS·2`) oscillators, physical modeling (`PLUK·1`, `RESO·3`, `COMB·1`), vintage-inspired esoteric drum machines (`POP·K`, `MTL·78`, `MINI·P`, `ZAP·1`, `CLNG·1`, `BONG·2`) + a **16-slice breakbeat chopper & live resampler (`BRK·8`)**, polymetric & generative sequencers (`GRID·8`, `DUAL·8`, `CART·4`, `TURG·1`, `POLY·6`, `PROG·4`, `CHRD·3`, `MARK·1`, `CURV·8`), an **8-channel master clock-synced modulation engine (`OCTA·8`)**, a **6-in-1 analog utility toolbox (`TOOL·6`)**, dedicated S&H / VC frequency divider / 8-bit analog computer (`SH·2`, `FDIV·2`, `ALU·8`), deep VC FX (`RAIN·8`, `CLUD·1`, `GRAN·1`, `TAPE·3`, `VOC·8`, `DRIV·1`, `FLNG·1`), and an analog function computer (`FUNC·4`) + bouncing-ball envelope (`MSEG·1`). Plus 4 canned unpatched starting rigs (`STUDIO STARTER`, `SOLAR LAB II (UNPATCHED)`, `JUNGLE BREAKS RIG (UNPATCHED)`, `WEST COAST LAB (UNPATCHED)`).
 - **Bolted-On CV Expander Wings (`L2+B` / Right-Click → Expand CV Wing):** Keep base module faceplates compact and readable, then bolt a right-hand CV Expander Wing onto any module to expose modulation jacks + **per-jack bipolar attenuverter dials (`-100%` to `+100%`, center `0%` notch)** for every un-CV'd continuous knob. Live modulation dances around the base knob's rim — and collapsing the wing keeps all patched CV cables alive on a compact right-edge `CV` anchor badge.
 - **Dedicated 16-Channel Mixing Desk (`DESK` / `F4`) — Purely Additive:** Mix entirely in-rack (`MIX·4`, `VCA·4`, `DYN·2`, `OUT·M`, `REC·1`) whenever you want, *or* drop a compact **`DSK·4`** bridge into your rack to route up to 16 channels + shared stereo Aux A/B FX loops into a full console surface with auto-labeled strips, 3-band EQ, channel comp, Stereo-Link, Mute/Solo, vertical faders, glowing VU meters, Master Bus Glue Compressor, and built-in **24-bit stereo WAV recording**.
 - **Module Folding (`28 px` Spine Strip):** Collapse finished or "set-and-forget" utility modules down to a 28 px vertical spine to reclaim rack space while keeping every cable live and visible.
-- **Split-Pane Browser & Annotated Blueprint Guides:** Search or tag-filter (`S&H`, `CLK`, `DELAY`, `REVERB`, `DRUM`, `LFO`, `HARM`, `MIX`) inside `+MOD` / `REPLACE` with live 1:1 faceplate previews, or open any module's **Annotated Blueprint Guide** (`OVERVIEW` / `CONTROLS` / `JACKS`) with live callout leader lines.
+- **Split-Pane Browser, Cross-Category Tags & Annotated Blueprint Guides:** Search or cycle 8 cross-category tags (`CLOCK`, `CHORD`, `PITCH`, `CHAOS`, `LOGIC`, `STEREO`, `WEST`, `MIX`) with **`L1 / R1`** on controller (or mouse click) inside `+MOD` / `REPLACE` with live 1:1 faceplate previews, or open any module's **Annotated Blueprint Guide** (`OVERVIEW` / `CONTROLS` / `JACKS`) with live callout leader lines.
 - **Tactile Eurorack Ergonomics:**
   - **Cable Spotlight** dims unrelated patch cords when focusing a module, and **Live Jack Voltage Probe** reads exact live voltage (`[+3.8V]`, `[+10.0V HI]`) right in the footer.
   - **Zero-Latency `BUS·6` Inter-Display Rails:** 4 selectable banks (`A`–`D` = 24 summing rails) bridging multi-row skiffs and dual-screen handheld displays with zero extra latency.
   - **Performance Macro Switchboard (`MACR` / `F2`):** 8 live switchboard pads + 6 auto-relabeling **invertible** macro knobs (`INV`) + clickless ~3 ms Master Mute (`L3` / `M`).
+  - **Config & Rack Justification (`CONF`):** Set persisted default rack justification (`CENTER`, `LEFT`, or `RIGHT`), audio engine stats, theme (`CARTRIDGE`, `DARK`, `LIGHT`), and UI chrome scale.
   - **Magnetic Concert-Pitch Detents & Auto-Tune:** Gentle haptic/rumble notches at `C4 (261.6 Hz)`, `A4 (440 Hz)`, and bipolar centers, plus one-tap concert auto-tuning in `EDIT`.
-  - **Unlimited Named User Patches** + 4 quick slots + full Undo/Redo + 3 Cartridge themes (`CARTRIDGE`, `DARK`, `LIGHT`).
+  - **Unlimited Named User Patches** + 4 quick slots + full Undo/Redo.
 
 ---
 
-## Module Categories (95 Total)
+## Module Categories (100 Total)
 
 | Category | Highlights |
 | :--- | :--- |
 | **VOX (7)** | `PLUK·1` · `ACID·3` · `BELL·2` · `DRON·3` · `FORM·1` · `CHIP·4` · `RESO·3` |
-| **DRUM (6)** | `POP·K` · `MTL·78` · `MINI·P` · `ZAP·1` · `CLNG·1` · `BONG·2` |
-| **OSC (7)** | `VCO·1` · `VCO·2` (TZFM) · `CXO·1` · `ALIS·1` · `FDIV·2` · `WAVE·1` · `HARM·8` |
+| **DRUM (7)** | `POP·K` · `MTL·78` · `MINI·P` · `ZAP·1` · `CLNG·1` · `BONG·2` · `BRK·8` |
+| **OSC (9)** | `VCO·1` · `VCO·2` (TZFM) · `CXO·1` · `ALIS·1` · `FDIV·2` · `WAVE·1` · `HARM·8` · `PD·1` · `PHAS·2` |
 | **FILT (8)** | `VCF·1` (SVF) · `VCF·2` (Ladder) · `LPG·2` · `FFB·4` · `JUN·6` · `SK·20` · `SEM·12` · `DIO·18` |
 | **ENV (6)** | `ENV·1` · `ENV·2` (ADSR) · `QAD·4` · `SLOP·2` · `FUNC·4` · `MSEG·1` |
-| **MOD (9)** | `LFO·1` · `VCA·2` · `NOIS·1` · `PLL·1` · `WOBL·1` · `QUAD·L` · `CURV·8` · `CHAO·1` · `VCA·4` |
-| **FX (15)** | `DLY·1` · `FOLD·1` · `REV·1` · `PHS·1` · `COMB·1` · `CRSH·1` · `RAIN·8` · `CLUD·1` · `GRAN·1` · `TAPE·3` · `DYN·2` · `VOC·8` · `DRIV·1` · `FLNG·1` |
+| **MOD (10)** | `LFO·1` · `VCA·2` · `NOIS·1` · `PLL·1` · `WOBL·1` · `QUAD·L` · `CURV·8` · `CHAO·1` · `VCA·4` · `OCTA·8` |
+| **FX (14)** | `DLY·1` · `FOLD·1` · `REV·1` · `PHS·1` · `COMB·1` · `CRSH·1` · `RAIN·8` · `CLUD·1` · `GRAN·1` · `TAPE·3` · `DYN·2` · `VOC·8` · `DRIV·1` · `FLNG·1` |
 | **SEQ (11)** | `SEQ·8` · `CLK·D` · `EUCL·4` · `BRST·1` · `DUAL·8` · `GRID·8` · `CART·4` · `TURG·1` · `POLY·6` · `MARK·1` · `SWNG·4` |
-| **CV (16)** | `UTIL·1` · `SW·4` · `QNT·2` · `SLW·2` · `ADD·P` · `SM·4` · `LFSR·1` · `COMP·1` · `POL·2` · `XFAD·2` · `BOOL·4` · `MTX·3` · `SHFT·4` · `PROG·4` · `CHRD·3` · `SH·2` · `ALU·8` |
+| **CV (18)** | `UTIL·1` · `SW·4` · `QNT·2` · `SLW·2` · `ADD·P` · `SM·4` · `LFSR·1` · `COMP·1` · `POL·2` · `XFAD·2` · `BOOL·4` · `MTX·3` · `SHFT·4` · `PROG·4` · `CHRD·3` · `SH·2` · `ALU·8` · `TOOL·6` |
 | **PLAY (10)** | `BUS·6` · `OUT·M` · `KEYS·1` · `REC·1` · `SCOP·2` · `MIC·1` · `MIX·4` · `JOY·1` · `TUN·1` · `DSK·4` |
 
 ---
 
 ## Architecture
 
-- **`dsp/` (Portable C++17/C++20 DSP Engine):** Fixed 32-sample blocks (`0.67 ms` @ 48 kHz), active N-to-1 cable summing, lock-free topological plan swaps with deterministic 1-block feedback safety (`±15 V` clamp + FTZ/DAZ), zero-latency `BUS·6`, per-parameter CV Expander modulation (`1.5 kHz` control rate + bipolar attenuverters), dedicated 16-ch Mixing Desk DSP, lock-free SPSC mic ring, and SPSC 24-bit stereo WAV tape recorder. Zero heap allocations or locks on the real-time audio thread.
-- **`core/` (Kotlin Multiplatform `commonMain`):** Shared across Android JVM and Linux `x86_64` Kotlin/Native — decoupled Rack model (`PatchDocument` + `DeskState`) vs. independent Display Viewports (`RACK`, `PERFORM`/`MACR`, `DESK`, `OVERVIEW`), fixed Eurorack 3U row height (`228 px`), spatial snap navigation, 95 bespoke faceplates, guides, tuning helpers, and JSON serialization.
+- **`dsp/` (Portable C++17/C++20 DSP Engine):** Fixed 32-sample blocks (`0.67 ms` @ 48 kHz), active N-to-1 cable summing, lock-free topological plan swaps with deterministic 1-block feedback safety (`±15 V` clamp + FTZ/DAZ), zero-latency `BUS·6`, per-parameter CV Expander modulation (`1.5 kHz` control rate + bipolar attenuverters), dedicated 16-ch Mixing Desk DSP, procedural studio breakbeat bank + live resampler (`BRK·8`), lock-free SPSC mic ring, and SPSC 24-bit stereo WAV tape recorder. Zero heap allocations or locks on the real-time audio thread.
+- **`core/` (Kotlin Multiplatform `commonMain`):** Shared across Android JVM and Linux `x86_64` Kotlin/Native — decoupled Rack model (`PatchDocument` + `DeskState`) vs. independent Display Viewports (`RACK`, `PERFORM`/`MACR`, `DESK`, `OVERVIEW`), fixed Eurorack 3U row height (`228 px`), spatial snap navigation, 100 bespoke faceplates, guides, tuning helpers, and JSON serialization.
 - **`app/` (Android):** `minSdk 28` / `compileSdk 35`, NDK AAudio (`LOW_LATENCY` / `EXCLUSIVE` fallback) + dynamic ADPF scheduler hints + optional mic capture + dual-display `Presentation` host.
 - **`desktop/` (Linux `x86_64` AppImage):** Kotlin/Native `linuxX64` + bundled SDL3 (`3.2.18`) audio/video/gamepad host, built cleanly in CI for broad distro compatibility (Bazzite, SteamOS, Arch, Fedora, Ubuntu).
 

@@ -15,12 +15,15 @@ interface PatchStorage {
     fun loadTheme(): String? = null
     fun saveBoolPref(key: String, value: Boolean) {}
     fun loadBoolPref(key: String, default: Boolean): Boolean = default
+    fun saveStringPref(key: String, value: String) {}
+    fun loadStringPref(key: String, default: String): String = default
 }
 
 object MemoryPatchStorage : PatchStorage {
     private val map = HashMap<Int, String>()
     private val named = LinkedHashMap<String, String>()
     private val bools = HashMap<String, Boolean>()
+    private val strings = HashMap<String, String>()
     private var savedTheme: String? = null
     override fun saveSlot(slot: Int, json: String): Boolean { map[slot] = json; return true }
     override fun loadSlot(slot: Int): String? = map[slot]
@@ -33,4 +36,6 @@ object MemoryPatchStorage : PatchStorage {
     override fun loadTheme(): String? = savedTheme
     override fun saveBoolPref(key: String, value: Boolean) { bools[key] = value }
     override fun loadBoolPref(key: String, default: Boolean): Boolean = bools[key] ?: default
+    override fun saveStringPref(key: String, value: String) { strings[key] = value }
+    override fun loadStringPref(key: String, default: String): String = strings[key] ?: default
 }

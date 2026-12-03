@@ -83,4 +83,15 @@ class AndroidPatchStorage(context: Context) : PatchStorage {
     } catch (_: Exception) {
         default
     }
+
+    override fun saveStringPref(key: String, value: String) {
+        try { File(dir, "pref_$key.txt").writeText(value) } catch (_: Exception) {}
+    }
+
+    override fun loadStringPref(key: String, default: String): String = try {
+        val f = File(dir, "pref_$key.txt")
+        if (f.exists()) f.readText().trim().ifEmpty { default } else default
+    } catch (_: Exception) {
+        default
+    }
 }

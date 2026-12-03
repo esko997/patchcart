@@ -18,7 +18,7 @@ enum class ModuleCategory(val label: String) {
     CV("CV"),
 }
 
-/** All 95 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
+/** All 100 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
 @Serializable
 enum class ModuleKind(
     val nativeId: Int,
@@ -129,12 +129,18 @@ enum class ModuleKind(
     OSC_HARM8(91,   "HARM·8", "8-Harmonic Drawbar Osc",  ModuleCategory.OSC,    144, 0, 3, 2, 12),
     FX_VOC8(92,     "VOC·8",  "8-Band Analog Vocoder",   ModuleCategory.FX,     130, 6, 3, 2, 5),
     FX_DRIV1(93,    "DRIV·1", "Analog Tube/Fuzz Drive",  ModuleCategory.FX,     110, 7, 3, 2, 5),
-    FX_FLNG1(94,    "FLNG·1", "TZ Flanger & Barberpole", ModuleCategory.FX,     122, 5, 4, 2, 6);
+    FX_FLNG1(94,    "FLNG·1", "TZ Flanger & Barberpole", ModuleCategory.FX,     122, 5, 4, 2, 6),
+    // Wave 9 — 100-Module Milestone! Breakbeat Chopper, 8-Ch Master Mod, Toolbox, PD & TZPM Complex Osc (95..99)
+    DRM_BRK8(95,    "BRK·8",  "Breakbeat Slice Chopper", ModuleCategory.DRUM,   148, 3, 6, 3, 8),
+    MOD_OCTA8(96,   "OCTA·8", "8-Ch Master Mod Engine",  ModuleCategory.MOD,    148, 4, 3, 8, 7),
+    CV_TOOL6(97,    "TOOL·6", "6-in-1 Analog Toolbox",   ModuleCategory.CV,     138, 6, 6, 8, 4),
+    OSC_PD1(98,     "PD·1",   "Phase-Distortion Osc",    ModuleCategory.OSC,    122, 0, 4, 2, 7),
+    OSC_PHAS2(99,   "PHAS·2", "Dual TZPM Complex Osc",   ModuleCategory.OSC,    138, 0, 5, 3, 8);
 
     fun accentColor(): Int = when (this) {
         OUT_MASTER, SW_MULT, JOY_AXIS, PLAY_DSK4 -> Cart.GOLD
         REC_WAV, MIC_ENV, VCF_SK20 -> Cart.ERROR
-        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3, CV_SH2, CV_ALU8 -> Cart.BONE
+        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3, CV_SH2, CV_ALU8, CV_TOOL6 -> Cart.BONE
         else -> Cart.lane(accentLane)
     }
 }
@@ -606,6 +612,11 @@ data class PatchDocument(
         ModuleKind.FX_VOC8     -> mutableListOf(0.50f, 0.30f, 0.35f, 0.60f, 1.00f)
         ModuleKind.FX_DRIV1    -> mutableListOf(0.48f, 0.50f, 0.50f, 0.85f, 1.0f)
         ModuleKind.FX_FLNG1    -> mutableListOf(0.30f, 0.65f, 0.35f, 0.72f, 0.55f, 0.0f)
+        ModuleKind.DRM_BRK8    -> mutableListOf(0.55f, 0.50f, 0.00f, 0.92f, 0.15f, 0.0f, 0.0f, 1.0f)
+        ModuleKind.MOD_OCTA8   -> mutableListOf(0.45f, 0.35f, 0.85f, 0.50f, 0.12f, 0.0f, 1.0f)
+        ModuleKind.CV_TOOL6    -> mutableListOf(0.75f, 0.75f, 0.50f, 0.28f)
+        ModuleKind.OSC_PD1     -> mutableListOf(0.50f, 0.42f, 0.50f, 0.45f, 0.38f, 4.0f, 0.0f)
+        ModuleKind.OSC_PHAS2   -> mutableListOf(0.50f, 0.50f, 0.38f, 0.32f, 0.50f, 0.25f, 0.0f, 0.0f)
     }
 
     companion object {
@@ -621,6 +632,10 @@ data class PatchDocument(
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
             "STUDIO STARTER (UNPATCHED)" to ::studioStarterUnpatchedPatch,
             "STUDIO DESK JAM" to ::studioDeskJamPatch,
+            "JUNGLE CHOP LAB" to ::jungleChopLabPatch,
+            "SOLAR LAB II (UNPATCHED)" to ::solarLab2UnpatchedPatch,
+            "JUNGLE BREAKS RIG (UNPATCHED)" to ::jungleBreaksUnpatchedPatch,
+            "WEST COAST LAB (UNPATCHED)" to ::westCoastUnpatchedPatch,
             "HARMONIC VOCODER LAB" to ::harmonicVocoderLabPatch,
             "ACID DRIFT" to ::defaultFenixPatch,
             "SHIMMER RAIN LAB" to ::shimmerRainLabPatch,
@@ -1627,6 +1642,153 @@ data class PatchDocument(
             doc.macros[3].apply { name = "BARB RT";  value = 0.30f; bindings += MacroBinding(flng, 0, 0.05f, 0.85f) }
             doc.macros[4].apply { name = "DRIVE";    value = 0.48f; bindings += MacroBinding(driv, 0, 0.0f, 1.0f) }
             doc.macros[5].apply { name = "TEMPO";    value = 0.45f; bindings += MacroBinding(poly, 0, 0.12f, 0.88f) }
+            return doc
+        }
+
+        /** Wave 9 Playable Demo: Jungle Chop Lab (BRK·8 + OCTA·8 + PD·1 + PHAS·2 + TOOL·6 + DYN·2 + DSK·4). */
+        fun jungleChopLabPatch(): PatchDocument {
+            val doc = PatchDocument(name = "JUNGLE CHOP LAB")
+            doc.cases += RackCase(0, "SKIFF A · CHOP+SYNTH", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · MOD+FX", mutableListOf(RackRow()))
+
+            // Row 0: BRK·8 -> DYN·2 -> DSK·4 + PD·1 + PHAS·2
+            val brk  = doc.addModuleToRow(ModuleKind.DRM_BRK8,  0, 0, "BRK·8").id
+            val pd1  = doc.addModuleToRow(ModuleKind.OSC_PD1,   0, 0, "PD·1").id
+            val phas = doc.addModuleToRow(ModuleKind.OSC_PHAS2, 0, 0, "PHAS·2").id
+            val dyn  = doc.addModuleToRow(ModuleKind.FX_DYN2,   0, 0, "DYN·2").id
+            val dsk  = doc.addModuleToRow(ModuleKind.PLAY_DSK4, 0, 0, "DSK 1-4").id
+
+            // Row 1: OCTA·8 + TOOL·6 + TURG·1 + VCA·4 + BUS
+            val octa = doc.addModuleToRow(ModuleKind.MOD_OCTA8, 0, 1, "OCTA·8").id
+            val tool = doc.addModuleToRow(ModuleKind.CV_TOOL6,  0, 1, "TOOL·6").id
+            val turg = doc.addModuleToRow(ModuleKind.SEQ_TURG1, 0, 1, "TURG·1").id
+            val vca4 = doc.addModuleToRow(ModuleKind.MOD_VCA4,  0, 1, "VCA·4").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,     0, 1, "BUS↔B").id
+
+            // Skiff B: Shared Console Aux FX (DSK AUX -> RAIN·8 + CLUD·1)
+            val dskX = doc.addModuleToRow(ModuleKind.PLAY_DSK4, 1, 0, "DSK AUX").id
+            val rain = doc.addModuleToRow(ModuleKind.FX_RAIN8,  1, 0, "RAIN·8").id
+            val clud = doc.addModuleToRow(ModuleKind.FX_CLUD1,  1, 0, "CLUD·1").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,     1, 0, "BUS↔A").id
+
+            doc.setParam(brk,  0, 0.72f) // ~166 BPM crisp jungle tempo!
+            doc.setParam(octa, 5, 5.0f)  // HYBRID bank (LFO + ENV + STEP + GATES)
+            doc.setParam(dskX, 0, 4.0f)  // AUX RET bank
+            doc.desk.visibleChannels = 8
+            doc.desk.channels[0].apply { gain = 0.84f; comp = 0.45f; sendA = 0.25f }
+            doc.desk.channels[1].apply { gain = 0.72f; pan = 0.35f; sendA = 0.40f; sendB = 0.32f }
+            doc.desk.channels[2].apply { gain = 0.70f; pan = 0.65f; sendB = 0.45f }
+
+            // Breakbeat slice trigger clocks TURG·1 + OCTA·8; OCTA·8 animates PD·1 & PHAS·2!
+            wire(doc, brk,  2, turg, 0, 3)
+            wire(doc, brk,  2, octa, 0, 3)
+            wire(doc, octa, 0, tool, 0, 4)
+            wire(doc, turg, 0, pd1,  0, 1)
+            wire(doc, turg, 1, pd1,  2, 2) // DCW trig!
+            wire(doc, tool, 1, pd1,  1, 6) // Rectified LFO -> PD DIST
+            wire(doc, turg, 0, phas, 0, 1)
+            wire(doc, octa, 2, phas, 2, 2) // Env -> TZPM IDX
+            wire(doc, octa, 1, phas, 3, 5) // LFO -> Wave-Bus
+            wire(doc, pd1,  0, vca4, 0, 0); wire(doc, pd1,  1, vca4, 1, 2)
+            wire(doc, phas, 0, vca4, 2, 6); wire(doc, octa, 3, vca4, 3, 4)
+
+            wire(doc, brk,  0, dyn,  0, 3); wire(doc, brk,  1, dyn,  1, 3)
+            wire(doc, dyn,  0, dsk,  0, 3) // Desk CH1: BRK·8 through DYN·2!
+            wire(doc, vca4, 0, dsk,  1, 0) // Desk CH2: PD·1!
+            wire(doc, vca4, 1, dsk,  2, 6) // Desk CH3: PHAS·2!
+            wire(doc, dskX, 0, rain, 0, 5); wire(doc, dskX, 1, rain, 1, 5)
+            wire(doc, rain, 0, dskX, 0, 5); wire(doc, rain, 1, dskX, 1, 5)
+            wire(doc, dskX, 2, clud, 0, 6); wire(doc, dskX, 3, clud, 1, 6)
+            wire(doc, clud, 0, dskX, 2, 6); wire(doc, clud, 1, dskX, 3, 6)
+
+            doc.macros[0].apply { name = "BRK STUT"; value = 0.00f; bindings += MacroBinding(brk,  2, 0.0f, 0.90f) }
+            doc.macros[1].apply { name = "BRK PTCH"; value = 0.50f; bindings += MacroBinding(brk,  1, 0.15f, 0.85f) }
+            doc.macros[2].apply { name = "DJ SWEEP"; value = 0.50f; bindings += MacroBinding(dyn,  4, 0.05f, 0.95f) }
+            doc.macros[3].apply { name = "PD DIST";  value = 0.42f; bindings += MacroBinding(pd1,  1, 0.05f, 0.98f) }
+            doc.macros[4].apply { name = "TZPM IDX"; value = 0.38f; bindings += MacroBinding(phas, 2, 0.0f, 0.95f) }
+            doc.macros[5].apply { name = "BRK BPM";  value = 0.72f; bindings += MacroBinding(brk,  0, 0.25f, 0.95f) }
+            return doc
+        }
+
+        /**
+         * Canned Unpatched Studio Rack #1: Classic 3-Row 24-Module Dutch Semi-Modular Layout (`SOLAR LAB II`).
+         * Completely unpatched (zero cables, silent on load) — ready to explore with your own patch cords!
+         */
+        fun solarLab2UnpatchedPatch(): PatchDocument {
+            val doc = PatchDocument(name = "SOLAR LAB II")
+            doc.cases += RackCase(0, "SOLAR LAB II · 3-ROW LAB", mutableListOf(RackRow(), RackRow(), RackRow()))
+
+            // Row 0: Oscillators, Noise/S&H, Dual Filters, Phaser & Wavefolder/Ring
+            doc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 0, "OSC 1")
+            doc.addModuleToRow(ModuleKind.VCO_TZFM,    0, 0, "OSC 2")
+            doc.addModuleToRow(ModuleKind.CXO_DUAL,    0, 0, "OSC 3")
+            doc.addModuleToRow(ModuleKind.NOIS_SH,     0, 0, "NOIS·S&H")
+            doc.addModuleToRow(ModuleKind.VCF_SVF,     0, 0, "SVF·12")
+            doc.addModuleToRow(ModuleKind.VCF_LADDER,  0, 0, "LADR·24")
+            doc.addModuleToRow(ModuleKind.PHS_VC,      0, 0, "PHASER")
+            doc.addModuleToRow(ModuleKind.FOLD_RING,   0, 0, "FOLD·RM")
+
+            // Row 1: Modulation, Envelopes, Slew, Quad VCA, Mixer & Delay
+            doc.addModuleToRow(ModuleKind.LFO_NOISE,   0, 1, "LFO 1")
+            doc.addModuleToRow(ModuleKind.MOD_QUADL,   0, 1, "QUAD·L")
+            doc.addModuleToRow(ModuleKind.ENV_ADSR,    0, 1, "ADSR 1")
+            doc.addModuleToRow(ModuleKind.ENV_FUNC,    0, 1, "SLOPE")
+            doc.addModuleToRow(ModuleKind.A170_SLEW,   0, 1, "SLEW")
+            doc.addModuleToRow(ModuleKind.MOD_VCA4,    0, 1, "VCA·4")
+            doc.addModuleToRow(ModuleKind.MIX_4,       0, 1, "MIX·4")
+            doc.addModuleToRow(ModuleKind.DLY_BBD,     0, 1, "BBD·DLY")
+
+            // Row 2: Sequencer, Clock/Logic, Comparator, Utilities, 3x3 Matrix, Scope, Desk Bridge & Master Out
+            doc.addModuleToRow(ModuleKind.SEQ_DUAL8,   0, 2, "DUAL·8")
+            doc.addModuleToRow(ModuleKind.CLK_LOGIC,   0, 2, "CLK·LOG")
+            doc.addModuleToRow(ModuleKind.COMP_RECT,   0, 2, "COMP·1")
+            doc.addModuleToRow(ModuleKind.CV_TOOL6,    0, 2, "TOOL·6")
+            doc.addModuleToRow(ModuleKind.MTX_3,       0, 2, "MTX·3")
+            doc.addModuleToRow(ModuleKind.SCOP_CRT,    0, 2, "CRT·2")
+            doc.addModuleToRow(ModuleKind.PLAY_DSK4,   0, 2, "DSK·4")
+            doc.addModuleToRow(ModuleKind.OUT_MASTER,  0, 2, "OUT·M")
+            return doc
+        }
+
+        /** Canned Unpatched Studio Rack #2: Jungle Breaks & Acid Desk Rig (ready to patch!). */
+        fun jungleBreaksUnpatchedPatch(): PatchDocument {
+            val doc = PatchDocument(name = "JUNGLE BREAKS RIG")
+            doc.cases += RackCase(0, "JUNGLE BREAKS · UNPATCHED", mutableListOf(RackRow(), RackRow()))
+
+            doc.addModuleToRow(ModuleKind.DRM_BRK8,  0, 0, "BRK·8")
+            doc.addModuleToRow(ModuleKind.VOX_ACID,  0, 0, "ACID·3")
+            doc.addModuleToRow(ModuleKind.OSC_PD1,   0, 0, "PD·1")
+            doc.addModuleToRow(ModuleKind.FX_DRIV1,  0, 0, "DRIV·1")
+            doc.addModuleToRow(ModuleKind.FX_DYN2,   0, 0, "DYN·2")
+            doc.addModuleToRow(ModuleKind.PLAY_DSK4, 0, 0, "DSK 1-4")
+
+            doc.addModuleToRow(ModuleKind.MOD_OCTA8, 0, 1, "OCTA·8")
+            doc.addModuleToRow(ModuleKind.SEQ_GRID8, 0, 1, "GRID·8")
+            doc.addModuleToRow(ModuleKind.SEQ_TURG1, 0, 1, "TURG·1")
+            doc.addModuleToRow(ModuleKind.CV_TOOL6,  0, 1, "TOOL·6")
+            doc.addModuleToRow(ModuleKind.FX_RAIN8,  0, 1, "RAIN·8")
+            doc.addModuleToRow(ModuleKind.OUT_MASTER,0, 1, "OUT·M")
+            return doc
+        }
+
+        /** Canned Unpatched Studio Rack #3: West Coast Complex & Physical Modeling Skiff (ready to patch!). */
+        fun westCoastUnpatchedPatch(): PatchDocument {
+            val doc = PatchDocument(name = "WEST COAST LAB")
+            doc.cases += RackCase(0, "WEST COAST · UNPATCHED", mutableListOf(RackRow(), RackRow()))
+
+            doc.addModuleToRow(ModuleKind.CXO_DUAL,  0, 0, "CXO·1")
+            doc.addModuleToRow(ModuleKind.OSC_PHAS2, 0, 0, "PHAS·2")
+            doc.addModuleToRow(ModuleKind.LPG_DUAL,  0, 0, "LPG·2")
+            doc.addModuleToRow(ModuleKind.VOX_RESO3, 0, 0, "RESO·3")
+            doc.addModuleToRow(ModuleKind.FX_CLUD1,  0, 0, "CLUD·1")
+            doc.addModuleToRow(ModuleKind.OUT_MASTER,0, 0, "OUT·M")
+
+            doc.addModuleToRow(ModuleKind.ENV_FUNC4, 0, 1, "FUNC·4")
+            doc.addModuleToRow(ModuleKind.MOD_OCTA8, 0, 1, "OCTA·8")
+            doc.addModuleToRow(ModuleKind.CV_SH2,    0, 1, "SH·2")
+            doc.addModuleToRow(ModuleKind.SEQ_TURG1, 0, 1, "TURG·1")
+            doc.addModuleToRow(ModuleKind.DRM_BONG,  0, 1, "BONG·2")
+            doc.addModuleToRow(ModuleKind.CV_TOOL6,  0, 1, "TOOL·6")
             return doc
         }
     }

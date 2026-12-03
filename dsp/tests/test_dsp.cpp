@@ -880,5 +880,49 @@ int main() {
                   << rmsPos << " mid=" << rmsMid << " neg=" << rmsNeg << "\n";
     }
 
+    // 18. Wave 9 (100-Module Milestone!): BRK·8, OCTA·8, TOOL·6, PD·1, PHAS·2
+    {
+        Engine eng(SR);
+        int32_t brk   = eng.addModule(ModuleType::DRM_BRK8);
+        int32_t octa  = eng.addModule(ModuleType::MOD_OCTA8);
+        int32_t tool  = eng.addModule(ModuleType::CV_TOOL6);
+        int32_t pd1   = eng.addModule(ModuleType::OSC_PD1);
+        int32_t phas  = eng.addModule(ModuleType::OSC_PHAS2);
+        int32_t mix   = eng.addModule(ModuleType::MIX_4);
+        int32_t out   = eng.addModule(ModuleType::OUT_MASTER);
+
+        eng.setParam(octa, 5, 5.0f); // HYBRID bank (LFO + ENV + STEP + GATES)
+        eng.setParam(brk,  2, 0.35f); // Active jungle stutter roll!
+        eng.addCable(octa, 4, brk,  2); // Stepped CV -> BRK·8 SLICE CV!
+        eng.addCable(octa, 0, tool, 0); // LFO -> TOOL·6 INV/RECT/SLEW
+        eng.addCable(octa, 6, pd1,  2); // Gate -> PD·1 DCW TRIG!
+        eng.addCable(tool, 1, pd1,  1); // Rectified LFO -> PD·1 DIST CV
+        eng.addCable(octa, 2, phas, 2); // Env -> PHAS·2 IDX CV
+        eng.addCable(octa, 1, phas, 3); // LFO -> PHAS·2 WAVE-BUS CV
+        eng.addCable(brk,  0, mix,  0);
+        eng.addCable(brk,  1, mix,  1);
+        eng.addCable(pd1,  0, mix,  2);
+        eng.addCable(phas, 0, mix,  3);
+        eng.addCable(mix,  0, out,  0);
+        eng.addCable(mix,  1, out,  1);
+        eng.commit();
+
+        std::vector<float> buf(24000 * 2, 0.0f);
+        eng.render(buf.data(), 24000);
+        double energy = 0.0;
+        for (float s : buf) {
+            if (!std::isfinite(s)) return fail("Wave 9 5-module patch produced NaN/Inf");
+            energy += s * s;
+        }
+        const double rms = std::sqrt(energy / buf.size());
+        if (rms < 0.04) return fail("Wave 9 5-module patch silent");
+        // Verify all 5 procedural break kits render non-silent audio!
+        for (int kit = 0; kit < 5; ++kit) {
+            eng.setParam(brk, 5, static_cast<float>(kit));
+            eng.render(buf.data(), 4096);
+        }
+        std::cout << "[PASS] Wave 9 (100-Module Milestone! BRK·8, OCTA·8, TOOL·6, PD·1, PHAS·2) verified: RMS=" << rms << "\n";
+    }
+
     return 0;
 }

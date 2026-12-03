@@ -1496,6 +1496,104 @@ private:
     float apStateL_[6]{}, apStateR_[6]{};
 };
 
+// ============================================================================
+// Wave 9 — 100-Module Milestone! (95..99)
+// ============================================================================
+
+// 95. BRK·8 — 16-Slice Breakbeat Chopper & Live Resampler
+class DrmBrk8 final : public Module {
+public:
+    explicit DrmBrk8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(curSlice_);
+        aux[1] = stutActive_ ? 1.0f : 0.0f;
+        aux[2] = sliceProg_;
+        aux[3] = liveProg_;
+    }
+private:
+    static constexpr int LOOP_LEN = 65536;
+    static constexpr int SLICE_LEN = LOOP_LEN / 16; // 4096 samples per 16th slice
+    std::vector<float> liveBuf_;
+    int liveWrite_ = 0;
+    float clkPhase_ = 0.0f;
+    int samplesSinceClk_ = 4096;
+    int estStepSamples_ = 4096;
+    int curSlice_ = 0;
+    int seqSlice_ = 0;
+    float readPos_ = 0.0f;
+    float sliceEnv_ = 1.0f;
+    int stutCounter_ = 0;
+    int stutPeriod_ = 2048;
+    bool stutActive_ = false;
+    float sliceProg_ = 0.0f;
+    float liveProg_ = 0.0f;
+    int trigPulse_ = 0;
+    float crushHoldL_ = 0.0f, crushHoldR_ = 0.0f;
+    float crushPhase_ = 0.0f;
+    SchmittTrigger clkTrig_, rstTrig_;
+};
+
+// 96. OCTA·8 — 8-Channel Master Clock-Synced Modulation Engine
+class ModOcta8 final : public Module {
+public:
+    explicit ModOcta8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override;
+private:
+    float clkPhase_ = 0.0f;
+    uint32_t stepCount_ = 0;
+    float chPhase_[8]{};
+    float chVal_[8]{};
+    float chStep_[8]{};
+    float chEnv_[8]{};
+    int chPulse_[8]{};
+    float shiftReg_[8]{};
+    uint32_t rng_ = 0x9E3779B9u;
+    SchmittTrigger clkTrig_, rstTrig_;
+};
+
+// 97. TOOL·6 — 6-in-1 Analog Utility Toolbox
+class CvTool6 final : public Module {
+public:
+    explicit CvTool6(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float prevEdg_ = 0.0f;
+    bool edgHigh_ = false;
+    int risePulse_ = 0, fallPulse_ = 0;
+    float slewState_ = 0.0f;
+    uint32_t rng_ = 0x243F6A88u;
+};
+
+// 98. PD·1 — Phase-Distortion & Resonant Windowed Synth Oscillator
+class OscPd1 final : public Module {
+public:
+    explicit OscPd1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float ph1_ = 0.0f, ph2_ = 0.0f;
+    float env_ = 0.0f;
+    ParamSmoother tuneSm_, distSm_;
+    SchmittTrigger trig_, sync_;
+};
+
+// 99. PHAS·2 — Dual Thru-Zero Linear Phase-Mod & Wave-Bus Complex Oscillator
+class OscPhas2 final : public Module {
+public:
+    explicit OscPhas2(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float carPh_ = 0.0f, modPh_ = 0.0f;
+    float prevCar_ = 0.0f;
+    ParamSmoother carSm_, ratSm_, idxSm_;
+};
+
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);
 
 } // namespace patchcart

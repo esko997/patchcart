@@ -27,7 +27,7 @@ internal object ModulePaintersV8 {
             ModuleKind.FX_VOC8   -> drawFxVoc8(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.FX_DRIV1  -> drawFxDriv1(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.FX_FLNG1  -> drawFxFlng1(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> ModulePaintersV9.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 

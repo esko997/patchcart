@@ -158,22 +158,29 @@ class CoreTests {
     }
 
     @Test
-    fun all95ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
-        // 1. All 95 modules exist and contain zero third-party brand/artist trademarks
-        assertEquals(95, ModuleKind.entries.size)
+    fun all100ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
+        // 1. All 100 modules exist and contain zero third-party brand/artist trademarks
+        assertEquals(100, ModuleKind.entries.size)
         val banned = listOf(
             "DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD",
             "A-151", "A-155", "A-156", "A-170", "ROLAND", "KORG", "SIMMONS",
             "CR-78", "MINIPOPS", "TB-303", "TEMPI", "CIRCADIAN", "TURING", "RENE", "MAKE NOISE",
             "RAINMAKER", "INTELLIJEL", "MUTABLE", "RINGS", "CLOUDS", "BENJOLIN",
-            "MATHS", "VEILS", "SSL", "SOLINA",
+            "MATHS", "VEILS", "SSL", "SOLINA", "OCTOCONTROLLER", "MINDPHASER", "WMD", "SSF", "AMEN",
         )
         for (k in ModuleKind.entries) {
             val hay = "${k.title} ${k.fullName}".uppercase()
-            for (b in banned) assertTrue("Trademark '$b' leaked in $hay", !hay.contains(b))
+            for (b in banned) {
+                val re = Regex("(^|[^A-Z0-9])${Regex.escape(b)}([^A-Z0-9]|$)")
+                assertTrue("Trademark '$b' leaked in $hay", !re.containsMatchIn(hay))
+            }
         }
         for ((presetName, _) in PatchDocument.FACTORY_PRESETS) {
-            for (b in banned) assertTrue("Trademark '$b' leaked in preset $presetName", !presetName.uppercase().contains(b))
+            val hay = presetName.uppercase()
+            for (b in banned) {
+                val re = Regex("(^|[^A-Z0-9])${Regex.escape(b)}([^A-Z0-9]|$)")
+                assertTrue("Trademark '$b' leaked in preset $presetName", !re.containsMatchIn(hay))
+            }
         }
 
         // 0. Default startup rig is restrained, completely unpatched (silent!), with 6 pre-bound macros
@@ -488,10 +495,10 @@ class CoreTests {
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
 
-        // All 95 ModuleKinds exist & VOX (7 incl. RESO·3) / DRUM (6) categories are populated
-        assertEquals(95, ModuleKind.entries.size)
+        // All 100 ModuleKinds exist & VOX (7 incl. RESO·3) / DRUM (7 incl. BRK·8) categories are populated
+        assertEquals(100, ModuleKind.entries.size)
         assertEquals(7, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
-        assertEquals(6, ModuleKind.entries.count { it.category == ModuleCategory.DRUM })
+        assertEquals(7, ModuleKind.entries.count { it.category == ModuleCategory.DRUM })
 
         // Render both Wave 5 factory presets (COMPU-POP JAM & ESOTERIC SYNDROME) cleanly!
         for (presetName in listOf("COMPU-POP JAM", "ESOTERIC SYNDROME")) {
@@ -682,16 +689,21 @@ class CoreTests {
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
 
-        // 1. Phase 1 Refinements: +MOD Search & Quick-Filter Tag Chips
+        // 1. Phase 1 Refinements: +MOD Cross-Category Tags + L1/R1 Controller Cycling + Free-Text Search
         session.openMenu(MenuKind.ADD_MODULE, 10L)
-        session.applySearchTag("REVERB", 12L)
-        val revMatches = session.modulesInMenuCategory()
-        assertTrue("Search tag REVERB should match CLUD·1 and REV·1", revMatches.contains(ModuleKind.FX_CLUD1) && revMatches.contains(ModuleKind.REV_SPRING))
-        session.applySearchTag("HARM", 14L)
-        assertTrue("Search tag HARM should match HARM·8", session.modulesInMenuCategory().contains(ModuleKind.OSC_HARM8))
+        session.applySearchTag("CLOCK", 12L)
+        val clkMatches = session.modulesInMenuCategory()
+        assertTrue("Cross-tag CLOCK should span categories (POLY·6, FDIV·2, OCTA·8, BRK·8)",
+            clkMatches.contains(ModuleKind.CLK_POLY6) && clkMatches.contains(ModuleKind.OSC_FDIV2) && clkMatches.contains(ModuleKind.MOD_OCTA8))
+        session.applySearchTag("WEST", 14L)
+        assertTrue("Cross-tag WEST should match CXO·1, LPG·2, FUNC·4, PHAS·2",
+            session.modulesInMenuCategory().containsAll(listOf(ModuleKind.CXO_DUAL, ModuleKind.LPG_DUAL, ModuleKind.ENV_FUNC4, ModuleKind.OSC_PHAS2)))
+        // L1 / R1 (panRackHorizontal) cycles quick-filter tags on controller!
+        session.panRackHorizontal(+110, 15L)
+        assertEquals("MIX", session.menuSearchQuery)
         session.onMenuBackspace(16L)
-        session.onMenuTextChar('M', 17L)
-        assertTrue(session.menuSearchQuery == "HARM")
+        session.onMenuTextChar('X', 17L)
+        assertEquals("MIX", session.menuSearchQuery)
         px.begin(1920, 1080, zoomOutSteps = 1, full = true, nowMs = 18L)
         painter.draw(px, displayIndex = 0, nowMs = 18L)
         px.end()
@@ -852,5 +864,72 @@ class CoreTests {
         session.loadJson(json, 40L)
         assertTrue(session.doc.moduleById(func.id)!!.expanded)
         assertEquals(0.0f, session.doc.cvAtten(acid.id, 1), 0.001f)
+    }
+
+    @Test
+    fun wave9HundredModulesConfAlignAndCannedUnpatchedRacksWorkEndToEnd() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // 1. CONF menu Rack Align cycles CENTER -> LEFT -> RIGHT -> CENTER and persists!
+        assertEquals(RackAlign.CENTER, session.rackAlign)
+        session.openMenu(MenuKind.INFO, 10L)
+        assertEquals(7, session.menuItemCount())
+        session.executeMenuItem(1, 12L) // RACK ALIGN -> LEFT
+        assertEquals(RackAlign.LEFT, session.rackAlign)
+        assertEquals("LEFT", MemoryPatchStorage.loadStringPref("rack_align", "CENTER"))
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 14L)
+        painter.draw(px, displayIndex = 0, nowMs = 14L)
+        px.end()
+        session.executeMenuItem(1, 16L) // RIGHT
+        assertEquals(RackAlign.RIGHT, session.rackAlign)
+        session.executeMenuItem(1, 18L) // back to CENTER
+        assertEquals(RackAlign.CENTER, session.rackAlign)
+
+        // 2. Canned Unpatched Studio Racks: SOLAR LAB II (24 mods, 3 rows, 0 cables), JUNGLE BREAKS RIG, WEST COAST LAB!
+        val solarIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "SOLAR LAB II (UNPATCHED)" }
+        assertTrue("SOLAR LAB II (UNPATCHED) must exist", solarIdx >= 0)
+        session.loadFactoryPreset(solarIdx, 20L)
+        assertEquals(24, session.doc.modules.size)
+        assertEquals(3, session.doc.cases[0].rows.size)
+        assertEquals(0, session.doc.cables.size)
+        px.begin(1920, 1080, zoomOutSteps = 1, full = true, nowMs = 22L)
+        painter.draw(px, displayIndex = 0, nowMs = 22L)
+        px.end()
+
+        for (rackName in listOf("JUNGLE BREAKS RIG (UNPATCHED)", "WEST COAST LAB (UNPATCHED)")) {
+            val idx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == rackName }
+            assertTrue("$rackName must exist", idx >= 0)
+            session.loadFactoryPreset(idx, 30L)
+            assertEquals(0, session.doc.cables.size)
+            px.begin(1920, 1080, zoomOutSteps = 1, full = true, nowMs = 32L)
+            painter.draw(px, displayIndex = 0, nowMs = 32L)
+            px.end()
+        }
+
+        // 3. Wave 9 Playable Demo (JUNGLE CHOP LAB) + Value Pickers (BRK·8, OCTA·8, PD·1) + Tuning (PD·1, PHAS·2)!
+        val chopIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "JUNGLE CHOP LAB" }
+        assertTrue("JUNGLE CHOP LAB must exist", chopIdx >= 0)
+        session.loadFactoryPreset(chopIdx, 40L)
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 42L)
+        painter.draw(px, displayIndex = 0, nowMs = 42L)
+        px.end()
+
+        val brk = session.doc.modules.first { it.kind == ModuleKind.DRM_BRK8 }
+        assertTrue(session.openValuePickerForButton(brk.id, 0, 45L))
+        assertEquals(6, session.pickerOptions.size) // 5 procedural kits + LIVE IN!
+        session.executeMenuItem(2, 46L) // APACHE
+        assertEquals(2f, session.doc.param(brk.id, 5), 0.01f)
+
+        val octa = session.doc.modules.first { it.kind == ModuleKind.MOD_OCTA8 }
+        assertTrue(session.openValuePickerForButton(octa.id, 0, 48L))
+        assertEquals(6, session.pickerOptions.size)
+
+        val pd1 = session.doc.modules.first { it.kind == ModuleKind.OSC_PD1 }
+        assertTrue(session.openValuePickerForButton(pd1.id, 0, 50L))
+        assertEquals(7, session.pickerOptions.size)
+        assertTrue(TuningHelper.editActionsFor(ModuleKind.OSC_PD1).isNotEmpty())
+        assertTrue(TuningHelper.editActionsFor(ModuleKind.OSC_PHAS2).isNotEmpty())
     }
 }

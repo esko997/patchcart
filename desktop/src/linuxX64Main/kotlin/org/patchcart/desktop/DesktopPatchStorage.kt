@@ -84,6 +84,13 @@ class DesktopPatchStorage : PatchStorage {
         return raw == "1" || raw.equals("true", ignoreCase = true)
     }
 
+    override fun saveStringPref(key: String, value: String) {
+        writeText("$prefsDir/$key.txt", value)
+    }
+
+    override fun loadStringPref(key: String, default: String): String =
+        readText("$prefsDir/$key.txt")?.trim()?.ifEmpty { default } ?: default
+
     private fun ensureDir(path: String) {
         mkdir(path, 0x1EDu) // 0755
     }

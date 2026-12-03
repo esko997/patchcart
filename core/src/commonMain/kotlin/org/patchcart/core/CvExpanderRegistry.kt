@@ -142,6 +142,13 @@ object CvExpanderRegistry {
         ModuleKind.FX_DRIV1    -> listOf(s(1, "BIAS", 7), s(2, "TILT", 7), s(3, "MIX", 7))
         ModuleKind.FX_FLNG1    -> listOf(s(1, "DPTH", 5), s(3, "FDBK", 5), s(4, "MIX", 5))
 
+        // Wave 9 (100-Module Milestone!)
+        ModuleKind.DRM_BRK8    -> listOf(s(0, "BPM", 3), s(3, "DEC", 2), s(4, "12B", 7))
+        ModuleKind.MOD_OCTA8   -> listOf(s(0, "RATE", 4), s(2, "LVL", 0), s(3, "SPRD", 6), s(4, "JITT", 2))
+        ModuleKind.CV_TOOL6    -> listOf(s(0, "MX.A", 6), s(1, "MX.B", 6), s(2, "OFFS", 4), s(3, "SLEW", 4))
+        ModuleKind.OSC_PD1     -> listOf(s(2, "L2.T", 6), s(3, "DCW", 2), s(4, "DEC", 2))
+        ModuleKind.OSC_PHAS2   -> listOf(s(3, "FOLD", 2), s(4, "SYM", 0))
+
         // Pure routing, display, or fully base-CV'd modules (skip to keep UX crisp!)
         else -> emptyList()
     }

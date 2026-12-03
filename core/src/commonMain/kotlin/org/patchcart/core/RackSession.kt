@@ -11,6 +11,7 @@ import kotlin.math.roundToInt
 
 enum class CableVisibility { FULL, DIM, HIDE }
 enum class ViewportMode { RACK, PERFORM, DESK, OVERVIEW }
+enum class RackAlign(val label: String) { CENTER("CENTER"), LEFT("LEFT"), RIGHT("RIGHT") }
 enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE }
 
 data class PerfPadBinding(
@@ -186,6 +187,7 @@ class RackSession(
         private set
     var hapticsEnabled: Boolean = true
     var detentsEnabled: Boolean = true
+    var rackAlign: RackAlign = RackAlign.CENTER
     var onMicRequested: ((wantLive: Boolean) -> Unit)? = null
     var onHapticTick: ((strong: Boolean) -> Unit)? = null
     private var lastNotchKey: Long = -1L
@@ -245,6 +247,9 @@ class RackSession(
         storage.loadTheme()?.let { Cart.theme = CartTheme.byNameOrDefault(it) }
         hapticsEnabled = storage.loadBoolPref("haptics", true)
         detentsEnabled = storage.loadBoolPref("detents", true)
+        rackAlign = RackAlign.entries.firstOrNull {
+            it.name.equals(storage.loadStringPref("rack_align", "CENTER"), ignoreCase = true)
+        } ?: RackAlign.CENTER
         dsp.syncFullPatch(doc)
     }
 
@@ -340,11 +345,26 @@ class RackSession(
         setStatus("THEME: ${Cart.theme.displayName}", nowMs)
     }
 
+    fun cycleRackAlign(nowMs: Long) {
+        val entries = RackAlign.entries
+        rackAlign = entries[(rackAlign.ordinal + 1) % entries.size]
+        storage.saveStringPref("rack_align", rackAlign.name)
+        setStatus("RACK ALIGN: ${rackAlign.label}", nowMs)
+    }
+
+    fun cycleSearchTag(delta: Int, nowMs: Long) {
+        val tags = SEARCH_TAGS
+        val curIdx = tags.indexOfFirst {
+            (it.isEmpty() && menuSearchQuery.isBlank()) ||
+                (it.isNotEmpty() && menuSearchQuery.equals(it, ignoreCase = true))
+        }.let { if (it < 0) 0 else it }
+        val next = (curIdx + delta + tags.size) % tags.size
+        applySearchTag(tags[next], nowMs)
+    }
+
     fun panRackHorizontal(deltaPx: Int, nowMs: Long) {
         if (menuKind == MenuKind.ADD_MODULE) {
-            val n = ModuleCategory.entries.size
-            menuCategory = (menuCategory + (if (deltaPx > 0) 1 else -1) + n) % n
-            menuCursor = 0
+            cycleSearchTag(if (deltaPx > 0) +1 else -1, nowMs)
             return
         }
         val vp = activeViewport()
@@ -946,6 +966,10 @@ class RackSession(
             ModuleKind.OSC_WAVE1   -> ValuePickerSpec("WAVE·1 TABLE BANK", 4, listOf("ANALOG MORPH", "ORGAN DRAWBAR", "GLASS FM", "VOCAL FORMANT", "BRASS PHASE-DIST", "BELL INHARMONIC", "METAL RING", "CHIP 4-BIT"))
             ModuleKind.FX_DRIV1    -> ValuePickerSpec("DRIV·1 CIRCUIT", 4, listOf("WARM TAPE", "TRIODE TUBE", "OCTAVE FUZZ", "WAVE-FOLD"))
             ModuleKind.FX_FLNG1    -> ValuePickerSpec("FLNG·1 SWEEP MODE", 5, listOf("THRU-ZERO FLANGER", "JET FLANGER", "BARBERPOLE UP", "BARBERPOLE DOWN"))
+            // Wave 9 (100-Module Milestone!) multi-value pickers
+            ModuleKind.DRM_BRK8    -> if (sub == 0) ValuePickerSpec("BRK·8 BREAK KIT", 5, listOf("BROTHER (SOUL BREAK)", "THINK (FUNK HAT)", "APACHE (BONGO FUNK)", "HOTPANT (SHUFFLE)", "ELECTRO (80S BOX)", "LIVE IN (1-BAR CAP)")) else null
+            ModuleKind.MOD_OCTA8   -> if (sub == 0) ValuePickerSpec("OCTA·8 MOD BANK", 5, listOf("POLYLFO (/8..×3)", "GATES (POLYRHYTHM)", "STEP CV (S&H)", "ENVELOPE (RAMPS)", "SHIFT 8 (CANON)", "HYBRID (ALL-IN-1)")) else null
+            ModuleKind.OSC_PD1     -> if (sub == 0) ValuePickerSpec("PD·1 WAVEFORM", 5, listOf("PD SAW", "PD SQUARE", "PD PULSE", "DOUBLE SINE", "RESONANT SAW", "RESONANT TRI", "RESONANT TRAP")) else null
             else -> null
         }
     }
@@ -1349,6 +1373,7 @@ class RackSession(
             if (menuKind == MenuKind.ADD_MODULE && dx != 0) {
                 val n = ModuleCategory.entries.size
                 menuCategory = (menuCategory + dx + n) % n
+                menuSearchQuery = ""
                 menuCursor = 0
                 return
             }
@@ -1609,10 +1634,57 @@ class RackSession(
         }
     }
 
+    private fun matchesCrossCategoryTag(k: ModuleKind, tag: String): Boolean = when (tag) {
+        "CLOCK" -> k in setOf(
+            ModuleKind.CLK_LOGIC, ModuleKind.CLK_POLY6, ModuleKind.CLK_SWNG4, ModuleKind.EUCL_4,
+            ModuleKind.SEQ_GRID8, ModuleKind.BRST_1, ModuleKind.OSC_FDIV2, ModuleKind.MOD_OCTA8,
+            ModuleKind.DRM_BRK8, ModuleKind.LFO_NOISE, ModuleKind.MOD_QUADL, ModuleKind.SEQ_8, ModuleKind.SEQ_DUAL8,
+        )
+        "CHORD" -> k in setOf(
+            ModuleKind.VOX_DRON, ModuleKind.VOX_CHIP, ModuleKind.ALIS_OSC, ModuleKind.CV_PROG4,
+            ModuleKind.CV_CHRD3, ModuleKind.SEQ_CART4, ModuleKind.OSC_HARM8, ModuleKind.VOX_RESO3,
+        )
+        "PITCH" -> k in setOf(
+            ModuleKind.A156_QUANT, ModuleKind.ADD_PREC, ModuleKind.A170_SLEW, ModuleKind.TUN_1,
+            ModuleKind.CV_CHRD3, ModuleKind.CV_PROG4, ModuleKind.SHFT_4, ModuleKind.CV_SH2,
+            ModuleKind.CV_TOOL6, ModuleKind.PLL_SYNC,
+        )
+        "CHAOS" -> k in setOf(
+            ModuleKind.CV_SH2, ModuleKind.LFSR_REG, ModuleKind.CV_ALU8, ModuleKind.NOIS_SH,
+            ModuleKind.MOD_CHAO1, ModuleKind.WOBL_LFO, ModuleKind.SEQ_TURG1, ModuleKind.SEQ_MARK1,
+            ModuleKind.CLK_LOGIC, ModuleKind.MOD_OCTA8, ModuleKind.BRST_1,
+        )
+        "LOGIC" -> k in setOf(
+            ModuleKind.COMP_RECT, ModuleKind.BOOL_4, ModuleKind.A151_SWITCH, ModuleKind.SW_MULT,
+            ModuleKind.CV_ALU8, ModuleKind.CV_TOOL6, ModuleKind.CLK_LOGIC, ModuleKind.SLOP_2, ModuleKind.ENV_FUNC4,
+        )
+        "STEREO" -> k in setOf(
+            ModuleKind.DLY_BBD, ModuleKind.REV_SPRING, ModuleKind.MIX_4, ModuleKind.VCF_JUNE,
+            ModuleKind.VOX_DRON, ModuleKind.FX_RAIN8, ModuleKind.FX_CLUD1, ModuleKind.FX_GRAN1,
+            ModuleKind.VOX_RESO3, ModuleKind.FX_TAPE3, ModuleKind.FX_DYN2, ModuleKind.FX_VOC8,
+            ModuleKind.FX_DRIV1, ModuleKind.FX_FLNG1, ModuleKind.DRM_BRK8, ModuleKind.PLAY_DSK4,
+            ModuleKind.OUT_MASTER, ModuleKind.REC_WAV,
+        )
+        "WEST" -> k in setOf(
+            ModuleKind.CXO_DUAL, ModuleKind.OSC_PHAS2, ModuleKind.LPG_DUAL, ModuleKind.FOLD_RING,
+            ModuleKind.VOX_BELL, ModuleKind.DRM_BONG, ModuleKind.ENV_FUNC4, ModuleKind.SLOP_2,
+            ModuleKind.ENV_FUNC, ModuleKind.CV_SH2, ModuleKind.SEQ_TURG1, ModuleKind.WOBL_LFO,
+        )
+        "MIX" -> k in setOf(
+            ModuleKind.MIX_4, ModuleKind.PLAY_DSK4, ModuleKind.VCA_MIX, ModuleKind.MOD_VCA4,
+            ModuleKind.MTX_3, ModuleKind.XFAD_2, ModuleKind.SW_MULT, ModuleKind.ADD_PREC,
+            ModuleKind.CV_TOOL6, ModuleKind.POL_SCALE, ModuleKind.UTIL_ATTEN,
+        )
+        else -> false
+    }
+
     fun modulesInMenuCategory(): List<ModuleKind> {
-        val q = menuSearchQuery.trim()
+        val q = menuSearchQuery.trim().uppercase()
         if (q.isNotEmpty()) {
-            val tokens = q.uppercase().split(' ').filter { it.isNotEmpty() }
+            if (q in SEARCH_TAGS && q.isNotEmpty()) {
+                return ModuleKind.entries.filter { matchesCrossCategoryTag(it, q) }
+            }
+            val tokens = q.split(' ').filter { it.isNotEmpty() }
             return ModuleKind.entries.filter { k ->
                 val g = ModuleGuides.guideFor(k)
                 val hay = "${k.title} ${k.fullName} ${k.category.label} ${g.summary}".uppercase()
@@ -1637,7 +1709,7 @@ class RackSession(
         MenuKind.ADD_MODULE -> if (replaceTargetModId > 0) modulesInMenuCategory().size else modulesInMenuCategory().size + 3
         MenuKind.PATCHES -> 2 + storage.listNamedPatches().size + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + SaveNamed + Named + Presets + 4 Load + 4 Save
         MenuKind.MODULE_EDIT -> (if (moduleEditHasExpander()) 10 else 9) + moduleEditTuneActions().size // L, R, Up, Dn, Skiff, Replace, Guide, Fold, [Expand CV], Delete + Auto-Tune!
-        MenuKind.INFO -> 6 // Theme, Haptics, Notches, Master Mute, Undo, Redo
+        MenuKind.INFO -> 7 // Theme, Rack Align, Haptics, Notches, Master Mute, Undo, Redo
         MenuKind.VALUE_PICKER -> pickerOptions.size
         MenuKind.MODULE_JUMP -> allModulesForJump().size
         MenuKind.MODULE_GUIDE -> guideItemCount
@@ -1844,11 +1916,12 @@ class RackSession(
             MenuKind.INFO -> {
                 when (index) {
                     0 -> cycleTheme(nowMs)
-                    1 -> toggleHaptics(nowMs)
-                    2 -> toggleDetents(nowMs)
-                    3 -> toggleMasterMute(nowMs)
-                    4 -> { menuKind = MenuKind.NONE; undo(nowMs) }
-                    5 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                    1 -> cycleRackAlign(nowMs)
+                    2 -> toggleHaptics(nowMs)
+                    3 -> toggleDetents(nowMs)
+                    4 -> toggleMasterMute(nowMs)
+                    5 -> { menuKind = MenuKind.NONE; undo(nowMs) }
+                    6 -> { menuKind = MenuKind.NONE; redo(nowMs) }
                 }
             }
             MenuKind.VALUE_PICKER -> {
@@ -2883,6 +2956,23 @@ class RackSession(
             ModuleKind.OSC_WAVE1 -> updateParam(modId, 4, ((doc.param(modId, 4).roundToInt() + 1) % 8).toFloat(), nowMs)
             ModuleKind.FX_DRIV1 -> updateParam(modId, 4, ((doc.param(modId, 4).roundToInt() + 1) % 4).toFloat(), nowMs)
             ModuleKind.FX_FLNG1 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 4).toFloat(), nowMs)
+            ModuleKind.DRM_BRK8 -> when (sub) {
+                0 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 6).toFloat(), nowMs)
+                1 -> updateParam(modId, 6, if (doc.param(modId, 6) >= 0.5f) 0f else 1f, nowMs)
+                2 -> updateParam(modId, 7, if (doc.param(modId, 7) >= 0.5f) 0f else 1f, nowMs)
+            }
+            ModuleKind.MOD_OCTA8 -> when (sub) {
+                0 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 6).toFloat(), nowMs)
+                1 -> updateParam(modId, 6, if (doc.param(modId, 6) >= 0.5f) 0f else 1f, nowMs)
+            }
+            ModuleKind.OSC_PD1 -> when (sub) {
+                0 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 7).toFloat(), nowMs)
+                1 -> updateParam(modId, 6, if (doc.param(modId, 6) >= 0.5f) 0f else 1f, nowMs)
+            }
+            ModuleKind.OSC_PHAS2 -> when (sub) {
+                0 -> updateParam(modId, 6, if (doc.param(modId, 6) >= 0.5f) 0f else 1f, nowMs)
+                1 -> updateParam(modId, 7, if (doc.param(modId, 7) >= 0.5f) 0f else 1f, nowMs)
+            }
             else -> {}
         }
     }
@@ -3003,7 +3093,7 @@ class RackSession(
                 sub == TargetId.HDR_DESK -> "DESK · 16-Ch Mixing Console, 3-Band EQ, Comp & WAV Rec (F4)"
                 sub == TargetId.HDR_MUTE -> if (masterMuted) "MUTE ON · Tap or L3 to unmute audio" else "MUTE · Kill all sound output (L3)"
                 sub == TargetId.HDR_ZOOM -> "ZOOM · Step integer pixel magnification"
-                sub == TargetId.HDR_INFO -> "INFO · Theme, Mute, Audio Engine & WAV takes"
+                sub == TargetId.HDR_INFO -> "CONF · Theme, Align, Haptics, Audio & WAV takes"
                 sub == TargetId.HDR_HELP -> "HELP · Keybinds & touch gestures"
                 sub == TargetId.HDR_MOD_TITLE -> "${doc.moduleById(modId)?.label ?: "MOD"} · Press A to Edit, Fold, Replace or View Guide"
                 sub == TargetId.HDR_MOD_UNFOLD -> "${doc.moduleById(modId)?.label ?: "MOD"} (FOLDED) · Press A / Tap to Unfold"
@@ -3124,7 +3214,7 @@ class RackSession(
     }
 
     companion object {
-        val SEARCH_TAGS = listOf("", "S&H", "CLK", "DELAY", "REVERB", "DRUM", "LFO", "HARM", "MIX")
+        val SEARCH_TAGS = listOf("", "CLOCK", "CHORD", "PITCH", "CHAOS", "LOGIC", "STEREO", "WEST", "MIX")
         private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
     }
 }

@@ -713,6 +713,55 @@ object ParamFormat {
                 5 -> FLNG1_MODES[v.roundToInt().coerceIn(0, 3)]
                 else -> pct
             }
+            ModuleKind.DRM_BRK8 -> when (paramIdx) {
+                0 -> "${(80 + v * 120).roundToInt()} BPM"
+                1 -> "PTCH ${signedInt(((v - 0.5f) * 24f).roundToInt())}ST"
+                2 -> if (v < 0.18f) "STUT OFF" else if (v < 0.55f) "ROLL /2" else if (v < 0.80f) "ROLL /4" else "ROLL /8"
+                3 -> "DEC $pct"
+                4 -> "CRSH $pct"
+                5 -> BRK8_KITS[v.roundToInt().coerceIn(0, 5)]
+                6 -> if (v >= 0.5f) "REV ON" else "FWD"
+                7 -> if (v >= 0.5f) "RUN" else "STOP"
+                else -> pct
+            }
+            ModuleKind.MOD_OCTA8 -> when (paramIdx) {
+                0 -> "RATE ${hzStr(0.5 + v * v * 11.5)}"
+                1 -> "SHP $pct"
+                2 -> "LVL $pct"
+                3 -> "SPRD $pct"
+                4 -> "JITT $pct"
+                5 -> OCTA8_BANKS[v.roundToInt().coerceIn(0, 5)]
+                6 -> if (v >= 0.5f) "RUN" else "STOP"
+                else -> pct
+            }
+            ModuleKind.CV_TOOL6 -> when (paramIdx) {
+                0 -> "MX.A ${signedPct((v - 0.5f) * 200f)}"
+                1 -> "MX.B ${signedPct((v - 0.5f) * 200f)}"
+                2 -> "OFFS ${signedTenths((v - 0.5f) * 10f)}V"
+                3 -> "SLEW ${msStr(1.0 + v * v * 450.0)}"
+                else -> pct
+            }
+            ModuleKind.OSC_PD1 -> when (paramIdx) {
+                0 -> "${noteName(((v - 0.5f) * 48f).roundToInt())} ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "DIST $pct"
+                2 -> "L2 ${signedInt(((v - 0.5f) * 24f).roundToInt())}ST"
+                3 -> "DCW $pct"
+                4 -> "DEC ${msStr(25.0 + v * v * 1400.0)}"
+                5 -> PD1_WAVES[v.roundToInt().coerceIn(0, 6)]
+                6 -> if (v >= 0.5f) "RING ON" else "MIX"
+                else -> pct
+            }
+            ModuleKind.OSC_PHAS2 -> when (paramIdx) {
+                0 -> "${noteName(((v - 0.5f) * 48f).roundToInt())} ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "RAT ${signedInt(((v - 0.5f) * 60f).roundToInt())}ST"
+                2 -> "TZPM $pct"
+                3 -> "FOLD $pct"
+                4 -> "SYM ${signedPct((v - 0.5f) * 200f)}"
+                5 -> arrayOf("SYM", "FOLD", "PWM", "RING", "AM")[(v * 4f).roundToInt().coerceIn(0, 4)]
+                6 -> if (v >= 0.5f) "SYNC ON" else "SYNC OFF"
+                7 -> if (v >= 0.5f) "MOD LFO" else "MOD AUD"
+                else -> pct
+            }
             else -> pct
         }
     }
@@ -736,6 +785,9 @@ object ParamFormat {
     val WAVE1_BANKS = arrayOf("ANALOG", "ORGAN", "GLASS", "VOCAL", "BRASS", "BELL", "METAL", "CHIP")
     val DRIV1_MODES = arrayOf("TAPE", "TUBE", "FUZZ", "FOLD")
     val FLNG1_MODES = arrayOf("TZ-FLNG", "JET", "BARB UP", "BARB DN")
+    val BRK8_KITS = arrayOf("BROTHER", "THINK", "APACHE", "HOTPANT", "ELECTRO", "LIVE IN")
+    val OCTA8_BANKS = arrayOf("POLYLFO", "GATES", "STEP CV", "ENVELOP", "SHIFT 8", "HYBRID")
+    val PD1_WAVES = arrayOf("PD SAW", "PD SQR", "PD PLS", "DBL SIN", "RES SAW", "RES TRI", "RES TRP")
 
     fun jackName(kind: ModuleKind, portIdx: Int, isOut: Boolean): String {
         if (!isOut && portIdx >= CvExpanderRegistry.CV_PORT_BASE) {
@@ -925,6 +977,16 @@ object ParamFormat {
                                   else arrayOf("IN L", "IN R", "DRIVE CV").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.FX_FLNG1    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("IN L", "IN R", "RATE CV", "MAN CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.DRM_BRK8    -> if (isOut) arrayOf("OUT L", "OUT R", "SLICE TRG").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK IN", "RST", "SLICE CV", "PITCH V/O", "STUT CV", "AUD CAP").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MOD_OCTA8   -> if (isOut) "MOD ${portIdx + 1}"
+                                  else arrayOf("CLK IN", "RST", "MOD CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CV_TOOL6    -> if (isOut) arrayOf("INV -IN", "RECT |IN|", "MIX OUT", "RISE TRG", "FALL TRG", "OR MAX", "SLEW", "NOISE").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("INV IN", "MIX A", "MIX B", "EDGE IN", "OR A", "SLEW IN").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.OSC_PD1     -> if (isOut) arrayOf("OUT", "DCW ENV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "DIST CV", "TRIG", "SYNC").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.OSC_PHAS2   -> if (isOut) arrayOf("FINAL", "CARRIER", "MOD OUT").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CAR V/O", "MOD V/O", "IDX CV", "BUS CV", "EXT PM").getOrElse(portIdx) { "I$portIdx" }
         }
     }
 
@@ -1563,6 +1625,50 @@ object ParamFormat {
             3 -> "Regen Feedback" to "positive metallic jet ↔ negative hollow pipe"
             4 -> "Dry / Wet Mix" to "blend dry with stereo flanger/phaser"
             else -> "Sweep Mode" to "Through-Zero Flanger, Jet, Barberpole Up, or Barberpole Down"
+        }
+        ModuleKind.DRM_BRK8 -> when (paramIdx) {
+            0 -> "Break Tempo" to "internal 16th-slice BPM (auto-syncs when CLK patched)"
+            1 -> "Slice Pitch" to "gritty vintage jungle repitch (-12..+12 st)"
+            2 -> "Stutter Roll" to "retrigger slice at /2, /4, or /8 snare-rush speed"
+            3 -> "Slice Decay" to "tight choppy gate ↔ full overlapping room tail"
+            4 -> "12-Bit Crunch" to "vintage sampler decimation & quantization grit"
+            5 -> "Break Kit" to "5 procedurally baked studio breaks + Live Capture buffer"
+            6 -> "Reverse Mode" to "flips active slice playback backward"
+            else -> "Transport" to "run or stop internal slice clock"
+        }
+        ModuleKind.MOD_OCTA8 -> when (paramIdx) {
+            0 -> "Master Rate" to "base modulation speed across all 8 channels"
+            1 -> "Global Shape" to "morphs smooth sine/swell ↔ sharp saw/square/snappy"
+            2 -> "Output Level" to "scales voltage depth of M1–M8"
+            3 -> "Ratio Spread" to "widens polyrhythmic division spread across M1–M8"
+            4 -> "Organic Jitter" to "adds subtle probability & analog drift"
+            5 -> "Mod Bank" to "PolyLFO, Gates, Step CV, Envelope, Shift-8, or Hybrid"
+            else -> "Transport" to "run or pause master modulation clock"
+        }
+        ModuleKind.CV_TOOL6 -> when (paramIdx) {
+            0 -> "Mix A Atten" to "bipolar gain (-100%..+100%) on Mix A"
+            1 -> "Mix B Atten" to "bipolar gain (-100%..+100%) on Mix B"
+            2 -> "DC Offset" to "adds -5V..+5V constant shift to MIX out"
+            else -> "Slew Time" to "portamento/smoothing time on SLEW out"
+        }
+        ModuleKind.OSC_PD1 -> when (paramIdx) {
+            0 -> "Pitch" to "1V/oct fundamental frequency (0V = C4)"
+            1 -> "Phase Distort" to "bends phase kink or sweeps resonant PD harmonics"
+            2 -> "Line 2 Tune" to "detunes or harmonizes second PD oscillator (±1 oct)"
+            3 -> "DCW Env Amt" to "depth of built-in percussive distortion envelope"
+            4 -> "DCW Decay" to "decay speed of built-in distortion envelope"
+            5 -> "PD Waveform" to "Saw, Sqr, Pulse, Double-Sine, or 3 Resonant PD waves"
+            else -> "Ring Mode" to "multiplies Line 1 × Line 2 for metallic timbres"
+        }
+        ModuleKind.OSC_PHAS2 -> when (paramIdx) {
+            0 -> "Carrier Pitch" to "1V/oct main oscillator pitch (0V = C4)"
+            1 -> "Mod Ratio" to "modulator pitch offset (±2.5 oct)"
+            2 -> "TZPM Index" to "thru-zero linear phase modulation depth (pitch-stable!)"
+            3 -> "Wavefold" to "wave-shaper / folder drive intensity"
+            4 -> "Symmetry" to "biases wave-bus symmetry & PWM duty cycle"
+            5 -> "Wave-Bus" to "morphs continuously: SYM → FOLD → PWM → RING → AM"
+            6 -> "Cross-Sync" to "hard-syncs carrier phase to modulator wrap"
+            else -> "Mod Range" to "switches modulator between Audio-rate & slow LFO"
         }
         else -> kind.title to kind.fullName
     }

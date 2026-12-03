@@ -488,6 +488,31 @@ object ModuleGuides {
             "Try TZ-FLNG for deep tape-style zero-crossing cancellation, or BARB UP / BARB DN for hypnotic infinite rising/falling sweeps!",
             "Sweep FDBK left of center for hollow negative-comb resonance, or right for soaring metallic jet sweeps.",
         )
+        ModuleKind.DRM_BRK8 -> ModuleGuideEntry(
+            "16-slice breakbeat chopper with 5 procedurally baked 1969 studio break kits (room glue + bus comp) plus live 1-bar resampling.",
+            "Pick a KIT (or LIVE IN + patch CAP to resample your own rack!), chop via SLC CV, repitch via V/O, and fire STUT jungle rolls!",
+            "Patch TURG·1 or OCTA·8 STEP CV into SLC and an occasional gate into STT for instant chopped jungle & IDM breakbeats.",
+        )
+        ModuleKind.MOD_OCTA8 -> ModuleGuideEntry(
+            "8-channel master clock-synced modulation hub with 6 instant bank modes (PolyLFO, Gates, Step CV, Envelopes, Shift-8, Hybrid).",
+            "Pick a BANK and globally sculpt all 8 outputs (M1–M8) with RATE, SHP, LVL, SPRD, and JITT — or clock from external CLK.",
+            "Expand any module's CV Wing (L2+B) and patch M1–M8 straight into its un-CV'd knobs to bring an entire voice to life!",
+        )
+        ModuleKind.CV_TOOL6 -> ModuleGuideEntry(
+            "6-in-1 zero-menu analog utility toolbox: Inverter + Full-Wave Rectifier, 2-Ch Bipolar Mixer/Offset, Rise/Fall Edge Triggers, Analog OR Max, Slew, and White Noise.",
+            "Use EDG.I -> RISE/FALL to extract triggers from any LFO; use INV/RECT to fold modulation; grab NOIS anytime for percussion.",
+            "Great compact space-saver when you need quick utility glue without spending 4 separate skiff slots.",
+        )
+        ModuleKind.OSC_PD1 -> ModuleGuideEntry(
+            "Classic digital Phase-Distortion & Resonant Windowed oscillator with dual detunable lines, Ring mode, and built-in DCW envelope.",
+            "Pick RES SAW / RES TRI / RES TRP and ping TRG (or sweep DST CV) for biting glassy resonant filter sweeps with zero filter!",
+            "Detune L2.T by +7 semitones and toggle RNG for iconic retro-digital metallic basslines and crystalline bells.",
+        )
+        ModuleKind.OSC_PHAS2 -> ModuleGuideEntry(
+            "Dual Thru-Zero Linear Phase-Modulation (TZPM) complex oscillator with Cross-Sync, Mod-Index VCA, and 5-stage morphing Wave-Bus.",
+            "Crank TZPM for razor-sharp metallic harmonics that stay rock-solid in tune, and sweep BUS across SYM → FOLD → PWM → RING → AM!",
+            "Patch a snappy envelope into IDX and a slow LFO into BUS for aggressive modern industrial leads and neurobass.",
+        )
         else -> ModuleGuideEntry(
             kind.fullName,
             "Patch inputs at top/middle and take outputs at the bottom. Hover or focus any control for live readouts.",

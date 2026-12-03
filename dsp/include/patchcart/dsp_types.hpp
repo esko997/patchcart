@@ -130,6 +130,12 @@ enum class ModuleType : int32_t {
     FX_VOC8     = 92, // VOC·8 8-Band Analog Filter-Bank Vocoder
     FX_DRIV1    = 93, // DRIV·1 Multi-Stage Analog Saturator / Tube / Fuzz + Tilt EQ
     FX_FLNG1    = 94, // FLNG·1 Through-Zero Stereo BBD Flanger & Barberpole Phaser
+    // Wave 9 — 100-Module Milestone! Breakbeat Chopper, 8-Ch Master Mod, Toolbox, PD & TZPM Complex Osc (95..99)
+    DRM_BRK8    = 95, // BRK·8 16-Slice Breakbeat Chopper & Live Resampler (5 Procedural Kits + Live Cap)
+    MOD_OCTA8   = 96, // OCTA·8 8-Channel Master Clock-Synced Modulation Engine
+    CV_TOOL6    = 97, // TOOL·6 6-in-1 Analog Utility Toolbox (Inv/Rect, Mix, Edge Trig, Max, Slew, Noise)
+    OSC_PD1     = 98, // PD·1 Phase-Distortion & Resonant Windowed Synth Oscillator
+    OSC_PHAS2   = 99, // PHAS·2 Dual Thru-Zero Linear Phase-Mod & Wave-Bus Complex Oscillator
 };
 
 struct CableSpec {

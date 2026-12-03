@@ -122,7 +122,7 @@ class RackPainter(val session: RackSession) {
         }
 
         hdrChip("?", TargetId.HDR_HELP, session.menuKind == MenuKind.HELP, Cart.GOLD)
-        hdrChip("INFO", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
+        hdrChip("CONF", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
         hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
         hdrChip("MUTE", TargetId.HDR_MUTE, session.masterMuted, Cart.ERROR)
         hdrChip("DESK", TargetId.HDR_DESK, vp.mode == ViewportMode.DESK, Cart.GOLD)
@@ -343,7 +343,15 @@ class RackPainter(val session: RackSession) {
                 val m = session.doc.moduleById(row.moduleIds[i]) ?: continue
                 rw += m.displayWidthPx() + if (i > 0) MOD_GAP else 0
             }
-            var x = if (rw + 8 <= px.w && maxScrollX == 0) (px.w - rw) / 2 else 4 - vp.scrollX
+            var x = if (rw + 8 <= px.w && maxScrollX == 0) {
+                when (session.rackAlign) {
+                    RackAlign.LEFT -> 4
+                    RackAlign.CENTER -> (px.w - rw) / 2
+                    RackAlign.RIGHT -> (px.w - rw - 4).coerceAtLeast(4)
+                }
+            } else {
+                4 - vp.scrollX
+            }
 
             for (modId in row.moduleIds) {
                 val mod = session.doc.moduleById(modId) ?: continue
@@ -667,7 +675,7 @@ class RackPainter(val session: RackSession) {
             MenuKind.MODULE_EDIT -> "EDIT MODULE: ${session.doc.moduleById(session.menuTargetModId)?.label ?: ""}"
             MenuKind.MODULE_GUIDE -> "GUIDE: ${session.guideKind.title} · ${session.guideKind.fullName}"
             MenuKind.HELP -> if (session.gamepadConnected) "CONTROLS & KEYBINDS (L2+R2)" else "TOUCH GESTURES (3-FINGER HOLD)"
-            MenuKind.INFO -> "AUDIO ENGINE & WAV TAKES"
+            MenuKind.INFO -> "CONFIG & AUDIO ENGINE"
             MenuKind.VALUE_PICKER -> session.pickerTitle
             MenuKind.MODULE_JUMP -> "JUMP TO MODULE (L2+↓)"
             MenuKind.NONE -> ""
@@ -740,10 +748,14 @@ class RackPainter(val session: RackSession) {
             }
             y += 14
 
-            // Quick Search & Tag Filter bar (type on keyboard OR tap quick tags!)
+            // Quick Search & Cross-Category Tag Filter bar (type on keyboard, tap tags, OR L1/R1 on controller!)
             var sx = mx + 6
-            val qTxt = if (session.menuSearchQuery.isBlank()) "FIND: TYPE…" else "FIND: ${session.menuSearchQuery}_"
-            val qw = (px.textWidth(qTxt) + 8).coerceIn(72, 130)
+            val qTxt = if (session.menuSearchQuery.isBlank()) {
+                if (session.gamepadConnected) "L1/R1 TAG:" else "FIND: TYPE…"
+            } else {
+                "FIND: ${session.menuSearchQuery}_"
+            }
+            val qw = (px.textWidth(qTxt) + 8).coerceIn(66, 126)
             px.frame(sx, y, qw, 12, Cart.INK, if (session.menuSearchQuery.isNotBlank()) Cart.GOLD else Cart.SLATE)
             px.text(qTxt, sx + 4, y + 2, if (session.menuSearchQuery.isNotBlank()) Cart.GOLD else Cart.FOG)
             sx += qw + 4
@@ -955,7 +967,7 @@ class RackPainter(val session: RackSession) {
                 "L2+↑ / ↓"   to "Master MUTE  ·  Module Jump Finder",
                 "L2+→ / ←"   to "Follow cable to peer  ·  Jump back",
                 "L2+B / X·Y" to "Edit/Tune module · Undo / Redo",
-                "L2+START"   to "INFO (Theme, Haptics, Notches, WAV)",
+                "L2+START"   to "CONF (Theme, Align, Haptics, WAV)",
                 "TAP MOD"    to "Tap any module to snap cursor there",
             ) else arrayOf(
                 "DRAG DIAL"  to "Up/down turns · slide side = FINE",
@@ -969,7 +981,7 @@ class RackPainter(val session: RackSession) {
                 "3F HOLD"    to "Hold 3 fingers to peek gestures",
                 "DESK/MACR"  to "16-Ch Mixing Desk (F4) · Macro Deck",
                 "G / GUIDE"  to "Press G or Right-Click mod for Blueprint",
-                "INFO/PATCH" to "Themes/Haptics/WAV · +Blank/Presets",
+                "CONF/PATCH" to "Theme/Align/WAV · +Blank/Racks/Presets",
             )
             for ((k, desc) in binds) {
                 if (y + 11 > my + mh - 4) break
@@ -1017,6 +1029,7 @@ class RackPainter(val session: RackSession) {
 
             val btns = arrayOf(
                 "THEME: ${Cart.theme.displayName} (TAP TO SWITCH)" to Cart.GOLD,
+                "RACK ALIGN: ${session.rackAlign.label} (LEFT / CENTER / RIGHT)" to Cart.lane(2),
                 "HAPTICS / RUMBLE: ${if (session.hapticsEnabled) "ON" else "OFF"}" to Cart.lane(6),
                 "PITCH & CENTER NOTCHES: ${if (session.detentsEnabled) "ON" else "OFF"}" to Cart.lane(0),
                 (if (session.masterMuted) "MASTER MUTE: ON (L3 TO UNMUTE)" else "MASTER MUTE: LIVE (L3 TO SILENCE)") to Cart.ERROR,

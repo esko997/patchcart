@@ -630,6 +630,11 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::FX_VOC8:     return std::make_unique<FxVoc8>(id);
         case ModuleType::FX_DRIV1:    return std::make_unique<FxDriv1>(id);
         case ModuleType::FX_FLNG1:    return std::make_unique<FxFlng1>(id);
+        case ModuleType::DRM_BRK8:    return std::make_unique<DrmBrk8>(id);
+        case ModuleType::MOD_OCTA8:   return std::make_unique<ModOcta8>(id);
+        case ModuleType::CV_TOOL6:    return std::make_unique<CvTool6>(id);
+        case ModuleType::OSC_PD1:     return std::make_unique<OscPd1>(id);
+        case ModuleType::OSC_PHAS2:   return std::make_unique<OscPhas2>(id);
     }
     return nullptr;
 }
