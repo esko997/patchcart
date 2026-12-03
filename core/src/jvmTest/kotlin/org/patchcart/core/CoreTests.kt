@@ -1236,7 +1236,7 @@ class CoreTests {
         val surf = CaptureSurface()
         val px = Px(surf)
 
-        assertEquals(200, grid.baseWidthPx())
+        assertEquals(ModuleKind.SEQ_GRID8.widthPx, grid.baseWidthPx())
         // Tap page button twice: 1-8 (0) -> 9-16 (1) -> ALL 16 WIDE (2)
         px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 10L)
         painter.draw(px, displayIndex = 0, nowMs = 10L)
