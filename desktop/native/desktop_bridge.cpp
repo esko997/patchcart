@@ -185,8 +185,7 @@ void pc_commit(void) {
 
 void pc_read_telemetry(float* out_buf, int max_floats) {
     if (!out_buf || max_floats < 202 || !g_engine) return;
-    patchcart::EngineTelemetry t;
-    g_engine->readTelemetry(t);
+    const patchcart::EngineTelemetry t = g_engine->readTelemetry();
 
     out_buf[0] = t.masterPeakL;
     out_buf[1] = t.masterPeakR;
