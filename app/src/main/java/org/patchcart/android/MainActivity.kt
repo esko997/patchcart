@@ -2,14 +2,19 @@ package org.patchcart.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Presentation
 import android.content.BroadcastReceiver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -20,11 +25,14 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.MediaStore
+import android.text.InputType
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
 import org.cartridgeui.android.ControllerDetector
 import org.patchcart.core.MenuKind
 import org.patchcart.core.RackPainter
@@ -41,8 +49,12 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private lateinit var session: RackSession
     private lateinit var painter: RackPainter
     private lateinit var displayManager: DisplayManager
+    private lateinit var audioManager: AudioManager
     private lateinit var primaryView: RackView
     private lateinit var controllerDetector: ControllerDetector
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var audioPausedByFocus = false
+    private var isResumedActivity = false
 
     private var secondaryPresentation: Presentation? = null
     private var secondaryView: RackView? = null
@@ -84,17 +96,44 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         }
     }
 
+    private val noisyAudioReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && !session.masterMuted) {
+                session.toggleMasterMute(SystemClock.uptimeMillis())
+                session.setStatus("HEADPHONES UNPLUGGED · MUTED", SystemClock.uptimeMillis())
+                refreshAll()
+            }
+        }
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                audioPausedByFocus = true
+                dsp.stopAudio()
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (audioPausedByFocus && isResumedActivity) {
+                    audioPausedByFocus = false
+                    dsp.startAudio()
+                    session.syncMicFromDoc()
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemBars()
 
         dsp = NativeDsp()
-        val recDir = File(getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir, "PatchCart").apply { mkdirs() }
+        val recDir = PatchCartFileProvider.recDir(this)
         dsp.setRecordingDir(recDir.absolutePath)
 
         session = RackSession(dsp, AndroidPatchStorage(this))
         session.isTouchDevice = true
+        session.restoreAutosaveIfPresent(SystemClock.uptimeMillis())
         session.onMicRequested = { wantLive ->
             if (!wantLive) {
                 dsp.setMicEnabled(false)
@@ -105,8 +144,17 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
             }
         }
         session.onHapticTick = { strong -> triggerHapticTick(strong) }
+        session.onRequestTextInput = { title, initial, hint, onResult ->
+            showNativeTextPrompt(title, initial, hint, onResult)
+        }
+        session.onSharePatch = { name, json -> sharePatchJson(name, json) }
+        session.onImportPatchRequested = { launchPatchImportPicker() }
+        session.onShareWavTake = { fn -> shareWavTake(fn) }
+        session.onExportWavTake = { fn -> exportWavTakeToMusic(fn) }
+
         painter = RackPainter(session)
         displayManager = getSystemService(DisplayManager::class.java)
+        audioManager = getSystemService(AudioManager::class.java)
 
         primaryView = RackView(this, session, painter, displayIndex = 0, batteryProvider = { batteryPct }) { down ->
             onTouchActiveChanged(down)
@@ -121,15 +169,182 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         controllerDetector.start()
 
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        registerReceiver(noisyAudioReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         displayManager.registerDisplayListener(this, mainHandler)
     }
 
     override fun onResume() {
         super.onResume()
+        isResumedActivity = true
         hideSystemBars()
-        dsp.startAudio()
-        session.syncMicFromDoc()
+        requestAudioFocusForSynth()
+        if (!audioPausedByFocus) {
+            dsp.startAudio()
+            session.syncMicFromDoc()
+        }
         updateSecondaryDisplay()
+    }
+
+    private fun requestAudioFocusForSynth() {
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build()
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(attrs)
+            .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
+            .build()
+        audioFocusRequest = req
+        val granted = audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (granted) audioPausedByFocus = false
+    }
+
+    private fun abandonAudioFocusForSynth() {
+        audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        audioFocusRequest = null
+    }
+
+    private fun showNativeTextPrompt(title: String, initial: String, hint: String, onResult: (String) -> Unit) {
+        runOnUiThread {
+            val input = EditText(this).apply {
+                setText(initial)
+                setHint(hint)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                setSingleLine(true)
+                setSelection(text.length)
+            }
+            val dlg = AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(input)
+                .setPositiveButton("OK") { _, _ ->
+                    onResult(input.text.toString())
+                    hideSystemBars()
+                    refreshAll()
+                }
+                .setNegativeButton("CANCEL") { _, _ -> hideSystemBars() }
+                .setOnCancelListener { hideSystemBars() }
+                .create()
+            dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+            dlg.show()
+            input.requestFocus()
+        }
+    }
+
+    private fun sharePatchJson(name: String, json: String) {
+        try {
+            val slug = name.trim().uppercase().replace(Regex("[^A-Z0-9_-]+"), "_").trim('_').ifEmpty { "PATCHCART" }.take(28)
+            val outFile = File(PatchCartFileProvider.shareCacheDir(this), "$slug.patchcart.json")
+            outFile.writeText(json)
+            val uri = PatchCartFileProvider.uriForSharedPatch(outFile.name)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "PatchCart Patch: $name")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Share PatchCart Patch"))
+        } catch (_: Exception) {
+            session.setStatus("SHARE FAILED", SystemClock.uptimeMillis())
+            refreshAll()
+        }
+    }
+
+    private fun launchPatchImportPicker() {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_IMPORT_PATCH)
+        } catch (_: Exception) {
+            session.setStatus("FILE PICKER UNAVAILABLE", SystemClock.uptimeMillis())
+            refreshAll()
+        }
+    }
+
+    private fun shareWavTake(fileName: String) {
+        try {
+            val f = File(PatchCartFileProvider.recDir(this), fileName)
+            if (!f.exists()) {
+                session.setStatus("WAV FILE NOT FOUND", SystemClock.uptimeMillis())
+                refreshAll()
+                return
+            }
+            val uri = PatchCartFileProvider.uriForWav(f.name)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "audio/wav"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "PatchCart Recording: $fileName")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Share WAV Recording"))
+        } catch (_: Exception) {
+            session.setStatus("WAV SHARE FAILED", SystemClock.uptimeMillis())
+            refreshAll()
+        }
+    }
+
+    private fun exportWavTakeToMusic(fileName: String) {
+        val now = SystemClock.uptimeMillis()
+        try {
+            val src = File(PatchCartFileProvider.recDir(this), fileName)
+            if (!src.exists()) {
+                session.setStatus("WAV FILE NOT FOUND", now)
+                refreshAll()
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Audio.Media.MIME_TYPE, "audio/wav")
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/PatchCart")
+                    put(MediaStore.Audio.Media.IS_PENDING, 1)
+                }
+                val resolver = contentResolver
+                val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        src.inputStream().use { inp -> inp.copyTo(out) }
+                    }
+                    values.clear()
+                    values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    session.setStatus("EXPORTED → MUSIC/PATCHCART", now)
+                } else {
+                    session.setStatus("MUSIC EXPORT FAILED", now)
+                }
+            } else {
+                session.setStatus("USE SHARE TO EXPORT ON API 28", now)
+            }
+        } catch (_: Exception) {
+            session.setStatus("MUSIC EXPORT FAILED", now)
+        }
+        refreshAll()
+    }
+
+    @Deprecated("Using Activity.onActivityResult to keep APK zero-AndroidX")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_IMPORT_PATCH && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            val now = SystemClock.uptimeMillis()
+            try {
+                val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                if (text != null && session.loadJson(text, now)) {
+                    session.menuKind = MenuKind.NONE
+                    session.saveAutosaveNow()
+                    session.setStatus("IMPORTED: ${session.doc.name}", now)
+                } else {
+                    session.setStatus("INVALID PATCH FILE", now)
+                }
+            } catch (_: Exception) {
+                session.setStatus("IMPORT FAILED", now)
+            }
+            refreshAll()
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -154,12 +369,16 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
 
     companion object {
         private const val REQ_MIC_PERM = 1042
+        private const val REQ_IMPORT_PATCH = 1043
     }
 
     override fun onPause() {
+        isResumedActivity = false
+        session.saveAutosaveNow()
         mainHandler.removeCallbacks(aHoldTask)
         resetAnalogSticksOnFocusOrTouch(armGuard = true)
         detachSecondaryDisplay()
+        abandonAudioFocusForSynth()
         dsp.stopAudio()
         super.onPause()
     }
@@ -196,6 +415,8 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         controllerDetector.stop()
         displayManager.unregisterDisplayListener(this)
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(noisyAudioReceiver) } catch (_: Exception) {}
+        abandonAudioFocusForSynth()
         detachSecondaryDisplay()
         dsp.stopAudio()
         super.onDestroy()

@@ -38,7 +38,9 @@ All **100 modules**, presets, and UI controls are **100% original and brand-clea
   - **Drag-to-Reorder Modules & 2-Finger Edit:** Hold and drag any module's title bar on PC or touchscreen to reorder within a row or drop across 3U rows with a glowing gold insertion guide and full Undo/Redo; on touchscreen, a **2-finger stationary hold** over any module opens `EDIT` without fighting drags or pans.
   - **16 Musical Scales:** Full scale library (`Chromatic`, `Major`, `Natural Minor`, `Minor/Major Pentatonic`, `Dorian`, `Phrygian`, `Lydian`, `Mixolydian`, `Harmonic/Melodic Minor`, `Blues`, `Whole Tone`, `Hirajoshi`, `In Sen`, `Diminished`) across `QNT·2`, `CART·4`, `TURG·1`, `CHRD·3`, and `MARK·1`.
   - **Magnetic Concert-Pitch Detents & Auto-Tune:** Gentle haptic/rumble notches at `C4 (261.6 Hz)`, `A4 (440 Hz)`, and bipolar centers, plus one-tap concert auto-tuning in `EDIT`.
-  - **Unlimited Named User Patches** + 4 quick slots + full Undo/Redo.
+  - **Session Autosave, Patch Sharing & WAV Export:** Automatically saves and restores your active rack on pause/exit; share or import `.patchcart.json` patches via Android Share Sheet / file picker, type module searches & patch names with Android's soft keyboard, and export 24-bit WAV takes straight to **`Music/PatchCart/`** (`MediaStore`) or Share Sheet.
+  - **Android Audio Armor:** Hardened AAudio recovery with Bluetooth/headphone route-change retries & `44.1 kHz` fallback, `AudioFocus` handling for phone calls, automatic headphone-unplug mute (`ACTION_AUDIO_BECOMING_NOISY`), and a 5 ms clickless preset-swap ramp.
+  - **Unlimited Named User Patches** + 4 quick slots + full Undo/Redo + expandable **8×16 Wide Mode** on `GRID·8`.
 
 ---
 

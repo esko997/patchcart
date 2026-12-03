@@ -109,26 +109,37 @@ internal object ModulePaintersV6 {
     private fun drawSeqGrid8(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
         val acc = Cart.lane(2)
         val running = rp.session.doc.param(m.id, 18) >= 0.5f
-        val page = if (rp.session.doc.param(m.id, 19) >= 0.5f) 1 else 0
+        val pageMode = rp.session.doc.param(m.id, 19).roundToInt().coerceIn(0, 2)
+        val wide16 = pageMode == 2 && w >= 320
+        val page = if (pageMode == 1) 1 else 0
         val muteMask = rp.session.doc.param(m.id, 8).roundToInt().coerceAtLeast(0)
         val curStep = rp.session.telemetry.auxVal(m.id, 0).roundToInt().coerceIn(0, 15)
         val packed03 = rp.session.telemetry.auxVal(m.id, 2).roundToInt()
         val packed47 = rp.session.telemetry.auxVal(m.id, 3).roundToInt()
 
-        // Top controls + compact BPM dial
+        // Top controls + compact BPM dial (page button cycles 1-8 -> 9-16 -> ALL 16 WIDE!)
+        val pageLbl = when (pageMode) { 0 -> "1-8"; 1 -> "9-16"; else -> "1-16" }
         rp.drawBtn(px, vp, m.id, 0, x + 6,   y + 16, 26, 12, if (running) "RUN" else "STP", running, acc)
-        rp.drawBtn(px, vp, m.id, 1, x + 34,  y + 16, 32, 12, if (page == 0) "1-8" else "9-16", true, Cart.GOLD)
+        rp.drawBtn(px, vp, m.id, 1, x + 34,  y + 16, 32, 12, pageLbl, true, if (wide16) Cart.lane(0) else Cart.GOLD)
         rp.drawBtn(px, vp, m.id, 2, x + 68,  y + 16, 26, 12, "ROT", false, Cart.lane(6))
         rp.drawBtn(px, vp, m.id, 3, x + 96,  y + 16, 28, 12, "FIL", false, Cart.lane(0))
         rp.drawBtn(px, vp, m.id, 4, x + 126, y + 16, 24, 12, "CLR", false, Cart.ERROR)
+        if (wide16) {
+            px.text("8×16 WIDE POLYMETER GRID", x + 158, y + 19, Cart.FOG)
+        }
         rp.drawDial(px, vp, m.id, 17, "BPM", x + w - 22, y + 26, 7, acc, nowMs)
 
-        // 8x8 Neon Trigger Grid + Mute + Per-Channel Polymeter Length!
+        // 8x8 (or 8x16 WIDE!) Neon Trigger Grid + Mute + Per-Channel Polymeter Length!
         val gx0 = x + 28
         val gy0 = y + 48
         val rowH = 13
         val cellW = 16
         val cellStep = 18
+        val cols = if (wide16) 16 else 8
+        if (wide16) {
+            // Crisp beat-group vertical bar divider between steps 1-8 and 9-16
+            px.rect(gx0 + 8 * cellStep + 1, gy0 - 2, 2, 8 * rowH + 2, Cart.GOLD)
+        }
         for (ch in 0 until 8) {
             val ry = gy0 + ch * rowH
             val chCol = Cart.lane(ch)
@@ -139,15 +150,16 @@ internal object ModulePaintersV6 {
             // Left Mute button (sub = 20 + ch)
             rp.drawBtn(px, vp, m.id, 20 + ch, x + 6, ry, 18, 11, if (muted) "M" else "${ch + 1}", !muted, chCol)
 
-            // 8 step pads for active page (sub = 100 + ch * 8 + col)
+            // 8 or 16 step pads (sub = 100 + ch * cols + col)
             val chActiveBit = if (ch < 4) (packed03 ushr (ch * 4)) and 0xF else (packed47 ushr ((ch - 4) * 4)) and 0xF
-            for (col in 0 until 8) {
-                val bitIdx = page * 8 + col
+            for (col in 0 until cols) {
+                val bitIdx = if (wide16) col else (page * 8 + col)
                 val on = (pat and (1 shl bitIdx)) != 0
                 val inLen = bitIdx < chLen
                 val isPlayhead = chActiveBit == bitIdx
-                val cx = gx0 + col * cellStep
-                val tid = TargetId.pack(TargetId.KIND_BTN, m.id, 100 + ch * 8 + col)
+                val barGap = if (wide16 && col >= 8) 4 else 0
+                val cx = gx0 + col * cellStep + barGap
+                val tid = TargetId.pack(TargetId.KIND_BTN, m.id, 100 + ch * cols + col)
                 val foc = rp.isFocused(vp, tid)
                 val fill = when {
                     !inLen -> Cart.INK
@@ -182,9 +194,15 @@ internal object ModulePaintersV6 {
         rp.drawJack(px, vp, m.id, 2, false, "ROT", x + 72, jy1, Cart.lane(6))
         px.text("STP:${(curStep + 1).toString().padStart(2, '0')}/16", x + 10, jy2 - 3, Cart.GOLD)
 
-        for (i in 0 until 4) {
-            rp.drawJack(px, vp, m.id, i,     true, "T${i + 1}", x + 106 + i * 24, jy1, Cart.lane(i))
-            rp.drawJack(px, vp, m.id, i + 4, true, "T${i + 5}", x + 106 + i * 24, jy2, Cart.lane(i + 4))
+        if (wide16) {
+            for (i in 0 until 8) {
+                rp.drawJack(px, vp, m.id, i, true, "T${i + 1}", x + 114 + i * 29, jy1 + 14, Cart.lane(i))
+            }
+        } else {
+            for (i in 0 until 4) {
+                rp.drawJack(px, vp, m.id, i,     true, "T${i + 1}", x + 106 + i * 24, jy1, Cart.lane(i))
+                rp.drawJack(px, vp, m.id, i + 4, true, "T${i + 5}", x + 106 + i * 24, jy2, Cart.lane(i + 4))
+            }
         }
     }
 

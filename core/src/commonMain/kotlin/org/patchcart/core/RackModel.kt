@@ -157,10 +157,17 @@ data class ModuleInstance(
 ) {
     fun cvAttenValue(paramIdx: Int): Float = cvAtten[paramIdx] ?: CvExpanderRegistry.DEFAULT_ATTEN
 
+    /** Base faceplate width (supports optional wide 16-step mode on GRID·8!). */
+    fun baseWidthPx(): Int = if (kind == ModuleKind.SEQ_GRID8 && (params.getOrNull(19)?.roundToInt() ?: 0) >= 2) {
+        348
+    } else {
+        kind.widthPx
+    }
+
     fun displayWidthPx(): Int = when {
         folded -> FOLDED_WIDTH_PX
-        expanded && CvExpanderRegistry.supportsExpander(kind) -> kind.widthPx + CvExpanderRegistry.wingWidthPx(kind)
-        else -> kind.widthPx
+        expanded && CvExpanderRegistry.supportsExpander(kind) -> baseWidthPx() + CvExpanderRegistry.wingWidthPx(kind)
+        else -> baseWidthPx()
     }
 
     companion object {

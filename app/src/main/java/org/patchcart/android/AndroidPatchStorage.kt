@@ -94,4 +94,21 @@ class AndroidPatchStorage(context: Context) : PatchStorage {
     } catch (_: Exception) {
         default
     }
+
+    override fun saveAutosave(json: String): Boolean = try {
+        val tmp = File(dir, "autosave.json.tmp")
+        val dst = File(dir, "autosave.json")
+        tmp.writeText(json)
+        if (!tmp.renameTo(dst)) dst.writeText(json)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    override fun loadAutosave(): String? = try {
+        val f = File(dir, "autosave.json")
+        if (f.exists()) f.readText() else null
+    } catch (_: Exception) {
+        null
+    }
 }

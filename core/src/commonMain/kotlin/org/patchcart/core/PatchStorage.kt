@@ -17,6 +17,8 @@ interface PatchStorage {
     fun loadBoolPref(key: String, default: Boolean): Boolean = default
     fun saveStringPref(key: String, value: String) {}
     fun loadStringPref(key: String, default: String): String = default
+    fun saveAutosave(json: String): Boolean = false
+    fun loadAutosave(): String? = null
 }
 
 object MemoryPatchStorage : PatchStorage {
@@ -25,6 +27,7 @@ object MemoryPatchStorage : PatchStorage {
     private val bools = HashMap<String, Boolean>()
     private val strings = HashMap<String, String>()
     private var savedTheme: String? = null
+    private var autosaveJson: String? = null
     override fun saveSlot(slot: Int, json: String): Boolean { map[slot] = json; return true }
     override fun loadSlot(slot: Int): String? = map[slot]
     override fun slotExists(slot: Int): Boolean = map.containsKey(slot)
@@ -38,4 +41,6 @@ object MemoryPatchStorage : PatchStorage {
     override fun loadBoolPref(key: String, default: Boolean): Boolean = bools[key] ?: default
     override fun saveStringPref(key: String, value: String) { strings[key] = value }
     override fun loadStringPref(key: String, default: String): String = strings[key] ?: default
+    override fun saveAutosave(json: String): Boolean { autosaveJson = json; return true }
+    override fun loadAutosave(): String? = autosaveJson
 }

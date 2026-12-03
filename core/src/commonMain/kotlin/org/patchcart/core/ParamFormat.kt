@@ -470,7 +470,11 @@ object ParamFormat {
                 in 9..16 -> "L${paramIdx - 8} ${v.roundToInt().coerceIn(1, 16)}"
                 17 -> "${(40f + v * 200f).roundToInt()} BPM"
                 18 -> if (v >= 0.5f) "RUN" else "STOP"
-                19 -> if (v >= 0.5f) "STEPS 9-16" else "STEPS 1-8"
+                19 -> when (v.roundToInt().coerceIn(0, 2)) {
+                    0 -> "STEPS 1-8"
+                    1 -> "STEPS 9-16"
+                    else -> "ALL 16 WIDE"
+                }
                 else -> pct
             }
             ModuleKind.SEQ_CART4 -> when (paramIdx) {

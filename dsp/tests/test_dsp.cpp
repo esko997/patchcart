@@ -1008,5 +1008,49 @@ int main() {
                   << tested << "/100 finite & bounded!\n";
     }
 
+    // 21. 44.1 kHz Sample-Rate Accuracy + Clickless Preset-Swap Fade-In Ramp
+    {
+        constexpr float SR44 = 44100.0f;
+        Engine eng(SR44);
+        int32_t vco = eng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t out = eng.addModule(ModuleType::OUT_MASTER);
+        eng.setParam(vco, 0, 0.5f); // C4 = 261.63 Hz
+        eng.setParam(vco, 2, 1.0f); // TRI
+        eng.addCable(vco, 0, out, 0);
+        eng.addCable(vco, 0, out, 1);
+        eng.commit();
+
+        std::vector<float> buf(44100 * 2, 0.0f);
+        eng.render(buf.data(), 44100);
+        int zc = 0;
+        for (int i = 1; i < 44100; ++i) {
+            if (buf[(i - 1) * 2] <= 0.0f && buf[i * 2] > 0.0f) ++zc;
+        }
+        if (zc < 257 || zc > 266) return fail("44.1 kHz VCO C4 pitch calibration drifted");
+
+        // Trigger clearPatch() + commit() -> first rendered sample must ramp smoothly from ~0 (clickless!)
+        eng.clearPatch();
+        int32_t brk  = eng.addModule(ModuleType::DRM_BRK8);
+        int32_t dly  = eng.addModule(ModuleType::DLY_BBD);
+        int32_t rain = eng.addModule(ModuleType::FX_RAIN8);
+        int32_t tape = eng.addModule(ModuleType::FX_TAPE3);
+        int32_t out2 = eng.addModule(ModuleType::OUT_MASTER);
+        eng.addCable(brk, 0, dly, 0);
+        eng.addCable(dly, 0, rain, 0);
+        eng.addCable(rain, 0, tape, 0);
+        eng.addCable(tape, 0, out2, 0);
+        eng.addCable(tape, 1, out2, 1);
+        eng.commit();
+        std::vector<float> swapBuf(1024 * 2, 0.0f);
+        eng.render(swapBuf.data(), 1024);
+        if (std::fabs(swapBuf[0]) > 0.03f || std::fabs(swapBuf[1]) > 0.03f) {
+            return fail("Clickless preset-swap fade-in ramp did not start near zero");
+        }
+        for (float s : swapBuf) {
+            if (!std::isfinite(s)) return fail("44.1 kHz BRK8+FX chain produced NaN/Inf");
+        }
+        std::cout << "[PASS] 44.1 kHz pitch (" << zc << " Hz) + BRK·8/FX chain + clickless swap ramp verified\n";
+    }
+
     return 0;
 }

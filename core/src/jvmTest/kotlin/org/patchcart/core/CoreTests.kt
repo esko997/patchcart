@@ -1221,4 +1221,135 @@ class CoreTests {
         assertTrue("Macro bindings to deleted module must be cleaned", session.doc.macros[0].bindings.none { it.modId == vco.id })
         assertTrue("Cables to deleted module must be cleaned", session.doc.cables.none { it.fromModule == vco.id || it.toModule == vco.id })
     }
+
+    @Test
+    fun v019Grid8Wide16AutosaveTextPromptsAndShareExportWorkEndToEnd() {
+        // 1. GRID·8 optional ALL 16 wide faceplate mode (200px -> 348px) with pixel-exact zero-bleed verification!
+        val gDoc = PatchDocument(name = "GRID16").apply {
+            cases += RackCase(0, "GRID16", mutableListOf(RackRow()))
+        }
+        val grid = gDoc.addModuleToRow(ModuleKind.SEQ_GRID8, 0, 0)
+        val session = RackSession(NullDspBridge, MemoryPatchStorage, gDoc)
+        session.rackAlign = RackAlign.CENTER
+        session.gamepadConnected = true
+        val painter = RackPainter(session)
+        val surf = CaptureSurface()
+        val px = Px(surf)
+
+        assertEquals(200, grid.baseWidthPx())
+        // Tap page button twice: 1-8 (0) -> 9-16 (1) -> ALL 16 WIDE (2)
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 10L)
+        painter.draw(px, displayIndex = 0, nowMs = 10L)
+        px.end()
+        val pgBtnTid = TargetId.pack(TargetId.KIND_BTN, grid.id, 1)
+        val pbx = session.viewports[0].hits.cxOf(pgBtnTid)
+        val pby = session.viewports[0].hits.cyOf(pgBtnTid)
+        session.onTouchDown(0, pbx, pby, 0f, 0f, 12L, isTouch = false)
+        session.onTouchUp(0, pbx, pby, 13L)
+        assertEquals(1f, session.doc.param(grid.id, 19), 0.01f)
+        session.onTouchDown(0, pbx, pby, 0f, 0f, 14L, isTouch = false)
+        session.onTouchUp(0, pbx, pby, 15L)
+        assertEquals(2f, session.doc.param(grid.id, 19), 0.01f)
+        assertEquals(348, grid.baseWidthPx())
+
+        // Render wide 16-step GRID·8 alone & verify ZERO horizontal pixel bleed outside its 348px frame!
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+        painter.draw(px, displayIndex = 0, nowMs = 20L)
+        px.end()
+        val mr = session.viewports[0].moduleRects.first { it.modId == grid.id }
+        assertEquals(348, mr.w)
+        var bleedPx = 0
+        for (yy in (mr.y + 3)..(mr.y + mr.h - 4)) {
+            val rowOff = yy * surf.lastWidth
+            for (xx in 2 until (surf.lastWidth - 2)) {
+                if (xx in (mr.x - 1)..(mr.x + mr.w)) continue
+                if (surf.lastPixels[rowOff + xx] != Cart.NIGHT) bleedPx++
+            }
+        }
+        assertEquals("GRID·8 WIDE 16 must have 0 horizontal bleed pixels", 0, bleedPx)
+
+        // Toggle step 12 (0-based bit 11) on channel 3 (ch=2) directly in WIDE 16 mode!
+        val padTid = TargetId.pack(TargetId.KIND_BTN, grid.id, 100 + 2 * 16 + 11)
+        val padX = session.viewports[0].hits.cxOf(padTid)
+        val padY = session.viewports[0].hits.cyOf(padTid)
+        assertTrue("Wide 16 step 12 pad must exist in HitMap", padX > 0)
+        val beforeCh2 = session.doc.param(grid.id, 2).toInt()
+        session.onTouchDown(0, padX, padY, 0f, 0f, 22L, isTouch = false)
+        session.onTouchUp(0, padX, padY, 23L)
+        val afterCh2 = session.doc.param(grid.id, 2).toInt()
+        assertEquals("Bit 11 on CH3 must flip", beforeCh2 xor (1 shl 11), afterCh2)
+
+        // 2. Session Autosave & Restore round-trip
+        session.doc.name = "MY AUTOSAVE JAM"
+        assertTrue(session.saveAutosaveNow())
+        val fresh = RackSession(NullDspBridge, MemoryPatchStorage)
+        assertTrue(fresh.restoreAutosaveIfPresent(30L))
+        assertEquals("MY AUTOSAVE JAM", fresh.doc.name)
+        assertEquals(1, fresh.doc.modules.size)
+        assertEquals(348, fresh.doc.modules[0].baseWidthPx())
+
+        // 3. Phone Text Input Prompts (+MOD search box & Named Patch save) + Share / Import / WAV Export callbacks
+        var promptedTitle = ""
+        var sharedName = ""
+        var sharedJson = ""
+        var importRequested = false
+        var sharedWav = ""
+        var exportedWav = ""
+        fresh.gamepadConnected = false
+        fresh.isTouchDevice = true
+        fresh.onRequestTextInput = { title, _, _, onRes ->
+            promptedTitle = title
+            onRes(if (title.contains("FIND")) "BRK" else "MIDNIGHT BREAK")
+        }
+        fresh.onSharePatch = { nm, js -> sharedName = nm; sharedJson = js }
+        fresh.onImportPatchRequested = { importRequested = true }
+        fresh.onShareWavTake = { fn -> sharedWav = fn }
+        fresh.onExportWavTake = { fn -> exportedWav = fn }
+        fresh.diagnostics.wavTakes = listOf("patchcart_take_001.wav")
+
+        val p2 = RackPainter(fresh)
+        fresh.openMenu(MenuKind.ADD_MODULE, 40L)
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 42L)
+        p2.draw(px, displayIndex = 0, nowMs = 42L)
+        px.end()
+        val searchBoxTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_SEARCH_BOX, 0)
+        val sbx = fresh.viewports[0].hits.cxOf(searchBoxTid)
+        val sby = fresh.viewports[0].hits.cyOf(searchBoxTid)
+        fresh.onTouchDown(0, sbx, sby, sbx.toFloat(), sby.toFloat(), 44L, isTouch = true)
+        fresh.onTouchUp(0, sbx, sby, 45L)
+        assertEquals("FIND MODULE", promptedTitle)
+        assertEquals("BRK", fresh.menuSearchQuery)
+
+        // PATCHES: Share Current, Import JSON, and Save Named Patch via prompt
+        fresh.openMenu(MenuKind.PATCHES, 50L)
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 52L)
+        p2.draw(px, displayIndex = 0, nowMs = 52L)
+        px.end()
+        val shareTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_SHARE, 0)
+        val impTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_IMPORT, 0)
+        fresh.onTouchDown(0, fresh.viewports[0].hits.cxOf(shareTid), fresh.viewports[0].hits.cyOf(shareTid), 0f, 0f, 54L, isTouch = true)
+        fresh.onTouchUp(0, fresh.viewports[0].hits.cxOf(shareTid), fresh.viewports[0].hits.cyOf(shareTid), 55L)
+        assertEquals("MY AUTOSAVE JAM", sharedName)
+        assertTrue(sharedJson.contains("SEQ_GRID8"))
+        fresh.onTouchDown(0, fresh.viewports[0].hits.cxOf(impTid), fresh.viewports[0].hits.cyOf(impTid), 0f, 0f, 56L, isTouch = true)
+        fresh.onTouchUp(0, fresh.viewports[0].hits.cxOf(impTid), fresh.viewports[0].hits.cyOf(impTid), 57L)
+        assertTrue(importRequested)
+        fresh.saveNamedPatchQuick(58L)
+        assertEquals("MIDNIGHT BREAK", fresh.doc.name)
+        assertTrue(MemoryPatchStorage.listNamedPatches().contains("MIDNIGHT BREAK"))
+
+        // CONF: WAV Take Share & Music Export buttons
+        fresh.openMenu(MenuKind.INFO, 60L)
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 62L)
+        p2.draw(px, displayIndex = 0, nowMs = 62L)
+        px.end()
+        val wavShareTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_WAV_SHARE, 0)
+        val wavExpTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_WAV_EXPORT, 0)
+        fresh.onTouchDown(0, fresh.viewports[0].hits.cxOf(wavShareTid), fresh.viewports[0].hits.cyOf(wavShareTid), 0f, 0f, 64L, isTouch = true)
+        fresh.onTouchUp(0, fresh.viewports[0].hits.cxOf(wavShareTid), fresh.viewports[0].hits.cyOf(wavShareTid), 65L)
+        fresh.onTouchDown(0, fresh.viewports[0].hits.cxOf(wavExpTid), fresh.viewports[0].hits.cyOf(wavExpTid), 0f, 0f, 66L, isTouch = true)
+        fresh.onTouchUp(0, fresh.viewports[0].hits.cxOf(wavExpTid), fresh.viewports[0].hits.cyOf(wavExpTid), 67L)
+        assertEquals("patchcart_take_001.wav", sharedWav)
+        assertEquals("patchcart_take_001.wav", exportedWav)
+    }
 }

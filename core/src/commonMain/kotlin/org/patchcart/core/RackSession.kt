@@ -79,6 +79,11 @@ object TargetId {
     const val MOD_MENU_GUIDE_ITEM = 0xFF07
     const val MOD_MENU_SEARCH_TAG = 0xFF08
     const val MOD_MENU_NAMED_DEL  = 0xFF09
+    const val MOD_MENU_SEARCH_BOX = 0xFF0A
+    const val MOD_MENU_PATCH_SHARE  = 0xFF0B
+    const val MOD_MENU_PATCH_IMPORT = 0xFF0C
+    const val MOD_MENU_WAV_SHARE    = 0xFF0D
+    const val MOD_MENU_WAV_EXPORT   = 0xFF0E
     const val MOD_PREVIEW_SCRATCH = 0xFD00
 
     fun pack(kind: Int, modId: Int, subIdx: Int): Int =
@@ -215,6 +220,11 @@ class RackSession(
     var rackAlign: RackAlign = RackAlign.CENTER
     var onMicRequested: ((wantLive: Boolean) -> Unit)? = null
     var onHapticTick: ((strong: Boolean) -> Unit)? = null
+    var onRequestTextInput: ((title: String, initial: String, hint: String, onResult: (String) -> Unit) -> Unit)? = null
+    var onSharePatch: ((name: String, json: String) -> Unit)? = null
+    var onImportPatchRequested: (() -> Unit)? = null
+    var onShareWavTake: ((fileName: String) -> Unit)? = null
+    var onExportWavTake: ((fileName: String) -> Unit)? = null
     private var lastNotchKey: Long = -1L
     private var lastNotchValue: Float = -999f
 
@@ -1049,9 +1059,11 @@ class RackSession(
                 in 10..17 -> ValuePickerSpec("DUAL·8 STEP ${sub - 9} TRIG", 21 + (sub - 10), listOf("OFF", "TRIG 1", "TRIG 2"))
                 else -> null
             }
-            ModuleKind.SEQ_GRID8   -> if (sub in 30..37) {
-                ValuePickerSpec("GRID·8 CH${sub - 29} LENGTH", 9 + (sub - 30), (1..16).map { "$it STEPS" }, valueOffset = 1)
-            } else null
+            ModuleKind.SEQ_GRID8   -> when {
+                sub == 1 -> ValuePickerSpec("GRID·8 STEP VIEW", 19, listOf("STEPS 1-8 (COMPACT)", "STEPS 9-16 (COMPACT)", "ALL 16 STEPS (WIDE)"))
+                sub in 30..37 -> ValuePickerSpec("GRID·8 CH${sub - 29} LENGTH", 9 + (sub - 30), (1..16).map { "$it STEPS" }, valueOffset = 1)
+                else -> null
+            }
             ModuleKind.SEQ_CART4   -> when (sub) {
                 0 -> ValuePickerSpec("CART·4 MODE", 16, listOf("WRAP", "SNAKE", "PING-PONG", "RANDOM"))
                 1 -> ValuePickerSpec("CART·4 SCALE", 17, scaleList)
@@ -1754,6 +1766,21 @@ class RackSession(
     }
 
     fun saveNamedPatchQuick(nowMs: Long) {
+        val prompt = onRequestTextInput
+        if (patchNameDraft.isBlank() && prompt != null) {
+            prompt("SAVE NAMED PATCH", doc.name, "Patch name") { entered ->
+                val trimmed = entered.trim().uppercase().take(24)
+                if (trimmed.isNotEmpty()) {
+                    patchNameDraft = trimmed
+                    saveNamedPatchCommit(nowMs)
+                }
+            }
+            return
+        }
+        saveNamedPatchCommit(nowMs)
+    }
+
+    private fun saveNamedPatchCommit(nowMs: Long) {
         val existing = storage.listNamedPatches()
         val chosen = patchNameDraft.trim().ifEmpty {
             val base = doc.name.trim().ifEmpty { "USER PATCH" }.take(14)
@@ -2141,6 +2168,53 @@ class RackSession(
             TargetId.MOD_MENU_NAMED_DEL -> {
                 val named = storage.listNamedPatches()
                 named.getOrNull(sub)?.let { deleteNamedPatch(it, nowMs) }
+            }
+            TargetId.MOD_MENU_SEARCH_BOX -> {
+                val prompt = onRequestTextInput
+                if (prompt != null) {
+                    prompt("FIND MODULE", menuSearchQuery, "Name or tag (e.g. DELAY, LFO, BRK)") { entered ->
+                        menuSearchQuery = entered.trim().uppercase().take(18)
+                        menuCursor = 0
+                        menuScrollOffset = -1
+                        setStatus(if (menuSearchQuery.isEmpty()) "FILTER CLEARED" else "FILTER: $menuSearchQuery", nowMs)
+                    }
+                } else if (menuSearchQuery.isNotEmpty()) {
+                    menuSearchQuery = ""
+                    menuCursor = 0
+                    menuScrollOffset = -1
+                    setStatus("FILTER CLEARED", nowMs)
+                }
+            }
+            TargetId.MOD_MENU_PATCH_SHARE -> {
+                val share = onSharePatch
+                if (share != null) {
+                    if (sub == 0) {
+                        share(doc.name.ifBlank { "PATCHCART" }, toJson())
+                        setStatus("SHARING ${doc.name}", nowMs)
+                    } else {
+                        val named = storage.listNamedPatches()
+                        val nm = named.getOrNull(sub - 1)
+                        val raw = if (nm != null) storage.loadNamedPatch(nm) else null
+                        if (nm != null && raw != null) {
+                            share(nm, raw)
+                            setStatus("SHARING $nm", nowMs)
+                        }
+                    }
+                }
+            }
+            TargetId.MOD_MENU_PATCH_IMPORT -> {
+                onImportPatchRequested?.invoke()
+            }
+            TargetId.MOD_MENU_WAV_SHARE -> {
+                diagnostics.wavTakes.getOrNull(sub)?.let { fn ->
+                    onShareWavTake?.invoke(fn)
+                    setStatus("SHARING $fn", nowMs)
+                }
+            }
+            TargetId.MOD_MENU_WAV_EXPORT -> {
+                diagnostics.wavTakes.getOrNull(sub)?.let { fn ->
+                    onExportWavTake?.invoke(fn)
+                }
             }
             TargetId.MOD_MENU_ITEM -> {
                 if (menuKind == MenuKind.ADD_MODULE && menuCursor != sub && sub in modulesInMenuCategory().indices) {
@@ -3155,10 +3229,17 @@ class RackSession(
                 }
             }
             ModuleKind.SEQ_GRID8 -> {
-                val page = if (doc.param(modId, 19) >= 0.5f) 1 else 0
+                val pageMode = doc.param(modId, 19).roundToInt().coerceIn(0, 2)
+                val wide16 = pageMode == 2
+                val page = if (pageMode == 1) 1 else 0
                 when {
                     sub == 0 -> updateParam(modId, 18, if (doc.param(modId, 18) >= 0.5f) 0f else 1f, nowMs)
-                    sub == 1 -> updateParam(modId, 19, if (page == 0) 1f else 0f, nowMs)
+                    sub == 1 -> {
+                        val next = ((pageMode + 1) % 3).toFloat()
+                        updateParam(modId, 19, next, nowMs)
+                        val lbl = arrayOf("STEPS 1-8", "STEPS 9-16", "ALL 16 WIDE")[next.toInt()]
+                        setStatus("${m.label}: $lbl", nowMs)
+                    }
                     sub == 2 -> {
                         // Rotate all 8 channels +1 step within their individual lengths!
                         for (ch in 0 until 8) {
@@ -3173,24 +3254,29 @@ class RackSession(
                         setStatus("${m.label} ROTATED +1 STEP", nowMs)
                     }
                     sub == 3 -> {
-                        // Musical polyrhythmic fill across active page!
+                        // Musical polyrhythmic fill across active page (or all 16 steps in WIDE mode!)
                         val fills = intArrayOf(0x1111, 0x1010, 0xAAAA, 0x4484, 0x2492, 0x0842, 0x8020, 0x0101)
                         val shift = ((nowMs / 97L) % 8L).toInt()
                         for (ch in 0 until 8) {
                             val cur = doc.param(modId, ch).roundToInt().coerceAtLeast(0)
-                            val keepMask = if (page == 0) 0xFF00 else 0x00FF
-                            val pageBits = ((fills[(ch + shift) % 8] shr (if (page == 0) 0 else 8)) and 0xFF) shl (page * 8)
-                            updateParam(modId, ch, (cur and keepMask or pageBits).toFloat(), nowMs)
+                            val nextPat = if (wide16) {
+                                fills[(ch + shift) % 8]
+                            } else {
+                                val keepMask = if (page == 0) 0xFF00 else 0x00FF
+                                val pageBits = ((fills[(ch + shift) % 8] shr (if (page == 0) 0 else 8)) and 0xFF) shl (page * 8)
+                                (cur and keepMask) or pageBits
+                            }
+                            updateParam(modId, ch, nextPat.toFloat(), nowMs)
                         }
-                        setStatus("${m.label} GENERATED FILL (PG ${page + 1})", nowMs)
+                        setStatus("${m.label} GENERATED FILL (${if (wide16) "1-16" else "PG ${page + 1}"})", nowMs)
                     }
                     sub == 4 -> {
-                        val keepMask = if (page == 0) 0xFF00 else 0x00FF
                         for (ch in 0 until 8) {
                             val cur = doc.param(modId, ch).roundToInt().coerceAtLeast(0)
-                            updateParam(modId, ch, (cur and keepMask).toFloat(), nowMs)
+                            val nextPat = if (wide16) 0 else (cur and (if (page == 0) 0xFF00 else 0x00FF))
+                            updateParam(modId, ch, nextPat.toFloat(), nowMs)
                         }
-                        setStatus("${m.label} CLEARED STEPS ${if (page == 0) "1-8" else "9-16"}", nowMs)
+                        setStatus("${m.label} CLEARED STEPS ${if (wide16) "1-16" else if (page == 0) "1-8" else "9-16"}", nowMs)
                     }
                     sub in 20..27 -> {
                         val ch = sub - 20
@@ -3208,16 +3294,19 @@ class RackSession(
                         val next = quickLens[if (idx < 0) 0 else (idx + 1) % quickLens.size]
                         updateParam(modId, 9 + ch, next.toFloat(), nowMs)
                     }
-                    sub in 100..163 -> {
+                    sub in 100..227 -> {
                         val rel = sub - 100
-                        val ch = rel / 8
-                        val col = rel % 8
-                        val bit = page * 8 + col
-                        val pat = doc.param(modId, ch).roundToInt().coerceAtLeast(0)
-                        val nextPat = pat xor (1 shl bit)
-                        updateParam(modId, ch, nextPat.toFloat(), nowMs)
-                        val on = (nextPat and (1 shl bit)) != 0
-                        setStatus("${m.label} CH${ch + 1} STP ${bit + 1} ${if (on) "ON" else "OFF"}", nowMs)
+                        val cols = if (wide16) 16 else 8
+                        val ch = rel / cols
+                        val col = rel % cols
+                        if (ch in 0 until 8) {
+                            val bit = if (wide16) col else (page * 8 + col)
+                            val pat = doc.param(modId, ch).roundToInt().coerceAtLeast(0)
+                            val nextPat = pat xor (1 shl bit)
+                            updateParam(modId, ch, nextPat.toFloat(), nowMs)
+                            val on = (nextPat and (1 shl bit)) != 0
+                            setStatus("${m.label} CH${ch + 1} STP ${bit + 1} ${if (on) "ON" else "OFF"}", nowMs)
+                        }
                     }
                 }
             }
@@ -3574,6 +3663,18 @@ class RackSession(
     }
 
     fun toJson(): String = json.encodeToString(doc)
+
+    /** Atomically persists the active rack as an autosave snapshot (called on pause / exit). */
+    fun saveAutosaveNow(): Boolean = storage.saveAutosave(toJson())
+
+    /** Restores the last autosaved session if present and valid; returns true if restored. */
+    fun restoreAutosaveIfPresent(nowMs: Long): Boolean {
+        val raw = storage.loadAutosave() ?: return false
+        if (raw.isBlank()) return false
+        val ok = loadJson(raw, nowMs)
+        if (ok) setStatus("RESTORED: ${doc.name}", nowMs)
+        return ok
+    }
 
     fun loadJson(raw: String, nowMs: Long): Boolean {
         val parsed = try {

@@ -191,6 +191,7 @@ void Engine::clearPatch() {
     cables_.clear();
     nextModuleId_ = 1;
     nextCableId_ = 1;
+    patchGeneration_.fetch_add(1u, std::memory_order_release);
 }
 
 std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
@@ -819,6 +820,15 @@ void Engine::render(float* interleavedOut, int numFrames) noexcept {
     const auto t0 = std::chrono::steady_clock::now();
 
     CompiledPlan* plan = activePlan_.load(std::memory_order_acquire);
+    const uint32_t gen = patchGeneration_.load(std::memory_order_acquire);
+    if (gen != lastSeenGeneration_) {
+        lastSeenGeneration_ = gen;
+        swapGain_ = 0.0f; // Clickless ~5 ms fade-in on patch/preset swap!
+    }
+    const float sr = std::max(8000.0f, sampleRate_.load(std::memory_order_relaxed));
+    const float rampStep = 1.0f / std::max(16.0f, sr * 0.003f);     // ~3 ms mute ramp
+    const float swapRampStep = 1.0f / std::max(32.0f, sr * 0.005f); // ~5 ms preset-swap fade-in
+
     int written = 0;
     while (written < numFrames) {
         if (leftoverRead_ >= BLOCK_SIZE) {
@@ -833,13 +843,14 @@ void Engine::render(float* interleavedOut, int numFrames) noexcept {
         const int avail = BLOCK_SIZE - leftoverRead_;
         const int take  = std::min(avail, numFrames - written);
         const float targetGain = masterMuted_.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
-        const float rampStep = 1.0f / 144.0f; // ~3 ms clickless ramp @ 48 kHz
         for (int i = 0; i < take; ++i) {
             if (muteGain_ < targetGain) muteGain_ = std::min(targetGain, muteGain_ + rampStep);
             else if (muteGain_ > targetGain) muteGain_ = std::max(targetGain, muteGain_ - rampStep);
+            if (swapGain_ < 1.0f) swapGain_ = std::min(1.0f, swapGain_ + swapRampStep);
+            const float g = muteGain_ * swapGain_;
             const int dst = (written + i) * 2;
-            interleavedOut[dst]     = std::clamp(leftoverL_[leftoverRead_ + i], -1.0f, 1.0f) * muteGain_;
-            interleavedOut[dst + 1] = std::clamp(leftoverR_[leftoverRead_ + i], -1.0f, 1.0f) * muteGain_;
+            interleavedOut[dst]     = std::clamp(leftoverL_[leftoverRead_ + i], -1.0f, 1.0f) * g;
+            interleavedOut[dst + 1] = std::clamp(leftoverR_[leftoverRead_ + i], -1.0f, 1.0f) * g;
         }
         leftoverRead_ += take;
         written += take;

@@ -196,9 +196,12 @@ private:
     bool deskRecPrevArm_ = false;
     float deskRecLastSave_ = 0.0f;
 
-    // Clickless master mute state
+    // Clickless master mute & preset-swap fade-in state
     std::atomic<bool> masterMuted_{ false };
     float muteGain_ = 1.0f;
+    std::atomic<uint32_t> patchGeneration_{ 0 };
+    uint32_t lastSeenGeneration_ = 0;
+    float swapGain_ = 1.0f;
 };
 
 } // namespace patchcart

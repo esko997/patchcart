@@ -62,12 +62,18 @@ fun main(args: Array<String>) {
     // Start in single-viewport mode by default on desktop; press F3 anytime for Split-Screen (Rack + MACR)!
     session.dualDisplayActive = false
     session.gamepadConnected = false
+    if (quitAfterMs == 0L) {
+        session.restoreAutosaveIfPresent(0L)
+    }
     val painter = RackPainter(session)
 
     val app = PatchCartDesktopApp(window, renderer, session, painter, dsp)
     try {
         app.run(quitAfterMs, screenshotPath)
     } finally {
+        if (quitAfterMs == 0L) {
+            session.saveAutosaveNow()
+        }
         app.close()
         dsp.shutdown()
         SDL_DestroyRenderer(renderer)

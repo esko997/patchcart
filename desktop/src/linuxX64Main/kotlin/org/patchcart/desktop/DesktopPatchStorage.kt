@@ -91,6 +91,15 @@ class DesktopPatchStorage : PatchStorage {
     override fun loadStringPref(key: String, default: String): String =
         readText("$prefsDir/$key.txt")?.trim()?.ifEmpty { default } ?: default
 
+    override fun saveAutosave(json: String): Boolean {
+        val tmp = "$patchesDir/autosave.json.tmp"
+        val dst = "$patchesDir/autosave.json"
+        if (!writeText(tmp, json)) return false
+        return rename(tmp, dst) == 0 || writeText(dst, json)
+    }
+
+    override fun loadAutosave(): String? = readText("$patchesDir/autosave.json")
+
     private fun ensureDir(path: String) {
         mkdir(path, 0x1EDu) // 0755
     }

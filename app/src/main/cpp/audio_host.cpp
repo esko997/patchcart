@@ -79,6 +79,8 @@ struct AudioHost {
     AAudioStream* stream = nullptr;
     AAudioStream* micStream = nullptr;
     std::atomic<bool> running{ false };
+    std::atomic<bool> restarting{ false };
+    std::atomic<bool> micWanted{ false };
     int64_t targetCallbackNs = 4000000; // updated once stream opens
 
     static aaudio_data_callback_result_t onMicData(
@@ -104,13 +106,25 @@ struct AudioHost {
 
     static void onAudioError(AAudioStream* /*stream*/, void* userData, aaudio_result_t error) {
         auto* host = static_cast<AudioHost*>(userData);
-        LOGE("AAudio stream error (%d): scheduling restart", error);
-        if (host->running.load(std::memory_order_relaxed)) {
-            std::thread([host]() {
-                host->stopStream();
-                host->startStream();
-            }).detach();
+        LOGE("AAudio stream error (%d): scheduling safe restart", error);
+        if (!host->running.load(std::memory_order_relaxed)) return;
+        bool expected = false;
+        if (!host->restarting.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+            return; // already recovering from a route change / BT disconnect
         }
+        std::thread([host]() {
+            const bool wantMic = host->micWanted.load(std::memory_order_relaxed);
+            host->stopStreamInternal(/*clearWantMic*/ false);
+            bool started = false;
+            for (int attempt = 0; attempt < 4 && !started; ++attempt) {
+                if (attempt > 0) std::this_thread::sleep_for(std::chrono::milliseconds(140 * attempt));
+                started = host->startStream();
+            }
+            if (started && wantMic) {
+                host->startMicStream();
+            }
+            host->restarting.store(false, std::memory_order_release);
+        }).detach();
     }
 
     bool startStream() {
@@ -130,14 +144,21 @@ struct AudioHost {
         AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_EXCLUSIVE);
         if (__builtin_available(android 28, *)) {
             AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
+            AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
         }
         AAudioStreamBuilder_setDataCallback(builder, &AudioHost::onAudioData, this);
         AAudioStreamBuilder_setErrorCallback(builder, &AudioHost::onAudioError, this);
 
         aaudio_result_t res = AAudioStreamBuilder_openStream(builder, &stream);
         if (res != AAUDIO_OK) {
-            // Fallback to shared mode if exclusive isn't granted
+            // Fallback 1: shared mode @ 48 kHz
             AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+            res = AAudioStreamBuilder_openStream(builder, &stream);
+        }
+        if (res != AAUDIO_OK) {
+            // Fallback 2: native device sample rate (e.g. 44.1 kHz Bluetooth / USB DAC!) & default perf mode
+            AAudioStreamBuilder_setSampleRate(builder, AAUDIO_UNSPECIFIED);
+            AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_NONE);
             res = AAudioStreamBuilder_openStream(builder, &stream);
         }
         AAudioStreamBuilder_delete(builder);
@@ -168,6 +189,7 @@ struct AudioHost {
 
     bool startMicStream() {
         std::lock_guard<std::mutex> lock(streamMutex);
+        micWanted.store(true, std::memory_order_relaxed);
         if (micStream) return true;
         AAudioStreamBuilder* builder = nullptr;
         if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK || !builder) return false;
@@ -206,6 +228,7 @@ struct AudioHost {
 
     void stopMicStream() {
         std::lock_guard<std::mutex> lock(streamMutex);
+        micWanted.store(false, std::memory_order_relaxed);
         if (micStream) {
             AAudioStream_requestStop(micStream);
             AAudioStream_close(micStream);
@@ -214,9 +237,10 @@ struct AudioHost {
         }
     }
 
-    void stopStream() {
+    void stopStreamInternal(bool clearWantMic) {
         std::lock_guard<std::mutex> lock(streamMutex);
         running.store(false, std::memory_order_relaxed);
+        if (clearWantMic) micWanted.store(false, std::memory_order_relaxed);
         if (micStream) {
             AAudioStream_requestStop(micStream);
             AAudioStream_close(micStream);
@@ -228,6 +252,10 @@ struct AudioHost {
             stream = nullptr;
         }
         adpf.close();
+    }
+
+    void stopStream() {
+        stopStreamInternal(/*clearWantMic*/ true);
     }
 };
 

@@ -550,7 +550,7 @@ class RackPainter(val session: RackSession) {
                 val mod = session.doc.moduleById(modId) ?: continue
                 val mw = mod.displayWidthPx()
                 val modVisible = rowVisible && x + mw >= -20 && x <= px.w + 20
-                val baseW = mod.kind.widthPx
+                val baseW = mod.baseWidthPx()
                 val wingW = (mw - baseW).coerceAtLeast(0)
                 if (mod.folded) {
                     if (modVisible) {
@@ -960,16 +960,21 @@ class RackPainter(val session: RackSession) {
             }
             y += 14
 
-            // Quick Search & Cross-Category Tag Filter bar (type on keyboard, tap tags, OR L1/R1 on controller!)
+            // Quick Search & Cross-Category Tag Filter bar (type on keyboard, tap FIND on phone, tap tags, OR L1/R1 on controller!)
             var sx = mx + 6
             val qTxt = if (session.menuSearchQuery.isBlank()) {
-                if (session.gamepadConnected) "L1/R1 TAG:" else "FIND: TYPE…"
+                when {
+                    session.gamepadConnected -> "L1/R1 TAG:"
+                    session.onRequestTextInput != null -> "FIND: TAP…"
+                    else -> "FIND: TYPE…"
+                }
             } else {
                 "FIND: ${session.menuSearchQuery}_"
             }
             val qw = (px.textWidth(qTxt) + 8).coerceIn(66, 126)
             px.frame(sx, y, qw, 12, Cart.INK, if (session.menuSearchQuery.isNotBlank()) Cart.GOLD else Cart.SLATE)
             px.text(qTxt, sx + 4, y + 2, if (session.menuSearchQuery.isNotBlank()) Cart.GOLD else Cart.FOG)
+            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_SEARCH_BOX, 0), TargetId.KIND_BTN, sx, y, qw, 13)
             sx += qw + 4
             for ((ti, tag) in RackSession.SEARCH_TAGS.withIndex()) {
                 val lbl = if (tag.isEmpty()) "ALL" else tag
@@ -1100,8 +1105,27 @@ class RackPainter(val session: RackSession) {
         } else if (session.menuKind == MenuKind.MODULE_GUIDE) {
             drawModuleGuideModal(px, vp, mx, my, mw, mh, y)
         } else if (session.menuKind == MenuKind.PATCHES) {
+            if (session.onSharePatch != null || session.onImportPatchRequested != null) {
+                val btnW = (mw - 18) / 2
+                if (session.onSharePatch != null) {
+                    px.frame(mx + 6, y, btnW, 13, Cart.DEEP, Cart.lane(6))
+                    px.textCenter("↗ SHARE CURRENT", mx + 6 + btnW / 2, y + 3, Cart.lane(6))
+                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_SHARE, 0), TargetId.KIND_BTN, mx + 6, y, btnW, 14)
+                }
+                if (session.onImportPatchRequested != null) {
+                    val ix = mx + 12 + btnW
+                    px.frame(ix, y, btnW, 13, Cart.DEEP, Cart.GOLD)
+                    px.textCenter("↙ IMPORT JSON", ix + btnW / 2, y + 3, Cart.GOLD)
+                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_IMPORT, 0), TargetId.KIND_BTN, ix, y, btnW, 14)
+                }
+                y += 16
+            }
             val named = session.storage.listNamedPatches()
-            val draftHint = if (session.patchNameDraft.isBlank()) "+ SAVE NAMED PATCH (TYPE NAME)" else "+ SAVE AS: \"${session.patchNameDraft}_\""
+            val draftHint = if (session.patchNameDraft.isBlank()) {
+                if (session.onRequestTextInput != null) "+ SAVE NAMED PATCH (TAP TO NAME)" else "+ SAVE NAMED PATCH (TYPE NAME)"
+            } else {
+                "+ SAVE AS: \"${session.patchNameDraft}_\""
+            }
             val rows = mutableListOf<Triple<String, Int, Int>>() // (label, color, namedIdxOrNeg1)
             rows += Triple("+ NEW BLANK PATCH", Cart.GOLD, -1)
             rows += Triple(draftHint, Cart.lane(6), -1)
@@ -1120,16 +1144,26 @@ class RackPainter(val session: RackSession) {
             val start = menuListStart(rows.size, visible, rowStep)
             val listTopY = y
             val scrollPad = if (rows.size > visible) 6 else 0
+            val canShareNamed = session.onSharePatch != null
             for (idx in start until minOf(rows.size, start + visible)) {
                 val (lbl, col, namedIdx) = rows[idx]
                 val sel = idx == session.menuCursor
-                val rowW = (if (namedIdx >= 0) mw - 30 else mw - 12) - scrollPad
+                val rightBtnsW = if (namedIdx >= 0) (if (canShareNamed) 38 else 18) else 0
+                val rowW = mw - 12 - rightBtnsW - scrollPad
                 px.rect(mx + 6, y, rowW, rowH, if (sel) Cart.SLATE else Cart.NIGHT)
                 if (sel) px.corners(mx + 5, y - 1, rowW + 2, rowH + 2, Cart.GOLD)
-                px.text(lbl, mx + 12, y + (rowH - 7) / 2, if (sel) Cart.WHITE else col)
+                val maxC = ((rowW - 10) / CartFont.ADVANCE).coerceAtLeast(10)
+                val drawLbl = if (lbl.length > maxC) lbl.take(maxC - 1) + "…" else lbl
+                px.text(drawLbl, mx + 12, y + (rowH - 7) / 2, if (sel) Cart.WHITE else col)
                 vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, rowW, rowH)
                 if (namedIdx >= 0) {
                     val dx = mx + mw - 22 - scrollPad
+                    if (canShareNamed) {
+                        val sxBtn = dx - 18
+                        px.rect(sxBtn, y, 16, rowH, Cart.DEEP)
+                        px.textCenter("↗", sxBtn + 8, y + (rowH - 7) / 2, Cart.lane(6))
+                        vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_SHARE, namedIdx + 1), TargetId.KIND_BTN, sxBtn, y, 16, rowH)
+                    }
                     px.rect(dx, y, 16, rowH, Cart.DEEP)
                     px.textCenter("×", dx + 8, y + (rowH - 7) / 2, Cart.ERROR)
                     vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_NAMED_DEL, namedIdx), TargetId.KIND_BTN, dx, y, 16, rowH)
@@ -1300,12 +1334,31 @@ class RackPainter(val session: RackSession) {
             y += 3
             px.text("WAV TAKES (${d.wavTakes.size}):", mx + 10, y, Cart.ERROR); y += 10
             if (d.wavTakes.isEmpty()) {
-                px.text("  (None yet — arm REC·1 & SAVE)", mx + 10, y, Cart.FOG)
+                px.text("  (None yet — arm REC·1 or DESK REC)", mx + 10, y, Cart.FOG)
             } else {
-                for (take in d.wavTakes.take(2)) {
-                    if (y + 10 > my + mh - 4) break
-                    px.text("  • $take", mx + 10, y, Cart.BONE)
-                    y += 10
+                for ((ti, take) in d.wavTakes.take(3).withIndex()) {
+                    if (y + 12 > my + mh - 4) break
+                    val hasBtns = session.onShareWavTake != null || session.onExportWavTake != null
+                    val maxC = ((mw - (if (hasBtns) 106 else 22)) / CartFont.ADVANCE).coerceAtLeast(10)
+                    val disp = if (take.length > maxC) take.take(maxC - 1) + "…" else take
+                    px.text("• $disp", mx + 10, y + 2, Cart.BONE)
+                    var bx = mx + mw - 8
+                    if (session.onShareWavTake != null) {
+                        val sw = 40
+                        bx -= sw
+                        px.rect(bx, y, sw, 11, Cart.DEEP)
+                        px.textCenter("↗SHARE", bx + sw / 2, y + 2, Cart.lane(6))
+                        vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_WAV_SHARE, ti), TargetId.KIND_BTN, bx, y, sw, 12)
+                        bx -= 3
+                    }
+                    if (session.onExportWavTake != null) {
+                        val ew = 42
+                        bx -= ew
+                        px.rect(bx, y, ew, 11, Cart.DEEP)
+                        px.textCenter("↓MUSIC", bx + ew / 2, y + 2, Cart.GOLD)
+                        vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_WAV_EXPORT, ti), TargetId.KIND_BTN, bx, y, ew, 12)
+                    }
+                    y += 12
                 }
             }
         }
