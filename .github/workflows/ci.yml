@@ -112,7 +112,8 @@ jobs:
             seconds=2 size=1280x800 screenshot="$home/smoke.bmp" 2>&1)
           echo "$out"
           grep -q 'screenshot=true' <<< "$out"
-          grep -q 'patch=ACID DRIFT' <<< "$out"
+          grep -q 'patch=STUDIO DESK JAM' <<< "$out"
+          grep -Eq 'dsp_rms=0\.[0-9]*[1-9]' <<< "$out"
           test -s "$home/smoke.bmp"
           cp "$home/smoke.bmp" dist/patchcart-smoke.bmp
       - uses: actions/upload-artifact@v4
