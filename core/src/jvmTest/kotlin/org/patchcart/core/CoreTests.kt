@@ -877,7 +877,7 @@ class CoreTests {
         // 1. CONF menu Rack Align cycles CENTER -> LEFT -> RIGHT -> CENTER and persists!
         assertEquals(RackAlign.CENTER, session.rackAlign)
         session.openMenu(MenuKind.INFO, 10L)
-        assertEquals(9, session.menuItemCount())
+        assertEquals(12, session.menuItemCount())
         session.executeMenuItem(1, 12L) // RACK ALIGN -> LEFT
         assertEquals(RackAlign.LEFT, session.rackAlign)
         assertEquals("LEFT", MemoryPatchStorage.loadStringPref("rack_align", "CENTER"))
@@ -1015,6 +1015,7 @@ class CoreTests {
         px.end()
 
         session.openMenu(MenuKind.PATCHES, 42L)
+        session.patchMenuTab = 2 // MY SAVES tab has 9+ rows so swipe-scroll overflows cleanly
         px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 44L)
         painter.draw(px, displayIndex = 0, nowMs = 44L)
         px.end()
@@ -1193,22 +1194,22 @@ class CoreTests {
         assertTrue(!session.dialFineActive)
 
         session.openMenu(MenuKind.INFO, 60L)
-        assertEquals(9, session.menuItemCount())
-        session.executeMenuItem(3, 62L) // KNOB LOUPE ON -> TOUCH
+        assertEquals(12, session.menuItemCount())
+        session.executeMenuItem(4, 62L) // KNOB LOUPE ON -> TOUCH
         assertEquals(KnobLoupeMode.TOUCH, session.knobLoupeMode)
         assertEquals("TOUCH", MemoryPatchStorage.loadStringPref("knob_loupe", "ON"))
-        session.executeMenuItem(4, 64L) // HAPTICS CRISP -> STRONG
+        session.executeMenuItem(5, 64L) // HAPTICS CRISP -> STRONG
         assertEquals(HapticStrength.STRONG, session.hapticStrength)
         assertEquals("STRONG", MemoryPatchStorage.loadStringPref("haptic_strength", "CRISP"))
-        session.executeMenuItem(4, 66L) // STRONG -> OFF
+        session.executeMenuItem(5, 66L) // STRONG -> OFF
         assertEquals(HapticStrength.OFF, session.hapticStrength)
         assertTrue(!session.hapticsEnabled)
-        session.executeMenuItem(4, 68L) // OFF -> SOFT
-        session.executeMenuItem(4, 70L) // SOFT -> CRISP
+        session.executeMenuItem(5, 68L) // OFF -> SOFT
+        session.executeMenuItem(5, 70L) // SOFT -> CRISP
         assertEquals(HapticStrength.CRISP, session.hapticStrength)
         assertTrue(session.hapticsEnabled)
-        session.executeMenuItem(3, 72L) // TOUCH -> OFF
-        session.executeMenuItem(3, 74L) // OFF -> ON
+        session.executeMenuItem(4, 72L) // TOUCH -> OFF
+        session.executeMenuItem(4, 74L) // OFF -> ON
         assertEquals(KnobLoupeMode.ON, session.knobLoupeMode)
 
         // 4. Corrupted JSON recovery & deleting a module bound to Macro + CV Expander cables leaves zero stale refs!
@@ -1320,8 +1321,9 @@ class CoreTests {
         assertEquals("FIND MODULE", promptedTitle)
         assertEquals("BRK", fresh.menuSearchQuery)
 
-        // PATCHES: Share Current, Import JSON, and Save Named Patch via prompt
+        // PATCHES (MY SAVES tab): Share Current, Import JSON, and Save Named Patch via prompt
         fresh.openMenu(MenuKind.PATCHES, 50L)
+        fresh.patchMenuTab = 2
         px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 52L)
         p2.draw(px, displayIndex = 0, nowMs = 52L)
         px.end()
@@ -1351,5 +1353,138 @@ class CoreTests {
         fresh.onTouchUp(0, fresh.viewports[0].hits.cxOf(wavExpTid), fresh.viewports[0].hits.cyOf(wavExpTid), 67L)
         assertEquals("patchcart_take_001.wav", sharedWav)
         assertEquals("patchcart_take_001.wav", exportedWav)
+    }
+
+    @Test
+    fun v020WelcomeCardFirstPatchSpotlightCuratedTabsAndJackClickWorkEndToEnd() {
+        // 1. Curated 5 Featured Live Presets (all 6 macros pre-bound + cables) & 5 Prebuilt Unpatched Systems (0 cables)
+        assertEquals(5, PatchDocument.FEATURED_PRESETS.size)
+        assertEquals(5, PatchDocument.PREBUILT_SYSTEMS.size)
+        for (entry in PatchDocument.FEATURED_PRESETS) {
+            assertTrue("${entry.name} must have subtitle", entry.subtitle.isNotBlank())
+            val d = entry.build()
+            assertTrue("${entry.name} must be live-patched", d.cables.isNotEmpty())
+            assertTrue("${entry.name} must pre-bind at least 5 macros", d.macros.count { it.bindings.isNotEmpty() } >= 5)
+        }
+        for (entry in PatchDocument.PREBUILT_SYSTEMS) {
+            assertTrue("${entry.name} must have subtitle", entry.subtitle.isNotBlank())
+            val d = entry.build()
+            assertEquals("${entry.name} must be completely unpatched (silent)", 0, d.cables.size)
+            assertTrue("${entry.name} must include modules", d.modules.size >= 8)
+        }
+        val polySys = PatchDocument.PREBUILT_SYSTEMS.first { it.name == "POLYRHYTHM STUDIO" }.build()
+        val polyGrid = polySys.modules.first { it.kind == ModuleKind.SEQ_GRID8 }
+        assertEquals("POLYRHYTHM STUDIO opens GRID·8 in wide 16-step mode", 348, polyGrid.baseWidthPx())
+
+        // 2. First-run Welcome Card + isolated storage + 4-step interactive "60s First Patch" spotlight + Jack Click SFX
+        val freshStorage = object : PatchStorage {
+            private val bools = HashMap<String, Boolean>()
+            private val strs = HashMap<String, String>()
+            private var auto: String? = null
+            override fun saveSlot(slot: Int, json: String) = true
+            override fun loadSlot(slot: Int): String? = null
+            override fun slotExists(slot: Int) = false
+            override fun saveTheme(name: String) {}
+            override fun loadTheme(): String? = null
+            override fun saveBoolPref(key: String, value: Boolean) { bools[key] = value }
+            override fun loadBoolPref(key: String, default: Boolean): Boolean = bools[key] ?: default
+            override fun saveStringPref(key: String, value: String) { strs[key] = value }
+            override fun loadStringPref(key: String, default: String): String = strs[key] ?: default
+            override fun saveAutosave(json: String): Boolean { auto = json; return true }
+            override fun loadAutosave(): String? = auto
+        }
+        val clicks = mutableListOf<Boolean>()
+        val spyDsp = object : DspBridge {
+            override fun syncFullPatch(doc: PatchDocument) {}
+            override fun setParam(modId: Int, paramIndex: Int, value: Float) {}
+            override fun addCable(cable: PatchCable) {}
+            override fun removeCable(cableId: Int) {}
+            override fun readTelemetry(out: TelemetryFrame) {}
+            override fun triggerJackClick(plugIn: Boolean) { clicks += plugIn }
+        }
+        val session = RackSession(spyDsp, freshStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        assertTrue("First boot with no autosave shows WELCOME card", session.maybeShowWelcome(10L))
+        assertEquals(MenuKind.WELCOME, session.menuKind)
+        assertEquals(3, session.menuItemCount())
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 12L)
+        painter.draw(px, displayIndex = 0, nowMs = 12L)
+        px.end()
+
+        // Choose item 1: "⚡ 60s FIRST PATCH (4 STEPS)"
+        session.executeMenuItem(1, 14L)
+        assertTrue(session.welcomeSeen)
+        assertEquals(MenuKind.NONE, session.menuKind)
+        assertEquals(0, session.tutorialStep)
+        assertTrue("Welcome must not re-open once seen", !session.maybeShowWelcome(15L))
+
+        val vcoId = session.doc.modules.first { it.kind == ModuleKind.VCO_COMPLEX }.id
+        val vcfId = session.doc.modules.first { it.kind == ModuleKind.VCF_SVF }.id
+        val outId = session.doc.modules.first { it.kind == ModuleKind.OUT_MASTER }.id
+        val lfoId = session.doc.modules.first { it.kind == ModuleKind.LFO_NOISE }.id
+
+        fun drawAndPatch(outMod: Int, outPort: Int, inMod: Int, inPort: Int, ts: Long) {
+            px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = ts)
+            painter.draw(px, displayIndex = 0, nowMs = ts)
+            px.end()
+            val outTid = TargetId.pack(TargetId.KIND_JACK_OUT, outMod, outPort)
+            val inTid = TargetId.pack(TargetId.KIND_JACK_IN, inMod, inPort)
+            val ox = session.viewports[0].jackX[outTid]!!
+            val oy = session.viewports[0].jackY[outTid]!!
+            val ix = session.viewports[0].jackX[inTid]!!
+            val iy = session.viewports[0].jackY[inTid]!!
+            session.onTouchDown(0, ox, oy, 0f, 0f, ts + 1, isTouch = false)
+            session.onTouchUp(0, ox, oy, ts + 2)
+            session.onTouchDown(0, ix, iy, 0f, 0f, ts + 3, isTouch = false)
+            session.onTouchUp(0, ix, iy, ts + 4)
+        }
+
+        // Step 0 -> 1: VCO·1 [SAW] -> VCF·1 [IN]
+        drawAndPatch(vcoId, 0, vcfId, 0, 20L)
+        assertEquals(1, session.tutorialStep)
+        assertEquals(listOf(true), clicks)
+
+        // Step 1 -> 2: VCF·1 [LP] -> OUT·M [L]
+        drawAndPatch(vcfId, 0, outId, 0, 30L)
+        assertEquals(2, session.tutorialStep)
+
+        // Step 2 -> 3: Turn VCF·1 [CUTOFF] knob
+        session.updateParam(vcfId, 0, 0.72f, 35L)
+        assertEquals(3, session.tutorialStep)
+
+        // Step 3 -> complete (-1): LFO·1 [SIN] -> VCF·1 [FM]
+        drawAndPatch(lfoId, 0, vcfId, 2, 40L)
+        assertEquals(-1, session.tutorialStep)
+        assertEquals(3, clicks.size)
+
+        // 3. SPLIT VIEW + JACK CLICK toggles in CONF & 3-tab PATCHES navigation!
+        var splitCallbacks = 0
+        session.onSplitViewChanged = { splitCallbacks++ }
+        session.openMenu(MenuKind.INFO, 50L)
+        session.executeMenuItem(3, 52L) // SPLIT VIEW AUTO -> ON
+        assertEquals(SplitViewMode.ON, session.splitViewMode)
+        assertEquals(1, splitCallbacks)
+        session.executeMenuItem(6, 54L) // JACK CLICK ON -> OFF
+        assertTrue(!session.jackClickEnabled)
+        val clicksBefore = clicks.size
+        // Unplugging a cable when JACK CLICK is OFF must NOT emit a click!
+        drawAndPatch(lfoId, 0, vcfId, 2, 60L) // toggles existing cable off
+        assertEquals(clicksBefore, clicks.size)
+
+        // 3-tab PATCHES modal: PRESETS (5) -> SYSTEMS (6) -> MY SAVES
+        session.openMenu(MenuKind.PATCHES, 70L)
+        assertEquals(0, session.patchMenuTab)
+        assertEquals(5, session.menuItemCount())
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 72L)
+        painter.draw(px, displayIndex = 0, nowMs = 72L)
+        px.end()
+        session.onDpad(+1, 0, false, 74L) // tab 0 -> 1 (SYSTEMS)
+        assertEquals(1, session.patchMenuTab)
+        assertEquals(6, session.menuItemCount())
+        session.executeMenuItem(4, 76L) // Load POLYRHYTHM STUDIO
+        assertEquals("POLYRHYTHM STUDIO", session.doc.name)
+        assertEquals(0, session.doc.cables.size)
     }
 }

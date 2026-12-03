@@ -57,6 +57,8 @@ interface DspBridge {
     fun setMasterMute(muted: Boolean) {}
     fun setDeskChannelParam(ch: Int, paramIdx: Int, value: Float) {}
     fun setDeskMasterParam(paramIdx: Int, value: Float) {}
+    /** Optional tactile mechanical jack plug-in (`true`) / unplug (`false`) micro-click (excluded from WAV tape!). */
+    fun triggerJackClick(plugIn: Boolean) {}
 }
 
 /** No-op bridge for headless UI/layout tests on JVM. */

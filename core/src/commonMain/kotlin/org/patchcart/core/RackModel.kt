@@ -678,6 +678,75 @@ data class PatchDocument(
             MacroKnob("MACRO 6", 0.50f),
         )
 
+        data class CuratedPatchEntry(
+            val name: String,
+            val subtitle: String,
+            val build: () -> PatchDocument,
+        )
+
+        /**
+         * Curated "All Killer, No Filler" live playable patches (5 distinct sonic showcases).
+         * Every preset has all 6 MACR performance macros pre-bound and balanced gain staging.
+         */
+        val FEATURED_PRESETS: List<CuratedPatchEntry> = listOf(
+            CuratedPatchEntry(
+                "STUDIO DESK JAM",
+                "4-CH MIXING DESK GROOVE · DRUMS, ACID & AUX FX",
+                ::studioDeskJamPatch,
+            ),
+            CuratedPatchEntry(
+                "JUNGLE CHOP LAB",
+                "16-SLICE BREAKBEAT CHOPPER · TZPM BASS & DUB FX",
+                ::jungleChopLabPatch,
+            ),
+            CuratedPatchEntry(
+                "WEST COAST PLUCK",
+                "TZFM WAVEFOLDER PLUCKS · CHANCE & SPRING REVERB",
+                ::westCoastBuchlaPatch,
+            ),
+            CuratedPatchEntry(
+                "SHIMMER RAIN LAB",
+                "MODAL RESONATOR · 8-TAP PITCH DELAY & CLOUD FX",
+                ::shimmerRainLabPatch,
+            ),
+            CuratedPatchEntry(
+                "KRELL GARDEN",
+                "SELF-PLAYING GENERATIVE PATCH · ZERO MANUAL NOTES",
+                ::krellGardenPatch,
+            ),
+        )
+
+        /**
+         * Curated unpatched jumping-off rigs (silent on boot, zero cables) for the SYSTEMS tab.
+         */
+        val PREBUILT_SYSTEMS: List<CuratedPatchEntry> = listOf(
+            CuratedPatchEntry(
+                "STUDIO STARTER",
+                "CLASSIC SUBTRACTIVE VOICE + SEQ · BEST FIRST RACK",
+                ::studioStarterUnpatchedPatch,
+            ),
+            CuratedPatchEntry(
+                "SOLAR LAB II",
+                "3-ROW 24-MODULE ALL-IN-ONE MODULAR LAB",
+                ::solarLab2UnpatchedPatch,
+            ),
+            CuratedPatchEntry(
+                "WEST COAST LAB",
+                "COMPLEX DUAL OSC, LPGS, RESONATOR & FUNCTIONS",
+                ::westCoastUnpatchedPatch,
+            ),
+            CuratedPatchEntry(
+                "JUNGLE BREAKS RIG",
+                "BREAKBEAT CHOPPER, ACID VOICE, OCTA·8 & DUB FX",
+                ::jungleBreaksUnpatchedPatch,
+            ),
+            CuratedPatchEntry(
+                "POLYRHYTHM STUDIO",
+                "WIDE 16-STEP GRID·8, EUCL·4, DRUMS & DESK BRIDGE",
+                ::polyrhythmStudioUnpatchedPatch,
+            ),
+        )
+
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
             "STUDIO STARTER (UNPATCHED)" to ::studioStarterUnpatchedPatch,
             "STUDIO DESK JAM" to ::studioDeskJamPatch,
@@ -685,6 +754,7 @@ data class PatchDocument(
             "SOLAR LAB II (UNPATCHED)" to ::solarLab2UnpatchedPatch,
             "JUNGLE BREAKS RIG (UNPATCHED)" to ::jungleBreaksUnpatchedPatch,
             "WEST COAST LAB (UNPATCHED)" to ::westCoastUnpatchedPatch,
+            "POLYRHYTHM STUDIO (UNPATCHED)" to ::polyrhythmStudioUnpatchedPatch,
             "HARMONIC VOCODER LAB" to ::harmonicVocoderLabPatch,
             "ACID DRIFT" to ::defaultFenixPatch,
             "SHIMMER RAIN LAB" to ::shimmerRainLabPatch,
@@ -847,6 +917,13 @@ data class PatchDocument(
             wire(doc, vca,  2, rev,  0, 5)
             wire(doc, rev,  0, outM, 0, 5)
             wire(doc, rev,  1, outM, 1, 5)
+
+            doc.macros[0].apply { name = "FM IDX";  value = 0.68f; bindings += MacroBinding(vco2, 1, 0.05f, 0.95f) }
+            doc.macros[1].apply { name = "FOLD";    value = 0.45f; bindings += MacroBinding(fold, 0, 0.05f, 0.95f) }
+            doc.macros[2].apply { name = "DECAY";   value = 0.32f; bindings += MacroBinding(env,  1, 0.06f, 0.85f) }
+            doc.macros[3].apply { name = "MOD FRQ"; value = 0.62f; bindings += MacroBinding(vco1, 0, 0.15f, 0.90f) }
+            doc.macros[4].apply { name = "CHANCE";  value = 0.55f; bindings += MacroBinding(clk,  2, 0.10f, 0.95f) }
+            doc.macros[5].apply { name = "SPRING";  value = 0.45f; bindings += MacroBinding(rev,  2, 0.05f, 0.85f) }
             return doc
         }
 
@@ -1838,6 +1915,27 @@ data class PatchDocument(
             doc.addModuleToRow(ModuleKind.SEQ_TURG1, 0, 1, "TURG·1")
             doc.addModuleToRow(ModuleKind.DRM_BONG,  0, 1, "BONG·2")
             doc.addModuleToRow(ModuleKind.CV_TOOL6,  0, 1, "TOOL·6")
+            return doc
+        }
+
+        /** Canned Unpatched Studio Rack #4: Polyrhythm Studio with wide 16-step GRID·8, EUCL·4, drums & Desk Bridge. */
+        fun polyrhythmStudioUnpatchedPatch(): PatchDocument {
+            val doc = PatchDocument(name = "POLYRHYTHM STUDIO")
+            doc.cases += RackCase(0, "POLYRHYTHM · UNPATCHED", mutableListOf(RackRow(), RackRow()))
+
+            val grid = doc.addModuleToRow(ModuleKind.SEQ_GRID8, 0, 0, "GRID·8").id
+            doc.setParam(grid, 19, 2.0f) // Open right into wide ALL 16 mode!
+            doc.addModuleToRow(ModuleKind.DRM_POPK,   0, 0, "POP·K")
+            doc.addModuleToRow(ModuleKind.DRM_MTL78,  0, 0, "MTL·78")
+            doc.addModuleToRow(ModuleKind.VOX_ACID,   0, 0, "ACID·3")
+            doc.addModuleToRow(ModuleKind.PLAY_DSK4,  0, 0, "DSK 1-4")
+
+            doc.addModuleToRow(ModuleKind.EUCL_4,     0, 1, "EUCL·4")
+            doc.addModuleToRow(ModuleKind.CLK_SWNG4,  0, 1, "SWNG·4")
+            doc.addModuleToRow(ModuleKind.VOX_PLUK,   0, 1, "PLUK·1")
+            doc.addModuleToRow(ModuleKind.A156_QUANT, 0, 1, "QNT·2")
+            doc.addModuleToRow(ModuleKind.DLY_BBD,    0, 1, "DLY·1")
+            doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 1, "OUT·M")
             return doc
         }
     }

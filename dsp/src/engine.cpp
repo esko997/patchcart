@@ -829,6 +829,18 @@ void Engine::render(float* interleavedOut, int numFrames) noexcept {
     const float rampStep = 1.0f / std::max(16.0f, sr * 0.003f);     // ~3 ms mute ramp
     const float swapRampStep = 1.0f / std::max(32.0f, sr * 0.005f); // ~5 ms preset-swap fade-in
 
+    const int clickReq = pendingJackClick_.exchange(0, std::memory_order_acquire);
+    if (clickReq != 0) {
+        const bool plugIn = (clickReq == 1);
+        clickEnv_ = 1.0f;
+        clickPhase1_ = 0.0f;
+        clickPhase2_ = 0.0f;
+        clickInc1_ = TWO_PI_F * (plugIn ? 1950.0f : 1120.0f) / sr;
+        clickInc2_ = TWO_PI_F * (plugIn ? 3850.0f : 2100.0f) / sr;
+        clickDecay_ = std::exp(-1.0f / std::max(8.0f, sr * (plugIn ? 0.0014f : 0.0011f)));
+        clickAmp_ = plugIn ? 0.062f : 0.044f; // Subtle tactile snap (~ -24 dBFS), excluded from WAV takes!
+    }
+
     int written = 0;
     while (written < numFrames) {
         if (leftoverRead_ >= BLOCK_SIZE) {
@@ -847,10 +859,21 @@ void Engine::render(float* interleavedOut, int numFrames) noexcept {
             if (muteGain_ < targetGain) muteGain_ = std::min(targetGain, muteGain_ + rampStep);
             else if (muteGain_ > targetGain) muteGain_ = std::max(targetGain, muteGain_ - rampStep);
             if (swapGain_ < 1.0f) swapGain_ = std::min(1.0f, swapGain_ + swapRampStep);
+            float clickSig = 0.0f;
+            if (clickEnv_ > 1e-4f) {
+                clickSig = (0.65f * std::sin(clickPhase1_) + 0.35f * std::sin(clickPhase2_)) * clickEnv_ * clickAmp_;
+                clickPhase1_ += clickInc1_;
+                clickPhase2_ += clickInc2_;
+                clickEnv_ *= clickDecay_;
+            } else {
+                clickEnv_ = 0.0f;
+            }
             const float g = muteGain_ * swapGain_;
             const int dst = (written + i) * 2;
-            interleavedOut[dst]     = std::clamp(leftoverL_[leftoverRead_ + i], -1.0f, 1.0f) * g;
-            interleavedOut[dst + 1] = std::clamp(leftoverR_[leftoverRead_ + i], -1.0f, 1.0f) * g;
+            const float outL = std::clamp(leftoverL_[leftoverRead_ + i] * g + clickSig * muteGain_, -1.0f, 1.0f);
+            const float outR = std::clamp(leftoverR_[leftoverRead_ + i] * g + clickSig * muteGain_, -1.0f, 1.0f);
+            interleavedOut[dst]     = outL;
+            interleavedOut[dst + 1] = outR;
         }
         leftoverRead_ += take;
         written += take;

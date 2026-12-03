@@ -114,6 +114,11 @@ public:
     void setMasterMute(bool muted) noexcept { masterMuted_.store(muted, std::memory_order_relaxed); }
     bool masterMuted() const noexcept { return masterMuted_.load(std::memory_order_relaxed); }
 
+    // Lock-free subtle tactile 3.5 mm jack click SFX (post-recorder: never baked into WAV takes!).
+    void triggerJackClick(bool plugIn) noexcept {
+        pendingJackClick_.store(plugIn ? 1 : 2, std::memory_order_release);
+    }
+
     // Lock-free Dedicated Mixing Desk control API (16 strips + Master Strip w/ Bus Comp & 24-bit WAV Rec)
     void setDeskChannelParam(int ch, int paramIndex, float value) noexcept;
     void setDeskMasterParam(int paramIndex, float value) noexcept;
@@ -202,6 +207,16 @@ private:
     std::atomic<uint32_t> patchGeneration_{ 0 };
     uint32_t lastSeenGeneration_ = 0;
     float swapGain_ = 1.0f;
+
+    // Tactile jack-plug micro-click transient state (audio thread only, triggered lock-free)
+    std::atomic<int> pendingJackClick_{ 0 };
+    float clickEnv_ = 0.0f;
+    float clickDecay_ = 0.96f;
+    float clickPhase1_ = 0.0f;
+    float clickPhase2_ = 0.0f;
+    float clickInc1_ = 0.0f;
+    float clickInc2_ = 0.0f;
+    float clickAmp_ = 0.0f;
 };
 
 } // namespace patchcart

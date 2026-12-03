@@ -1052,5 +1052,37 @@ int main() {
         std::cout << "[PASS] 44.1 kHz pitch (" << zc << " Hz) + BRK·8/FX chain + clickless swap ramp verified\n";
     }
 
+    // 22. Tactile Jack-Plug Micro-Click Juice (bounded, decays cleanly, respects master mute, excluded from processBlock/WAV!)
+    {
+        Engine eng(SR);
+        eng.commit();
+        eng.triggerJackClick(true);
+        std::vector<float> buf(1024 * 2, 0.0f);
+        eng.render(buf.data(), 1024);
+        float pk = 0.0f;
+        for (float s : buf) {
+            if (!std::isfinite(s)) return fail("Jack click produced NaN/Inf");
+            pk = std::max(pk, std::fabs(s));
+        }
+        if (pk < 0.015f || pk > 0.09f) return fail("Jack plug-in click peak out of subtle tactile range");
+        float tailPk = 0.0f;
+        for (int i = 900 * 2; i < 1024 * 2; ++i) tailPk = std::max(tailPk, std::fabs(buf[i]));
+        if (tailPk > 1e-3f) return fail("Jack plug-in click did not decay cleanly");
+
+        // Unplug click + mute silence check
+        eng.setMasterMute(true);
+        std::vector<float> ramp(256 * 2, 0.0f);
+        eng.render(ramp.data(), 256); // settle mute gain to 0
+        eng.triggerJackClick(false);
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        eng.render(buf.data(), 512);
+        float mutedPk = 0.0f;
+        for (float s : buf) mutedPk = std::max(mutedPk, std::fabs(s));
+        if (mutedPk > 1e-6f) return fail("Jack click leaked through master mute");
+
+        std::cout << "[PASS] Tactile Jack-Plug Micro-Click verified (plug peak=" << pk
+                  << ", tail=" << tailPk << ", muted=" << mutedPk << ")\n";
+    }
+
     return 0;
 }

@@ -59,11 +59,17 @@ fun main(args: Array<String>) {
     println("Audio started=$audioOk · DataDir=${storage.baseDir}")
 
     val session = RackSession(dsp, storage)
-    // Start in single-viewport mode by default on desktop; press F3 anytime for Split-Screen (Rack + MACR)!
-    session.dualDisplayActive = false
+    // Start in single-viewport mode unless user chose SPLIT VIEW: ON; press F3 anytime for Split-Screen!
+    session.dualDisplayActive = session.splitViewMode == org.patchcart.core.SplitViewMode.ON
     session.gamepadConnected = false
-    if (quitAfterMs == 0L) {
-        session.restoreAutosaveIfPresent(0L)
+    session.onSplitViewChanged = {
+        session.dualDisplayActive = session.splitViewMode == org.patchcart.core.SplitViewMode.ON
+        if (!session.dualDisplayActive) session.activeDisplay = 0
+    }
+    if (quitAfterMs == null) {
+        if (!session.restoreAutosaveIfPresent(0L)) {
+            session.maybeShowWelcome(0L)
+        }
     }
     val painter = RackPainter(session)
 
@@ -71,7 +77,7 @@ fun main(args: Array<String>) {
     try {
         app.run(quitAfterMs, screenshotPath)
     } finally {
-        if (quitAfterMs == 0L) {
+        if (quitAfterMs == null) {
             session.saveAutosaveNow()
         }
         app.close()

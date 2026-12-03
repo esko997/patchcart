@@ -288,6 +288,10 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeSetMasterMute(
     getHost().engine.setMasterMute(muted == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeTriggerJackClick(JNIEnv*, jobject, jboolean plugIn) {
+    getHost().engine.triggerJackClick(plugIn == JNI_TRUE);
+}
+
 JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeClearPatch(JNIEnv*, jobject) {
     getHost().engine.clearPatch();
 }

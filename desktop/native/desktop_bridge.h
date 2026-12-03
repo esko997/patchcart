@@ -13,6 +13,7 @@ int  pc_start_audio(void);
 void pc_stop_audio(void);
 int  pc_set_mic_enabled(int enabled);
 void pc_set_master_mute(int muted);
+void pc_trigger_jack_click(int plug_in);
 void pc_set_record_dir(const char* rec_dir);
 
 // Patch graph control (thread-safe; never blocks RT audio thread)

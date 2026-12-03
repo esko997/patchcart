@@ -149,6 +149,10 @@ void pc_set_master_mute(int muted) {
     if (g_engine) g_engine->setMasterMute(muted != 0);
 }
 
+void pc_trigger_jack_click(int plug_in) {
+    if (g_engine) g_engine->triggerJackClick(plug_in != 0);
+}
+
 void pc_set_record_dir(const char* rec_dir) {
     if (g_engine && rec_dir) g_engine->setRecordingDir(rec_dir);
 }

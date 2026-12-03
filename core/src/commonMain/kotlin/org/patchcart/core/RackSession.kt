@@ -15,7 +15,8 @@ enum class RackAlign(val label: String) { CENTER("CENTER"), LEFT("LEFT"), RIGHT(
 enum class TouchBarMode(val label: String) { AUTO("AUTO"), ON("ON"), OFF("OFF") }
 enum class KnobLoupeMode(val label: String) { ON("ON"), TOUCH("TOUCH"), OFF("OFF") }
 enum class HapticStrength(val label: String) { OFF("OFF"), SOFT("SOFT"), CRISP("CRISP"), STRONG("STRONG") }
-enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE }
+enum class SplitViewMode(val label: String) { AUTO("AUTO"), ON("ON"), OFF("OFF") }
+enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE, WELCOME }
 
 data class PerfPadBinding(
     val modId: Int,
@@ -59,6 +60,7 @@ object TargetId {
     const val HDR_MOD_BODY = 114
     const val HDR_MOD_UNFOLD = 115 // modId holds the folded module ID!
     const val HDR_DESK = 116
+    const val HDR_TUTORIAL_SKIP = 117
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Performance Switchboard & Mixing Desk virtual module IDs
@@ -84,6 +86,7 @@ object TargetId {
     const val MOD_MENU_PATCH_IMPORT = 0xFF0C
     const val MOD_MENU_WAV_SHARE    = 0xFF0D
     const val MOD_MENU_WAV_EXPORT   = 0xFF0E
+    const val MOD_MENU_PATCH_TAB    = 0xFF0F
     const val MOD_PREVIEW_SCRATCH = 0xFD00
 
     fun pack(kind: Int, modId: Int, subIdx: Int): Int =
@@ -155,6 +158,13 @@ class RackSession(
     var touchBarMode: TouchBarMode = TouchBarMode.AUTO
     var knobLoupeMode: KnobLoupeMode = KnobLoupeMode.ON
     var hapticStrength: HapticStrength = HapticStrength.CRISP
+    var splitViewMode: SplitViewMode = SplitViewMode.AUTO
+    var jackClickEnabled: Boolean = true
+    var welcomeSeen: Boolean = false
+    /** Interactive 4-step "60s First Patch" spotlight (`-1` = inactive, `0..3` = active step). */
+    var tutorialStep: Int = -1
+    /** Active tab in `MenuKind.PATCHES` (`0 = PRESETS`, `1 = SYSTEMS`, `2 = MY SAVES`). */
+    var patchMenuTab: Int = 0
     var fullJuice: Boolean = true
     var cableVisibility: CableVisibility = CableVisibility.FULL
     var heldAdjust: Boolean = false
@@ -225,6 +235,7 @@ class RackSession(
     var onImportPatchRequested: (() -> Unit)? = null
     var onShareWavTake: ((fileName: String) -> Unit)? = null
     var onExportWavTake: ((fileName: String) -> Unit)? = null
+    var onSplitViewChanged: (() -> Unit)? = null
     private var lastNotchKey: Long = -1L
     private var lastNotchValue: Float = -999f
 
@@ -318,6 +329,11 @@ class RackSession(
         knobLoupeMode = KnobLoupeMode.entries.firstOrNull {
             it.name.equals(storage.loadStringPref("knob_loupe", "ON"), ignoreCase = true)
         } ?: KnobLoupeMode.ON
+        splitViewMode = SplitViewMode.entries.firstOrNull {
+            it.name.equals(storage.loadStringPref("split_view", "AUTO"), ignoreCase = true)
+        } ?: SplitViewMode.AUTO
+        jackClickEnabled = storage.loadBoolPref("jack_click", true)
+        welcomeSeen = storage.loadBoolPref("welcome_seen", false)
         dsp.syncFullPatch(doc)
     }
 
@@ -372,6 +388,115 @@ class RackSession(
         detentsEnabled = !detentsEnabled
         storage.saveBoolPref("detents", detentsEnabled)
         setStatus("NOTCHES: ${if (detentsEnabled) "ON" else "OFF"}", nowMs)
+    }
+
+    fun cycleSplitViewMode(nowMs: Long) {
+        val entries = SplitViewMode.entries
+        splitViewMode = entries[(splitViewMode.ordinal + 1) % entries.size]
+        storage.saveStringPref("split_view", splitViewMode.name)
+        onSplitViewChanged?.invoke()
+        setStatus("SPLIT VIEW: ${splitViewMode.label}", nowMs)
+    }
+
+    fun toggleJackClick(nowMs: Long) {
+        jackClickEnabled = !jackClickEnabled
+        storage.saveBoolPref("jack_click", jackClickEnabled)
+        if (jackClickEnabled) dsp.triggerJackClick(true)
+        setStatus("JACK CLICK: ${if (jackClickEnabled) "ON" else "OFF"}", nowMs)
+    }
+
+    /** Shows the first-run Welcome Card once if no autosave exists and the user has not dismissed it yet. */
+    fun maybeShowWelcome(nowMs: Long): Boolean {
+        if (welcomeSeen || storage.loadAutosave() != null) return false
+        menuKind = MenuKind.WELCOME
+        menuCursor = 0
+        menuScrollOffset = -1
+        setStatus("WELCOME TO PATCHCART", nowMs)
+        return true
+    }
+
+    fun dismissWelcome(nowMs: Long) {
+        welcomeSeen = true
+        storage.saveBoolPref("welcome_seen", true)
+        if (menuKind == MenuKind.WELCOME) menuKind = MenuKind.NONE
+        setStatus("STUDIO STARTER READY", nowMs)
+    }
+
+    /** Launches the gentle 4-step interactive "60s First Patch" spotlight on STUDIO STARTER. */
+    fun startFirstPatchTutorial(nowMs: Long) {
+        welcomeSeen = true
+        storage.saveBoolPref("welcome_seen", true)
+        loadPrebuiltSystem(0, nowMs) // STUDIO STARTER (UNPATCHED)
+        tutorialStep = 0
+        menuKind = MenuKind.NONE
+        setStatus("60s FIRST PATCH · STEP 1/4", nowMs, "STEP 1/4: PLUG VCO·1 [SAW] → VCF·1 [IN]")
+    }
+
+    fun skipTutorial(nowMs: Long) {
+        if (tutorialStep >= 0) {
+            tutorialStep = -1
+            setStatus("FIRST PATCH GUIDE DISMISSED", nowMs)
+        }
+    }
+
+    fun tutorialBannerText(): String? = when (tutorialStep) {
+        0 -> "1/4: PLUG VCO·1 [SAW] → VCF·1 [IN]"
+        1 -> "2/4: PLUG VCF·1 [LP] → OUT·M [L]"
+        2 -> "3/4: TURN VCF·1 [CUTOFF] KNOB"
+        3 -> "4/4: PLUG LFO·1 [SIN] → VCF·1 [FM]"
+        else -> null
+    }
+
+    /** Returns `(sourceTargetId, destTargetId)` for pulsing gold beacon rings during the 4-step guide. */
+    fun tutorialBeaconTargets(): Pair<Int, Int> {
+        if (tutorialStep !in 0..3) return -1 to -1
+        val vco = doc.modules.firstOrNull { it.kind == ModuleKind.VCO_COMPLEX }?.id ?: -1
+        val vcf = doc.modules.firstOrNull { it.kind == ModuleKind.VCF_SVF }?.id ?: -1
+        val outM = doc.modules.firstOrNull { it.kind == ModuleKind.OUT_MASTER }?.id ?: -1
+        val lfo = doc.modules.firstOrNull { it.kind == ModuleKind.LFO_NOISE }?.id ?: -1
+        return when (tutorialStep) {
+            0 -> (if (vco > 0) TargetId.pack(TargetId.KIND_JACK_OUT, vco, 0) else -1) to
+                (if (vcf > 0) TargetId.pack(TargetId.KIND_JACK_IN, vcf, 0) else -1)
+            1 -> (if (vcf > 0) TargetId.pack(TargetId.KIND_JACK_OUT, vcf, 0) else -1) to
+                (if (outM > 0) TargetId.pack(TargetId.KIND_JACK_IN, outM, 0) else -1)
+            2 -> (if (vcf > 0) TargetId.pack(TargetId.KIND_DIAL, vcf, 0) else -1) to -1
+            3 -> (if (lfo > 0) TargetId.pack(TargetId.KIND_JACK_OUT, lfo, 0) else -1) to
+                (if (vcf > 0) TargetId.pack(TargetId.KIND_JACK_IN, vcf, 2) else -1)
+            else -> -1 to -1
+        }
+    }
+
+    private fun checkTutorialProgressOnCable(fromModId: Int, toModId: Int, nowMs: Long) {
+        if (tutorialStep < 0) return
+        val fromKind = doc.moduleById(fromModId)?.kind
+        val toKind = doc.moduleById(toModId)?.kind
+        when (tutorialStep) {
+            0 -> if (fromKind == ModuleKind.VCO_COMPLEX && toKind == ModuleKind.VCF_SVF) {
+                tutorialStep = 1
+                onHapticTick?.invoke(true)
+                setStatus("NICE! STEP 2/4: VCF·1 [LP] → OUT·M [L]", nowMs)
+            }
+            1 -> if (fromKind == ModuleKind.VCF_SVF && toKind == ModuleKind.OUT_MASTER) {
+                tutorialStep = 2
+                onHapticTick?.invoke(true)
+                setStatus("SOUND LIVE! STEP 3/4: TURN VCF·1 CUTOFF", nowMs)
+            }
+            3 -> if (fromKind == ModuleKind.LFO_NOISE && toKind == ModuleKind.VCF_SVF) {
+                tutorialStep = -1
+                onHapticTick?.invoke(true)
+                setStatus("★ FIRST PATCH COMPLETE! TRY +MOD OR PATCHES", nowMs)
+            }
+        }
+    }
+
+    private fun checkTutorialProgressOnParam(modId: Int, paramIdx: Int, nowMs: Long) {
+        if (tutorialStep != 2) return
+        val m = doc.moduleById(modId) ?: return
+        if (m.kind == ModuleKind.VCF_SVF && paramIdx == 0) {
+            tutorialStep = 3
+            onHapticTick?.invoke(true)
+            setStatus("GREAT SWEEP! STEP 4/4: LFO·1 → VCF·1 [FM]", nowMs)
+        }
     }
 
     /**
@@ -475,6 +600,13 @@ class RackSession(
             cycleSearchTag(if (deltaPx > 0) +1 else -1, nowMs)
             return
         }
+        if (menuKind == MenuKind.PATCHES) {
+            val step = if (deltaPx > 0) +1 else -1
+            patchMenuTab = (patchMenuTab + step + 3) % 3
+            menuCursor = 0
+            menuScrollOffset = -1
+            return
+        }
         val vp = activeViewport()
         if (vp.mode != ViewportMode.RACK) return
         val before = vp.scrollX
@@ -521,6 +653,10 @@ class RackSession(
             if (menuKind == MenuKind.ADD_MODULE) {
                 menuCategory = (menuCategory + 1) % ModuleCategory.entries.size
                 menuCursor = 0
+            } else if (menuKind == MenuKind.PATCHES) {
+                patchMenuTab = (patchMenuTab + 1) % 3
+                menuCursor = 0
+                menuScrollOffset = -1
             }
             return
         }
@@ -1401,8 +1537,36 @@ class RackSession(
         setStatus("NEW BLANK SKIFF", nowMs, "NEW BLANK SKIFF · Tap +MOD to add modules")
     }
 
+    fun loadFeaturedPreset(index: Int, nowMs: Long) {
+        val entry = PatchDocument.FEATURED_PRESETS.getOrNull(index) ?: return
+        tutorialStep = -1
+        pushUndoSnapshot()
+        doc = entry.build()
+        viewports[0].mode = ViewportMode.RACK
+        viewports[1].mode = when {
+            entry.name.contains("DESK") -> ViewportMode.DESK
+            else -> ViewportMode.PERFORM
+        }
+        resetViewportsAndSync()
+        menuKind = MenuKind.NONE
+        setStatus("LOADED: ${entry.name}", nowMs)
+    }
+
+    fun loadPrebuiltSystem(index: Int, nowMs: Long) {
+        val entry = PatchDocument.PREBUILT_SYSTEMS.getOrNull(index) ?: return
+        tutorialStep = -1
+        pushUndoSnapshot()
+        doc = entry.build()
+        viewports[0].mode = ViewportMode.RACK
+        viewports[1].mode = ViewportMode.PERFORM
+        resetViewportsAndSync()
+        menuKind = MenuKind.NONE
+        setStatus("SYSTEM: ${entry.name} (UNPATCHED)", nowMs)
+    }
+
     fun loadFactoryPreset(index: Int, nowMs: Long) {
         val preset = PatchDocument.FACTORY_PRESETS.getOrNull(index) ?: return
+        tutorialStep = -1
         pushUndoSnapshot()
         doc = preset.second()
         viewports[0].mode = ViewportMode.RACK
@@ -1548,6 +1712,11 @@ class RackSession(
                 menuCursor = 0
                 return
             }
+            if (menuKind == MenuKind.PATCHES && dx != 0) {
+                patchMenuTab = (patchMenuTab + dx + 3) % 3
+                menuCursor = 0
+                return
+            }
             val count = menuItemCount()
             if (count > 0 && dy != 0) {
                 menuCursor = (menuCursor + dy + count) % count
@@ -1675,6 +1844,10 @@ class RackSession(
                 guideReturnMenu = MenuKind.NONE
                 menuCursor = 0
                 setStatus("BACK TO MENU", nowMs)
+                return
+            }
+            if (menuKind == MenuKind.WELCOME) {
+                dismissWelcome(nowMs)
                 return
             }
             menuKind = MenuKind.NONE
@@ -1889,9 +2062,14 @@ class RackSession(
 
     fun menuItemCount(): Int = when (menuKind) {
         MenuKind.ADD_MODULE -> if (replaceTargetModId > 0) modulesInMenuCategory().size else modulesInMenuCategory().size + 3
-        MenuKind.PATCHES -> 2 + storage.listNamedPatches().size + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + SaveNamed + Named + Presets + 4 Load + 4 Save
+        MenuKind.PATCHES -> when (patchMenuTab.coerceIn(0, 2)) {
+            0 -> PatchDocument.FEATURED_PRESETS.size
+            1 -> PatchDocument.PREBUILT_SYSTEMS.size + 1 // + NEW BLANK RACK
+            else -> 1 + storage.listNamedPatches().size + 8 // SaveNamed + Named + 4 Load + 4 Save
+        }
         MenuKind.MODULE_EDIT -> (if (moduleEditHasExpander()) 10 else 9) + moduleEditTuneActions().size // L, R, Up, Dn, Skiff, Replace, Guide, Fold, [Expand CV], Delete + Auto-Tune!
-        MenuKind.INFO -> 9 // Theme, Rack Align, Touch Bar, Knob Loupe, Haptics, Notches, Master Mute, Undo, Redo
+        MenuKind.INFO -> 12 // Theme, Rack Align, Touch Bar, Split View, Knob Loupe, Haptics, Jack Click, Notches, Master Mute, 60s Guide, Undo, Redo
+        MenuKind.WELCOME -> 3 // Play Live Patch, 60s First Patch, Start Unpatched
         MenuKind.VALUE_PICKER -> pickerOptions.size
         MenuKind.MODULE_JUMP -> allModulesForJump().size
         MenuKind.MODULE_GUIDE -> guideItemCount
@@ -1988,17 +2166,26 @@ class RackSession(
                 }
             }
             MenuKind.PATCHES -> {
-                val named = storage.listNamedPatches()
-                val nNamed = named.size
-                val nFact = PatchDocument.FACTORY_PRESETS.size
-                val factStart = 2 + nNamed
-                when {
-                    index == 0 -> newBlankPatch(nowMs)
-                    index == 1 -> saveNamedPatchQuick(nowMs)
-                    index in 2 until factStart -> loadNamedPatch(named[index - 2], nowMs)
-                    index in factStart until (factStart + nFact) -> loadFactoryPreset(index - factStart, nowMs)
-                    index in (factStart + nFact) until (factStart + nFact + 4) -> loadUserSlot(index - factStart - nFact, nowMs)
-                    index in (factStart + nFact + 4) until (factStart + nFact + 8) -> saveUserSlot(index - factStart - nFact - 4, nowMs)
+                when (patchMenuTab.coerceIn(0, 2)) {
+                    0 -> loadFeaturedPreset(index, nowMs)
+                    1 -> {
+                        if (index in PatchDocument.PREBUILT_SYSTEMS.indices) {
+                            loadPrebuiltSystem(index, nowMs)
+                        } else if (index == PatchDocument.PREBUILT_SYSTEMS.size) {
+                            newBlankPatch(nowMs)
+                        }
+                    }
+                    else -> {
+                        val named = storage.listNamedPatches()
+                        val nNamed = named.size
+                        val slotStart = 1 + nNamed
+                        when {
+                            index == 0 -> saveNamedPatchQuick(nowMs)
+                            index in 1 until slotStart -> loadNamedPatch(named[index - 1], nowMs)
+                            index in slotStart until (slotStart + 4) -> loadUserSlot(index - slotStart, nowMs)
+                            index in (slotStart + 4) until (slotStart + 8) -> saveUserSlot(index - slotStart - 4, nowMs)
+                        }
+                    }
                 }
             }
             MenuKind.MODULE_EDIT -> {
@@ -2100,12 +2287,26 @@ class RackSession(
                     0 -> cycleTheme(nowMs)
                     1 -> cycleRackAlign(nowMs)
                     2 -> cycleTouchBarMode(nowMs)
-                    3 -> cycleKnobLoupeMode(nowMs)
-                    4 -> cycleHapticStrength(nowMs)
-                    5 -> toggleDetents(nowMs)
-                    6 -> toggleMasterMute(nowMs)
-                    7 -> { menuKind = MenuKind.NONE; undo(nowMs) }
-                    8 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                    3 -> cycleSplitViewMode(nowMs)
+                    4 -> cycleKnobLoupeMode(nowMs)
+                    5 -> cycleHapticStrength(nowMs)
+                    6 -> toggleJackClick(nowMs)
+                    7 -> toggleDetents(nowMs)
+                    8 -> toggleMasterMute(nowMs)
+                    9 -> startFirstPatchTutorial(nowMs)
+                    10 -> { menuKind = MenuKind.NONE; undo(nowMs) }
+                    11 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                }
+            }
+            MenuKind.WELCOME -> {
+                when (index) {
+                    0 -> {
+                        welcomeSeen = true
+                        storage.saveBoolPref("welcome_seen", true)
+                        loadFeaturedPreset(0, nowMs) // STUDIO DESK JAM!
+                    }
+                    1 -> startFirstPatchTutorial(nowMs)
+                    else -> dismissWelcome(nowMs)
                 }
             }
             MenuKind.VALUE_PICKER -> {
@@ -2216,6 +2417,11 @@ class RackSession(
                     onExportWavTake?.invoke(fn)
                 }
             }
+            TargetId.MOD_MENU_PATCH_TAB -> {
+                patchMenuTab = sub.coerceIn(0, 2)
+                menuCursor = 0
+                menuScrollOffset = -1
+            }
             TargetId.MOD_MENU_ITEM -> {
                 if (menuKind == MenuKind.ADD_MODULE && menuCursor != sub && sub in modulesInMenuCategory().indices) {
                     // First tap selects & previews the module's faceplate + blurb; second tap (or Add button) inserts it!
@@ -2228,7 +2434,9 @@ class RackSession(
                 }
             }
             TargetId.MOD_MENU_CLOSE -> {
-                if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
+                if (menuKind == MenuKind.WELCOME) {
+                    dismissWelcome(nowMs)
+                } else if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
                     menuKind = guideReturnMenu
                     guideReturnMenu = MenuKind.NONE
                     menuScrollOffset = -1
@@ -2559,6 +2767,14 @@ class RackSession(
                     menuScrollOffset = -1
                     onHapticTick?.invoke(false)
                     return
+                } else if (menuKind == MenuKind.PATCHES) {
+                    menuTouchDragged = true
+                    menuTouchSwipedCat = true
+                    patchMenuTab = (patchMenuTab + (if (dx < 0) 1 else -1) + 3) % 3
+                    menuCursor = 0
+                    menuScrollOffset = -1
+                    onHapticTick?.invoke(false)
+                    return
                 }
             }
             if (!menuTouchSwipedCat && kotlin.math.abs(dy) >= 7 && kotlin.math.abs(dy) >= kotlin.math.abs(dx)) {
@@ -2704,7 +2920,9 @@ class RackSession(
             menuTouchSwipedCat = false
             if (!wasDragged && menuKind != MenuKind.NONE) {
                 if (outside || pendingHit <= 0) {
-                    if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
+                    if (menuKind == MenuKind.WELCOME) {
+                        dismissWelcome(nowMs)
+                    } else if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
                         menuKind = guideReturnMenu
                         guideReturnMenu = MenuKind.NONE
                         menuScrollOffset = -1
@@ -2842,6 +3060,7 @@ class RackSession(
             sub == TargetId.HDR_PERF -> togglePerformMode(activeDisplay, nowMs)
             sub == TargetId.HDR_DESK -> toggleDeskMode(activeDisplay, nowMs)
             sub == TargetId.HDR_MUTE -> toggleMasterMute(nowMs)
+            sub == TargetId.HDR_TUTORIAL_SKIP -> skipTutorial(nowMs)
             sub == TargetId.HDR_CANCEL_BIND -> {
                 macroLearnIdx = -1
                 setStatus("MACRO BIND CANCELLED", nowMs)
@@ -2873,6 +3092,7 @@ class RackSession(
             val (short, med, full) = ParamFormat.statusTiers(m.label, m.kind, paramIdx, value)
             setStatus(short, nowMs, med, full)
         }
+        checkTutorialProgressOnParam(modId, paramIdx, nowMs)
     }
 
     private fun invokeButton(modId: Int, sub: Int, nowMs: Long) {
@@ -3466,6 +3686,7 @@ class RackSession(
             pushUndoSnapshot()
             val removed = doc.cables.removeAt(existing)
             dsp.removeCable(removed.id)
+            if (jackClickEnabled) dsp.triggerJackClick(false)
             setStatus("UNPLUGGED CABLE", nowMs)
             return
         }
@@ -3474,7 +3695,9 @@ class RackSession(
         val cable = PatchCable(doc.nextCableId++, fm, fp, tm, tp, lane)
         doc.cables += cable
         dsp.addCable(cable)
+        if (jackClickEnabled) dsp.triggerJackClick(true)
         setStatus("PATCHED ${doc.moduleById(fm)?.label ?: fm} → ${doc.moduleById(tm)?.label ?: tm}", nowMs)
+        checkTutorialProgressOnCable(fm, tm, nowMs)
     }
 
     private fun unplugJack(modId: Int, portIdx: Int, isOutput: Boolean, nowMs: Long) {
@@ -3486,6 +3709,7 @@ class RackSession(
             pushUndoSnapshot()
             val removed = doc.cables.removeAt(idx)
             dsp.removeCable(removed.id)
+            if (jackClickEnabled) dsp.triggerJackClick(false)
             setStatus("UNPLUGGED ${doc.moduleById(modId)?.label ?: modId}", nowMs)
         }
     }

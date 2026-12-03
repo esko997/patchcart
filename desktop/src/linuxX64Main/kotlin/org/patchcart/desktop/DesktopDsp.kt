@@ -37,6 +37,10 @@ class DesktopDsp(private val recordDirPath: String) : DspBridge {
         pc_set_master_mute(if (muted) 1 else 0)
     }
 
+    override fun triggerJackClick(plugIn: Boolean) {
+        pc_trigger_jack_click(if (plugIn) 1 else 0)
+    }
+
     override fun syncFullPatch(doc: PatchDocument) {
         pc_clear_patch()
         for (m in doc.modules) {

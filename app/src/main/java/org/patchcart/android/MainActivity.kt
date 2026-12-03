@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
 import android.media.AudioAttributes
@@ -33,10 +34,12 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
+import android.widget.LinearLayout
 import org.cartridgeui.android.ControllerDetector
 import org.patchcart.core.MenuKind
 import org.patchcart.core.RackPainter
 import org.patchcart.core.RackSession
+import org.patchcart.core.SplitViewMode
 import java.io.File
 import kotlin.math.abs
 
@@ -51,6 +54,9 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private lateinit var displayManager: DisplayManager
     private lateinit var audioManager: AudioManager
     private lateinit var primaryView: RackView
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var splitDivider: View
+    private lateinit var splitSecondaryView: RackView
     private lateinit var controllerDetector: ControllerDetector
     private var audioFocusRequest: AudioFocusRequest? = null
     private var audioPausedByFocus = false
@@ -133,7 +139,10 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
 
         session = RackSession(dsp, AndroidPatchStorage(this))
         session.isTouchDevice = true
-        session.restoreAutosaveIfPresent(SystemClock.uptimeMillis())
+        val startMs = SystemClock.uptimeMillis()
+        if (!session.restoreAutosaveIfPresent(startMs)) {
+            session.maybeShowWelcome(startMs)
+        }
         session.onMicRequested = { wantLive ->
             if (!wantLive) {
                 dsp.setMicEnabled(false)
@@ -151,6 +160,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         session.onImportPatchRequested = { launchPatchImportPicker() }
         session.onShareWavTake = { fn -> shareWavTake(fn) }
         session.onExportWavTake = { fn -> exportWavTakeToMusic(fn) }
+        session.onSplitViewChanged = { runOnUiThread { applySplitLayout() } }
 
         painter = RackPainter(session)
         displayManager = getSystemService(DisplayManager::class.java)
@@ -159,7 +169,24 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         primaryView = RackView(this, session, painter, displayIndex = 0, batteryProvider = { batteryPct }) { down ->
             onTouchActiveChanged(down)
         }
-        setContentView(primaryView)
+        splitDivider = View(this).apply {
+            setBackgroundColor(0xFF4B5192.toInt())
+            visibility = View.GONE
+        }
+        splitSecondaryView = RackView(this, session, painter, displayIndex = 1, batteryProvider = { batteryPct }) { down ->
+            onTouchActiveChanged(down)
+        }.apply {
+            visibility = View.GONE
+        }
+        val divPx = (resources.displayMetrics.density * 2f).toInt().coerceAtLeast(2)
+        rootLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(primaryView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
+            addView(splitDivider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, divPx))
+            addView(splitSecondaryView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 42f))
+        }
+        setContentView(rootLayout)
+        applySplitLayout()
 
         controllerDetector = ControllerDetector(this) { connected ->
             session.gamepadConnected = connected
@@ -434,6 +461,46 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
             )
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        session.cancelActiveTouchDrags()
+        resetAnalogSticksOnFocusOrTouch(armGuard = true)
+        hideSystemBars()
+        updateSecondaryDisplay()
+        applySplitLayout()
+        primaryView.requestApplyInsets()
+        splitSecondaryView.requestApplyInsets()
+    }
+
+    private fun shouldUseSingleScreenSplit(): Boolean {
+        if (secondaryPresentation?.isShowing == true) return false
+        return when (session.splitViewMode) {
+            SplitViewMode.ON -> true
+            SplitViewMode.OFF -> false
+            SplitViewMode.AUTO -> resources.configuration.smallestScreenWidthDp >= 560
+        }
+    }
+
+    private fun applySplitLayout() {
+        val physDual = secondaryPresentation?.isShowing == true
+        val splitOn = shouldUseSingleScreenSplit()
+        if (splitOn) {
+            primaryView.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 58f)
+            splitDivider.visibility = View.VISIBLE
+            splitSecondaryView.visibility = View.VISIBLE
+        } else {
+            primaryView.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT)
+            splitDivider.visibility = View.GONE
+            splitSecondaryView.visibility = View.GONE
+        }
+        session.dualDisplayActive = physDual || splitOn
+        if (!session.dualDisplayActive) {
+            session.activeDisplay = 0
+        }
+        rootLayout.requestLayout()
+        refreshAll()
+    }
+
     // ---- Dual-display Presentation management ------------------------------
 
     private fun updateSecondaryDisplay() {
@@ -442,12 +509,11 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
             .firstOrNull { it.displayId != currentDisplayId }
         if (candidate == null) {
             detachSecondaryDisplay()
-            session.dualDisplayActive = false
-            session.activeDisplay = 0
+            applySplitLayout()
             return
         }
         if (secondaryPresentation?.display?.displayId == candidate.displayId && secondaryPresentation?.isShowing == true) {
-            session.dualDisplayActive = true
+            applySplitLayout()
             return
         }
         detachSecondaryDisplay()
@@ -471,10 +537,10 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
             }
             pres.show()
             secondaryPresentation = pres
-            session.dualDisplayActive = true
         } catch (_: Exception) {
-            session.dualDisplayActive = false
+            detachSecondaryDisplay()
         }
+        applySplitLayout()
     }
 
     private fun detachSecondaryDisplay() {
@@ -740,6 +806,9 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private fun refreshAll() {
         primaryView.invalidate()
         secondaryView?.invalidate()
+        if (splitSecondaryView.visibility == View.VISIBLE) {
+            splitSecondaryView.invalidate()
+        }
     }
 
     /** Crisp haptic/rumble detent tick on phone linear actuator and/or gamepad rumble motor. */
