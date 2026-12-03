@@ -524,14 +524,16 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     /** Crisp haptic/rumble detent tick on phone linear actuator and/or gamepad rumble motor. */
     @Suppress("DEPRECATION")
     private fun triggerHapticTick(strong: Boolean) {
-        if (!session.hapticsEnabled) return
-        val effect = if (strong) {
-            VibrationEffect.createOneShot(14L, 210)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
-        } else {
-            VibrationEffect.createOneShot(8L, 120)
+        val strength = session.hapticStrength
+        if (!session.hapticsEnabled || strength == org.patchcart.core.HapticStrength.OFF) return
+
+        val (padDur, padAmp) = when (strength) {
+            org.patchcart.core.HapticStrength.OFF -> return
+            org.patchcart.core.HapticStrength.SOFT -> if (strong) 14L to 165 else 9L to 105
+            org.patchcart.core.HapticStrength.CRISP -> if (strong) 22L to 235 else 14L to 165
+            org.patchcart.core.HapticStrength.STRONG -> if (strong) 32L to 255 else 20L to 220
         }
+
         // 1. If a gamepad with rumble is attached (Android 12+), tick its motor!
         var rumbledGamepad = false
         if (session.gamepadConnected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -545,7 +547,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                     if (isPad && !dev.isVirtual) {
                         val vm = dev.vibratorManager
                         if (vm.vibratorIds.isNotEmpty()) {
-                            vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(if (strong) 18L else 10L, if (strong) 200 else 115))
+                            vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(padDur, padAmp))
                             rumbledGamepad = true
                             break
                         }
@@ -553,16 +555,63 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 }
             } catch (_: Exception) {}
         }
-        // 2. Always tick device haptic motor on touch or if gamepad lacked a motor
+        // 2. Crisp mechanical phone/tablet haptic pulse (uses API 30+ PRIMITIVE_CLICK / PRIMITIVE_THUD when supported!)
         if (!rumbledGamepad) {
             try {
                 val vib: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     getSystemService(VibratorManager::class.java)?.defaultVibrator
                 } else {
+                    @Suppress("DEPRECATION")
                     getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
                 }
-                if (vib?.hasVibrator() == true) vib.vibrate(effect)
+                if (vib?.hasVibrator() == true) {
+                    val effect = buildMechanicalHaptic(vib, strength, strong)
+                    vib.vibrate(effect)
+                }
             } catch (_: Exception) {}
         }
+    }
+
+    private fun buildMechanicalHaptic(
+        vib: Vibrator,
+        strength: org.patchcart.core.HapticStrength,
+        strong: Boolean,
+    ): VibrationEffect {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val clickSupported = vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK)
+            val thudSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                vib.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_THUD)
+            if (clickSupported) {
+                val comp = VibrationEffect.startComposition()
+                when (strength) {
+                    org.patchcart.core.HapticStrength.SOFT -> {
+                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, if (strong) 0.72f else 0.45f)
+                    }
+                    org.patchcart.core.HapticStrength.CRISP -> {
+                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, if (strong) 1.0f else 0.80f)
+                        if (strong && thudSupported) {
+                            comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.55f, 12)
+                        }
+                    }
+                    org.patchcart.core.HapticStrength.STRONG -> {
+                        comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 1.0f)
+                        if (thudSupported) {
+                            comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, if (strong) 1.0f else 0.75f, 10)
+                        } else {
+                            comp.addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, if (strong) 1.0f else 0.85f, 14)
+                        }
+                    }
+                    org.patchcart.core.HapticStrength.OFF -> {}
+                }
+                return comp.compose()
+            }
+        }
+        val (dur, amp) = when (strength) {
+            org.patchcart.core.HapticStrength.SOFT -> if (strong) 14L to 170 else 10L to 125
+            org.patchcart.core.HapticStrength.CRISP -> if (strong) 22L to 240 else 15L to 200
+            org.patchcart.core.HapticStrength.STRONG -> if (strong) 34L to 255 else 22L to 240
+            org.patchcart.core.HapticStrength.OFF -> 1L to 1
+        }
+        return VibrationEffect.createOneShot(dur, amp)
     }
 }

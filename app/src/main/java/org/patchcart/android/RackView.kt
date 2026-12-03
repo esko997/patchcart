@@ -49,15 +49,27 @@ class RackView(
     private var prevPinchDist = 0f
     private var pinchAccum = 0f
 
-    // Single-finger long-press detector (320 ms on jack -> unplug, on title -> edit module)
+    // Single-finger long-press detector (320 ms on jack -> unplug, on multi-choice btn -> Value Picker; NEVER hijacks title drag!)
     private var lpDownPhysX = 0f
     private var lpDownPhysY = 0f
     private var lpDownLx = 0
     private var lpDownLy = 0
     private var lpFired = false
     private val longPressTask = Runnable {
-        lpFired = session.onTouchLongPress(displayIndex, lpDownLx, lpDownLy, SystemClock.uptimeMillis())
+        lpFired = session.onTouchLongPress(displayIndex, lpDownLx, lpDownLy, SystemClock.uptimeMillis(), allowModuleEdit = false)
         if (lpFired) invalidate()
+    }
+
+    // Two-finger stationary hold detector (260 ms over a module -> opens MODULE_EDIT cleanly without fighting pan/pinch or title drag!)
+    private var twoDownMidX = 0f
+    private var twoDownMidY = 0f
+    private var twoDownDist = 0f
+    private var twoHoldLx = 0
+    private var twoHoldLy = 0
+    private var twoHoldFired = false
+    private val twoFingerHoldTask = Runnable {
+        twoHoldFired = session.onTwoFingerHold(displayIndex, twoHoldLx, twoHoldLy, SystemClock.uptimeMillis())
+        if (twoHoldFired) invalidate()
     }
 
     private val frameTick = object : Runnable {
@@ -99,6 +111,7 @@ class RackView(
         running = false
         removeCallbacks(frameTick)
         removeCallbacks(longPressTask)
+        removeCallbacks(twoFingerHoldTask)
         surface.release()
         super.onDetachedFromWindow()
     }
@@ -135,6 +148,7 @@ class RackView(
         // 3-finger hold -> Touch Gestures cheat sheet
         if (count >= 3 && (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN || event.actionMasked == MotionEvent.ACTION_MOVE)) {
             removeCallbacks(longPressTask)
+            removeCallbacks(twoFingerHoldTask)
             multiTouchActive = true
             if (!threeFingerHeld) {
                 threeFingerHeld = true
@@ -144,6 +158,7 @@ class RackView(
             return true
         }
         if (threeFingerHeld && (event.actionMasked == MotionEvent.ACTION_POINTER_UP || event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)) {
+            removeCallbacks(twoFingerHoldTask)
             if (count <= 3) {
                 threeFingerHeld = false
                 session.onThreeFingerHold(false, now)
@@ -155,7 +170,7 @@ class RackView(
             return true
         }
 
-        // 2-finger pan + pinch integer zoom
+        // 2-finger stationary hold -> open MODULE_EDIT; 2-finger drag -> pan; 2-finger pinch -> integer zoom!
         if (count == 2) {
             removeCallbacks(longPressTask)
             val x0 = event.getX(0); val y0 = event.getY(0)
@@ -165,11 +180,24 @@ class RackView(
             val dist = hypot((x1 - x0).toDouble(), (y1 - y0).toDouble()).toFloat()
             if (!multiTouchActive || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
                 multiTouchActive = true
+                twoHoldFired = false
                 session.cancelActiveTouchDrags()
                 prevMidX = midX; prevMidY = midY
                 prevPinchDist = dist
                 pinchAccum = 0f
+                twoDownMidX = midX; twoDownMidY = midY
+                twoDownDist = dist
+                twoHoldLx = px.lx(midX - safeLeft)
+                twoHoldLy = px.ly(midY - safeTop)
+                removeCallbacks(twoFingerHoldTask)
+                postDelayed(twoFingerHoldTask, 260L)
             } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                if (twoHoldFired) return true
+                val moved = hypot((midX - twoDownMidX).toDouble(), (midY - twoDownMidY).toDouble()).toFloat()
+                val stretched = abs(dist - twoDownDist)
+                if (moved > 22f || stretched > 28f) {
+                    removeCallbacks(twoFingerHoldTask)
+                }
                 val dxLog = ((midX - prevMidX) / px.k.coerceAtLeast(1)).toInt()
                 val dyLog = ((midY - prevMidY) / px.k.coerceAtLeast(1)).toInt()
                 if (dxLog != 0 || dyLog != 0) {
@@ -187,13 +215,17 @@ class RackView(
                     pinchAccum = 0f
                 }
                 invalidate()
+            } else if (event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+                removeCallbacks(twoFingerHoldTask)
             }
             return true
         }
 
         if (multiTouchActive) {
+            removeCallbacks(twoFingerHoldTask)
             if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
                 multiTouchActive = false
+                twoHoldFired = false
             }
             return true
         }

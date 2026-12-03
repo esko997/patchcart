@@ -953,5 +953,60 @@ int main() {
         std::cout << "[PASS] 16 Musical Scales verified across QNT·2, CHRD·3 & MARK·1\n";
     }
 
+    // 20. Hardening Torture Fuzz: All 100 Module Types (0..99) with hot inputs, param extremes (0/0.5/1),
+    //     CV Expander modulation, and self-feedback loops — zero NaN, zero Inf, bounded output!
+    {
+        std::vector<float> buf(256 * 2, 0.0f);
+        int tested = 0;
+        constexpr int kModuleCount = static_cast<int>(ModuleType::OSC_PHAS2) + 1;
+        for (int t = 0; t < kModuleCount; ++t) {
+            const auto mt = static_cast<ModuleType>(t);
+            Engine eng(SR);
+            int32_t src = eng.addModule(ModuleType::VCO_COMPLEX);
+            int32_t clk = eng.addModule(ModuleType::CLK_LOGIC);
+            int32_t mod = eng.addModule(mt);
+            int32_t out = eng.addModule(ModuleType::OUT_MASTER);
+
+            auto probe = createModule(999, mt);
+            const int nIn  = probe->numInputs();
+            const int nOut = probe->numOutputs();
+            const int nPar = probe->numParams();
+
+            // Drive every input with alternating audio-rate oscillator & clock pulses + self-feedback!
+            for (int p = 0; p < nIn; ++p) {
+                eng.addCable((p % 2 == 0) ? src : clk, 0, mod, p);
+            }
+            if (nIn > 0 && nOut > 0) {
+                eng.addCable(mod, 0, mod, 0); // 1-block feedback cycle test!
+            }
+            // Inject CV Expander modulation on first 4 continuous params (excluding pure int selectors safe-clamped)
+            for (int p = 0; p < std::min(nPar, 4); ++p) {
+                eng.addCable(src, 0, mod, CV_EXPANDER_PORT_BASE + p);
+                eng.setCvAtten(mod, p, (p % 2 == 0) ? 1.0f : 0.0f); // +100% & -100%
+            }
+            if (nOut > 0) {
+                eng.addCable(mod, 0, out, 0);
+                eng.addCable(mod, nOut > 1 ? 1 : 0, out, 1);
+            }
+            eng.commit();
+
+            // Sweep params across 0.0, 0.5, 1.0 extremes
+            for (float pv : { 0.0f, 0.5f, 1.0f }) {
+                for (int p = 0; p < nPar; ++p) eng.setParam(mod, p, pv);
+                eng.render(buf.data(), 256);
+                for (float s : buf) {
+                    if (!std::isfinite(s) || std::fabs(s) > 4.0f) {
+                        std::string msg = "ModuleType " + std::to_string(t) + " produced NaN/Inf/unbounded at pv=" + std::to_string(pv);
+                        return fail(msg.c_str());
+                    }
+                }
+            }
+            tested++;
+        }
+        if (tested != 100) return fail("Expected 100 module types in torture fuzz");
+        std::cout << "[PASS] 100-Module Torture Fuzz (hot inputs + CV Expander + feedback + 0/0.5/1 sweeps): "
+                  << tested << "/100 finite & bounded!\n";
+    }
+
     return 0;
 }

@@ -13,6 +13,8 @@ enum class CableVisibility { FULL, DIM, HIDE }
 enum class ViewportMode { RACK, PERFORM, DESK, OVERVIEW }
 enum class RackAlign(val label: String) { CENTER("CENTER"), LEFT("LEFT"), RIGHT("RIGHT") }
 enum class TouchBarMode(val label: String) { AUTO("AUTO"), ON("ON"), OFF("OFF") }
+enum class KnobLoupeMode(val label: String) { ON("ON"), TOUCH("TOUCH"), OFF("OFF") }
+enum class HapticStrength(val label: String) { OFF("OFF"), SOFT("SOFT"), CRISP("CRISP"), STRONG("STRONG") }
 enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE }
 
 data class PerfPadBinding(
@@ -146,15 +148,20 @@ class RackSession(
     var gamepadConnected: Boolean = false
     var isTouchDevice: Boolean = false
     var touchBarMode: TouchBarMode = TouchBarMode.AUTO
+    var knobLoupeMode: KnobLoupeMode = KnobLoupeMode.ON
+    var hapticStrength: HapticStrength = HapticStrength.CRISP
     var fullJuice: Boolean = true
     var cableVisibility: CableVisibility = CableVisibility.FULL
     var heldAdjust: Boolean = false
 
-    // Floating thumb-offset Cartridge pill (dial value or magnetic jack snap target)
+    // Floating thumb-offset Cartridge pill (jack snap / module drag) & Magnified Knob Loupe telemetry
     var touchPillText: String = ""
     var touchPillX: Int = 0
     var touchPillY: Int = 0
     var touchPillDisplay: Int = -1
+    var dialFineActive: Boolean = false
+    var dialSideFineRatio: Float = 0f
+    var dialNotchLabel: String = ""
 
     // Cartridge modal menu state (drawn on activeDisplay)
     var menuKind: MenuKind = MenuKind.NONE
@@ -285,7 +292,12 @@ class RackSession(
 
     init {
         storage.loadTheme()?.let { Cart.theme = CartTheme.byNameOrDefault(it) }
-        hapticsEnabled = storage.loadBoolPref("haptics", true)
+        val legacyHaptics = storage.loadBoolPref("haptics", true)
+        val savedStrength = storage.loadStringPref("haptic_strength", if (legacyHaptics) "CRISP" else "OFF")
+        hapticStrength = HapticStrength.entries.firstOrNull {
+            it.name.equals(savedStrength, ignoreCase = true)
+        } ?: if (legacyHaptics) HapticStrength.CRISP else HapticStrength.OFF
+        hapticsEnabled = hapticStrength != HapticStrength.OFF
         detentsEnabled = storage.loadBoolPref("detents", true)
         rackAlign = RackAlign.entries.firstOrNull {
             it.name.equals(storage.loadStringPref("rack_align", "CENTER"), ignoreCase = true)
@@ -293,6 +305,9 @@ class RackSession(
         touchBarMode = TouchBarMode.entries.firstOrNull {
             it.name.equals(storage.loadStringPref("touch_bar", "AUTO"), ignoreCase = true)
         } ?: TouchBarMode.AUTO
+        knobLoupeMode = KnobLoupeMode.entries.firstOrNull {
+            it.name.equals(storage.loadStringPref("knob_loupe", "ON"), ignoreCase = true)
+        } ?: KnobLoupeMode.ON
         dsp.syncFullPatch(doc)
     }
 
@@ -303,6 +318,13 @@ class RackSession(
         TouchBarMode.AUTO -> isTouchDevice && !gamepadConnected
     }
 
+    /** True when the smart-docked 2× Magnified Knob Loupe HUD should render while adjusting a dial. */
+    fun showKnobLoupe(): Boolean = when (knobLoupeMode) {
+        KnobLoupeMode.ON -> true
+        KnobLoupeMode.OFF -> false
+        KnobLoupeMode.TOUCH -> isTouchDevice
+    }
+
     fun cycleTouchBarMode(nowMs: Long) {
         val entries = TouchBarMode.entries
         touchBarMode = entries[(touchBarMode.ordinal + 1) % entries.size]
@@ -310,11 +332,30 @@ class RackSession(
         setStatus("TOUCH BAR: ${touchBarMode.label}", nowMs)
     }
 
-    fun toggleHaptics(nowMs: Long) {
-        hapticsEnabled = !hapticsEnabled
+    fun cycleKnobLoupeMode(nowMs: Long) {
+        val entries = KnobLoupeMode.entries
+        knobLoupeMode = entries[(knobLoupeMode.ordinal + 1) % entries.size]
+        storage.saveStringPref("knob_loupe", knobLoupeMode.name)
+        setStatus("KNOB LOUPE: ${knobLoupeMode.label}", nowMs)
+    }
+
+    fun cycleHapticStrength(nowMs: Long) {
+        val entries = HapticStrength.entries
+        hapticStrength = entries[(hapticStrength.ordinal + 1) % entries.size]
+        hapticsEnabled = hapticStrength != HapticStrength.OFF
         storage.saveBoolPref("haptics", hapticsEnabled)
+        storage.saveStringPref("haptic_strength", hapticStrength.name)
         if (hapticsEnabled) onHapticTick?.invoke(true)
-        setStatus("HAPTICS: ${if (hapticsEnabled) "ON" else "OFF"}", nowMs)
+        setStatus("HAPTICS: ${hapticStrength.label}", nowMs)
+    }
+
+    fun toggleHaptics(nowMs: Long) {
+        hapticStrength = if (hapticsEnabled) HapticStrength.OFF else HapticStrength.CRISP
+        hapticsEnabled = hapticStrength != HapticStrength.OFF
+        storage.saveBoolPref("haptics", hapticsEnabled)
+        storage.saveStringPref("haptic_strength", hapticStrength.name)
+        if (hapticsEnabled) onHapticTick?.invoke(true)
+        setStatus("HAPTICS: ${hapticStrength.label}", nowMs)
     }
 
     fun toggleDetents(nowMs: Long) {
@@ -897,7 +938,7 @@ class RackSession(
         }
     }
 
-    fun onTouchLongPress(displayIndex: Int, lx: Int, ly: Int, nowMs: Long): Boolean {
+    fun onTouchLongPress(displayIndex: Int, lx: Int, ly: Int, nowMs: Long, allowModuleEdit: Boolean = true): Boolean {
         if (menuKind != MenuKind.NONE) return false
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         val hit = vp.hits.at(lx, ly)
@@ -915,26 +956,51 @@ class RackSession(
                 cancelActiveTouchDrags()
                 return true
             }
-            if (kind == TargetId.KIND_HEADER && (sub == TargetId.HDR_MOD_TITLE || sub == TargetId.HDR_MOD_UNFOLD) && modId > 0) {
+            if (allowModuleEdit && kind == TargetId.KIND_HEADER && (sub == TargetId.HDR_MOD_TITLE || sub == TargetId.HDR_MOD_UNFOLD) && modId > 0) {
                 cancelActiveTouchDrags()
                 menuTargetModId = modId
                 menuKind = MenuKind.MODULE_EDIT
                 menuCursor = 0
+                menuScrollOffset = -1
                 setStatus("EDIT ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs)
                 return true
             }
         }
-        // Right-click or long-press on any module's faceplate body also opens MODULE_EDIT (with blurb & Blueprint Guide!)
+        if (!allowModuleEdit) return false
+        // Right-click on any module's faceplate body also opens MODULE_EDIT (with blurb & Blueprint Guide!)
         val bodyRect = vp.moduleRects.lastOrNull { lx in it.x until (it.x + it.w) && ly in it.y until (it.y + it.h) }
         if (bodyRect != null && doc.moduleById(bodyRect.modId) != null) {
             cancelActiveTouchDrags()
             menuTargetModId = bodyRect.modId
             menuKind = MenuKind.MODULE_EDIT
             menuCursor = 0
+            menuScrollOffset = -1
             setStatus("EDIT ${doc.moduleById(bodyRect.modId)?.label ?: "MOD"}", nowMs)
             return true
         }
         return false
+    }
+
+    /**
+     * Two-finger stationary hold on touchscreen opens `MODULE_EDIT` for the module under the 2-finger midpoint
+     * (never conflicting with 1-finger title-bar drag-to-reorder or 2-finger pan/pinch!).
+     */
+    fun onTwoFingerHold(displayIndex: Int, midLx: Int, midLy: Int, nowMs: Long): Boolean {
+        if (menuKind != MenuKind.NONE) return false
+        val vp = viewports[displayIndex.coerceIn(0, 1)]
+        if (vp.mode != ViewportMode.RACK) return false
+        val bodyRect = vp.moduleRects.lastOrNull { midLx in it.x until (it.x + it.w) && midLy in it.y until (it.y + it.h) }
+        val modId = bodyRect?.modId ?: focusedModIdForViewport(vp)
+        val m = doc.moduleById(modId) ?: return false
+        cancelActiveTouchDrags()
+        activeDisplay = displayIndex.coerceIn(0, 1)
+        menuTargetModId = m.id
+        menuKind = MenuKind.MODULE_EDIT
+        menuCursor = 0
+        menuScrollOffset = -1
+        onHapticTick?.invoke(true)
+        setStatus("EDIT ${m.label}", nowMs)
+        return true
     }
 
     data class ValuePickerSpec(
@@ -1280,6 +1346,9 @@ class RackSession(
         heldAdjust = false
         touchPillText = ""
         touchPillDisplay = -1
+        dialFineActive = false
+        dialSideFineRatio = 0f
+        dialNotchLabel = ""
     }
 
     private fun pushUndoSnapshot() {
@@ -1795,7 +1864,7 @@ class RackSession(
         MenuKind.ADD_MODULE -> if (replaceTargetModId > 0) modulesInMenuCategory().size else modulesInMenuCategory().size + 3
         MenuKind.PATCHES -> 2 + storage.listNamedPatches().size + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + SaveNamed + Named + Presets + 4 Load + 4 Save
         MenuKind.MODULE_EDIT -> (if (moduleEditHasExpander()) 10 else 9) + moduleEditTuneActions().size // L, R, Up, Dn, Skiff, Replace, Guide, Fold, [Expand CV], Delete + Auto-Tune!
-        MenuKind.INFO -> 8 // Theme, Rack Align, Touch Bar, Haptics, Notches, Master Mute, Undo, Redo
+        MenuKind.INFO -> 9 // Theme, Rack Align, Touch Bar, Knob Loupe, Haptics, Notches, Master Mute, Undo, Redo
         MenuKind.VALUE_PICKER -> pickerOptions.size
         MenuKind.MODULE_JUMP -> allModulesForJump().size
         MenuKind.MODULE_GUIDE -> guideItemCount
@@ -2004,11 +2073,12 @@ class RackSession(
                     0 -> cycleTheme(nowMs)
                     1 -> cycleRackAlign(nowMs)
                     2 -> cycleTouchBarMode(nowMs)
-                    3 -> toggleHaptics(nowMs)
-                    4 -> toggleDetents(nowMs)
-                    5 -> toggleMasterMute(nowMs)
-                    6 -> { menuKind = MenuKind.NONE; undo(nowMs) }
-                    7 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                    3 -> cycleKnobLoupeMode(nowMs)
+                    4 -> cycleHapticStrength(nowMs)
+                    5 -> toggleDetents(nowMs)
+                    6 -> toggleMasterMute(nowMs)
+                    7 -> { menuKind = MenuKind.NONE; undo(nowMs) }
+                    8 -> { menuKind = MenuKind.NONE; redo(nowMs) }
                 }
             }
             MenuKind.VALUE_PICKER -> {
@@ -2448,6 +2518,9 @@ class RackSession(
             // Sliding finger horizontally away from knob smoothly engages 3.5x fine-tune!
             val sideDist = kotlin.math.abs(physX - dragStartX)
             val fine = sideDist > 64f
+            dialFineActive = fine
+            dialSideFineRatio = (sideDist / 64f).coerceIn(0f, 1f)
+            dialNotchLabel = ""
             val sens = if (fine) 0.00095f else 0.0032f
             val nv = (dragStartVal + dy * sens).coerceIn(0f, 1f)
             if (modId == TargetId.MOD_MACRO_DIAL) {
@@ -2469,6 +2542,7 @@ class RackSession(
                 touchPillDisplay = displayIndex
             } else {
                 val notch = updateDialWithDetent(modId, sub, nv, fine, nowMs)
+                dialNotchLabel = notch?.label ?: ""
                 val m = doc.moduleById(modId)
                 if (m != null) {
                     val baseTxt = if (sub >= CvExpanderRegistry.CV_ATTEN_BASE) {
@@ -2608,7 +2682,13 @@ class RackSession(
             dragDisplay = -1
             return
         }
-        if (dragDialTarget > 0) { dragDialTarget = -1; heldAdjust = false }
+        if (dragDialTarget > 0) {
+            dragDialTarget = -1
+            heldAdjust = false
+            dialFineActive = false
+            dialSideFineRatio = 0f
+            dialNotchLabel = ""
+        }
         if (dragPanActive) {
             dragPanActive = false
             if (tapBodyModId > 0 && tapBodyDisplay == displayIndex) {
@@ -3495,10 +3575,28 @@ class RackSession(
 
     fun toJson(): String = json.encodeToString(doc)
 
-    fun loadJson(raw: String, nowMs: Long) {
-        doc = json.decodeFromString(raw)
+    fun loadJson(raw: String, nowMs: Long): Boolean {
+        val parsed = try {
+            json.decodeFromString<PatchDocument>(raw)
+        } catch (_: Exception) {
+            setStatus("CORRUPT PATCH FILE", nowMs, "Could not read patch JSON · kept current rack")
+            return false
+        }
+        // Harden loaded document against older/partial patches (empty skiffs/rows, padded params, dangling refs)
+        if (parsed.cases.isEmpty()) parsed.cases += RackCase(0, "SKIFF 1", mutableListOf(RackRow()))
+        for (c in parsed.cases) if (c.rows.isEmpty()) c.rows += RackRow()
+        val validIds = parsed.modules.map { it.id }.toHashSet()
+        for (m in parsed.modules) {
+            val defs = parsed.defaultParamsFor(m.kind)
+            while (m.params.size < defs.size) m.params += defs[m.params.size]
+        }
+        parsed.cables.removeAll { it.fromModule !in validIds || it.toModule !in validIds }
+        for (mk in parsed.macros) mk.bindings.removeAll { it.modId !in validIds }
+        parsed.desk.ensureSize()
+        doc = parsed
         resetViewportsAndSync()
         setStatus("LOADED ${doc.name}", nowMs)
+        return true
     }
 
     companion object {

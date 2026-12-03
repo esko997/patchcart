@@ -103,8 +103,13 @@ class RackPainter(val session: RackSession) {
             drawMenuOverlay(px, vp)
         }
 
+        // Smart-docked 2× Magnified Knob Loupe HUD (docks opposite finger so thumb never hides dial value!)
+        val loupeDrawn = if (session.showKnobLoupe() && session.menuKind == MenuKind.NONE) {
+            drawKnobLoupe(px, vp, displayIndex)
+        } else false
+
         // Draw floating thumb-offset value / jack-snap / module-drag pill above finger on touch drag
-        if (session.touchPillDisplay == displayIndex && session.touchPillText.isNotEmpty() && session.menuKind == MenuKind.NONE) {
+        if (!loupeDrawn && session.touchPillDisplay == displayIndex && session.touchPillText.isNotEmpty() && session.menuKind == MenuKind.NONE) {
             val txt = session.touchPillText
             val pw = px.textWidth(txt) + 10
             val ph = 13
@@ -335,21 +340,135 @@ class RackPainter(val session: RackSession) {
         }
     }
 
+    /**
+     * Smart-docked 2× Magnified Knob Loupe HUD:
+     * Renders a crisp enlarged dial + musical readout + live CV mod rim + FINE precision bar in the
+     * opposite top corner from your finger/knob so your thumb never obscures the value you're dialing!
+     */
+    private fun drawKnobLoupe(px: Px, vp: RackViewport, displayIndex: Int): Boolean {
+        val target = when {
+            session.dragDialTarget > 0 && session.dragDisplay == displayIndex -> session.dragDialTarget
+            session.heldAdjust && session.activeDisplay == displayIndex &&
+                vp.focusTargetId > 0 && TargetId.kind(vp.focusTargetId) == TargetId.KIND_DIAL -> vp.focusTargetId
+            else -> return false
+        }
+        val modId = TargetId.modId(target)
+        val sub = TargetId.subIdx(target)
+
+        val title: String
+        val valTxt: String
+        val value: Float
+        val accent: Int
+        var modDelta = 0f
+
+        when {
+            modId == TargetId.MOD_MACRO_DIAL -> {
+                val mk = session.doc.macros.getOrNull(sub) ?: return false
+                title = "MACRO · ${mk.name.take(7)}"
+                value = mk.value.coerceIn(0f, 1f)
+                valTxt = "${(value * 100f).roundToInt()}%"
+                accent = Cart.lane(sub % 8)
+            }
+            modId == TargetId.MOD_DESK_DIAL -> {
+                value = session.getDeskDialValue(sub).coerceIn(0f, 1f)
+                val full = session.formatDeskDial(sub, value)
+                val parts = full.split(" ", limit = 2)
+                title = "DESK · ${parts.getOrNull(0)?.take(7) ?: "CH"}"
+                valTxt = parts.getOrNull(1) ?: full
+                accent = Cart.GOLD
+            }
+            sub >= CvExpanderRegistry.CV_ATTEN_BASE -> {
+                val m = session.doc.moduleById(modId) ?: return false
+                val realP = sub - CvExpanderRegistry.CV_ATTEN_BASE
+                val lbl = CvExpanderRegistry.slotLabel(m.kind, realP)
+                value = session.doc.cvAtten(modId, realP).coerceIn(0f, 1f)
+                val pct = ((value - 0.5f) * 200f).roundToInt()
+                title = "${m.label} · $lbl CV"
+                valTxt = if (pct > 0) "+$pct%" else "$pct%"
+                accent = if (value >= 0.5f) Cart.lane(0) else Cart.lane(2)
+            }
+            else -> {
+                val m = session.doc.moduleById(modId) ?: return false
+                val pName = ParamFormat.paramControlName(m.kind, sub).take(7)
+                value = session.doc.param(modId, sub).coerceIn(0f, 1f)
+                title = "${m.label} · $pName"
+                valTxt = ParamFormat.formatParam(m.kind, sub, value)
+                accent = m.kind.accentColor()
+                modDelta = session.liveCvExpanderModDelta(modId, sub) ?: 0f
+            }
+        }
+
+        val lw = 144
+        val lh = 56
+        val ptrX = if (session.dragDialTarget > 0) session.dragPointerX else vp.hits.cxOf(target)
+        val dockRight = ptrX < px.w / 2
+        val lx = if (dockRight) (px.w - lw - 6).coerceAtLeast(4) else 6
+        val ly = Cart.HEADER + 5
+
+        // Crisp Cartridge HUD card
+        px.frame(lx, ly, lw, lh, Cart.withAlpha(Cart.INK, 240), if (session.dialNotchLabel.isNotEmpty()) Cart.GOLD else accent)
+        px.rect(lx + 2, ly + 2, lw - 4, 2, if (session.dialNotchLabel.isNotEmpty()) Cart.GOLD else accent)
+
+        // Left: 2× magnified dial (radius = 16) + live CV mod dot
+        val dcx = lx + 25
+        val dcy = ly + 31
+        val dr = 16
+        px.dial(dcx, dcy, dr, value, accent, true, true, 0f)
+        if (kotlin.math.abs(modDelta) > 0.005f) {
+            val eff = (value + modDelta).coerceIn(0f, 1f)
+            val rad = (135.0 + eff * 270.0) * PI / 180.0
+            val reach = dr + 4
+            val mx = dcx + (cos(rad) * reach).roundToInt()
+            val my = dcy + (sin(rad) * reach).roundToInt()
+            px.rect(mx - 1, my - 1, 3, 3, Cart.GOLD)
+            px.rect(mx, my, 1, 1, Cart.WHITE)
+        }
+
+        // Right: title, bold musical value readout, NOTCH / FINE status & precision slide meter
+        val tx = lx + 48
+        val maxC = ((lw - 52) / CartFont.ADVANCE).coerceAtLeast(10)
+        px.text(title.take(maxC), tx, ly + 8, accent)
+        px.rect(tx, ly + 18, lw - 52, 13, Cart.NIGHT)
+        px.text(valTxt.take(maxC), tx + 3, ly + 21, Cart.WHITE)
+
+        val statusY = ly + 35
+        when {
+            session.dialNotchLabel.isNotEmpty() -> {
+                px.rect(tx, statusY, lw - 52, 11, Cart.GOLD)
+                px.text("● ${session.dialNotchLabel.take(maxC - 2)}", tx + 3, statusY + 2, Cart.ON_ACCENT)
+            }
+            session.dialFineActive -> {
+                px.rect(tx, statusY, lw - 52, 11, Cart.lane(6))
+                px.text("FINE 3.5×", tx + 4, statusY + 2, Cart.ON_ACCENT)
+            }
+            else -> {
+                px.text("SLIDE ↔ FINE", tx, statusY, Cart.FOG)
+                val barW = lw - 54
+                px.rect(tx, statusY + 9, barW, 3, Cart.DEEP)
+                val fillW = (session.dialSideFineRatio * barW).roundToInt().coerceIn(0, barW)
+                if (fillW > 0) px.rect(tx, statusY + 9, fillW, 3, Cart.lane(6))
+            }
+        }
+        return true
+    }
+
     /** Thumb-friendly bottom Touch Action Bar (shown on touch-only devices without a gamepad, or when forced ON in CONF). */
     private fun drawTouchBar(px: Px, vp: RackViewport) {
         val y = px.h - Cart.FOOTER - TOUCH_BAR_H
         px.frame(0, y, px.w, TOUCH_BAR_H, Cart.DUSK, Cart.SLATE)
+        val skfLbl = if (session.doc.cases.size > 1) "S${vp.caseIndex + 1}/${session.doc.cases.size}" else "SKF1"
         val items = arrayOf(
-            Triple("+MOD",  TargetId.HDR_ADD,   Cart.lane(0) to (session.menuKind == MenuKind.ADD_MODULE)),
-            Triple("PATCH", TargetId.HDR_PATCH, Cart.lane(1) to (session.menuKind == MenuKind.PATCHES)),
-            Triple("EDIT",  TargetId.HDR_EDIT,  Cart.lane(3) to (session.menuKind == MenuKind.MODULE_EDIT)),
-            Triple("MACR",  TargetId.HDR_PERF,  Cart.lane(2) to (vp.mode == ViewportMode.PERFORM)),
-            Triple("DESK",  TargetId.HDR_DESK,  Cart.GOLD    to (vp.mode == ViewportMode.DESK)),
-            Triple("CONF",  TargetId.HDR_INFO,  Cart.lane(6) to (session.menuKind == MenuKind.INFO)),
+            Triple("+MOD",  TargetId.HDR_ADD,        Cart.lane(0) to (session.menuKind == MenuKind.ADD_MODULE)),
+            Triple("PATCH", TargetId.HDR_PATCH,      Cart.lane(1) to (session.menuKind == MenuKind.PATCHES)),
+            Triple("EDIT",  TargetId.HDR_EDIT,       Cart.lane(3) to (session.menuKind == MenuKind.MODULE_EDIT)),
+            Triple(skfLbl,  TargetId.HDR_NEXT_SKIFF, Cart.lane(6) to (vp.caseIndex > 0)),
+            Triple("MACR",  TargetId.HDR_PERF,       Cart.lane(2) to (vp.mode == ViewportMode.PERFORM)),
+            Triple("DESK",  TargetId.HDR_DESK,       Cart.GOLD    to (vp.mode == ViewportMode.DESK)),
+            Triple("CONF",  TargetId.HDR_INFO,       Cart.lane(5) to (session.menuKind == MenuKind.INFO)),
         )
         val pad = 3
-        val gap = 3
-        val bw = ((px.w - pad * 2 - gap * (items.size - 1)) / items.size).coerceAtLeast(32)
+        val gap = 2
+        val bw = ((px.w - pad * 2 - gap * (items.size - 1)) / items.size).coerceAtLeast(30)
         val bh = TOUCH_BAR_H - 4
         for ((i, item) in items.withIndex()) {
             val (lbl, subIdx, style) = item
@@ -1085,8 +1204,8 @@ class RackPainter(val session: RackSession) {
                 "HOLD BTN"   to "Long-press mode btn opens value list",
                 "DRAG JACK"  to "Drag jack-to-jack (or tap → tap)",
                 "HOLD JACK"  to "Long-press plugged jack to unplug",
-                "DRAG TITLE" to "Drag module title to reorder rows",
-                "HOLD TITLE" to "Long-press title for Edit/Wing/Guide",
+                "DRAG TITLE" to "Hold+drag module title to reorder",
+                "2F HOLD"    to "Two-finger hold opens Edit/Wing/Guide",
                 "MENU SWIPE" to "Swipe up/down lists · ↔ switches cat",
                 "2F DRAG"    to "Two-finger drag or skiff rail pans",
                 "2F PINCH"   to "Pinch steps integer zoom (down to 1×)",
@@ -1155,7 +1274,8 @@ class RackPainter(val session: RackSession) {
                 "THEME: ${Cart.theme.displayName} (TAP TO SWITCH)" to Cart.GOLD,
                 "RACK ALIGN: ${session.rackAlign.label} (LEFT / CENTER / RIGHT)" to Cart.lane(2),
                 "TOUCH BAR: ${session.touchBarMode.label} (AUTO / ON / OFF)" to Cart.lane(5),
-                "HAPTICS / RUMBLE: ${if (session.hapticsEnabled) "ON" else "OFF"}" to Cart.lane(6),
+                "KNOB LOUPE: ${session.knobLoupeMode.label} (ON / TOUCH / OFF)" to Cart.lane(0),
+                "HAPTICS: ${session.hapticStrength.label} (OFF / SOFT / CRISP / STRONG)" to Cart.lane(6),
                 "PITCH & CENTER NOTCHES: ${if (session.detentsEnabled) "ON" else "OFF"}" to Cart.lane(0),
                 (if (session.masterMuted) "MASTER MUTE: ON (L3 TO UNMUTE)" else "MASTER MUTE: LIVE (L3 TO SILENCE)") to Cart.ERROR,
                 "UNDO LAST EDIT (L2+X)" to Cart.BONE,

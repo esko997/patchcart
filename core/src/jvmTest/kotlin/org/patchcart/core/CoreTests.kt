@@ -16,10 +16,12 @@ class CoreTests {
         var lastWidth = 0
         var lastHeight = 0
         var lastScale = 0
+        var lastPixels: IntArray = IntArray(0)
         override fun blitPixels(argb: IntArray, width: Int, height: Int, left: Float, top: Float, scale: Int) {
             lastWidth = width
             lastHeight = height
             lastScale = scale
+            lastPixels = argb.copyOf()
         }
     }
 
@@ -875,7 +877,7 @@ class CoreTests {
         // 1. CONF menu Rack Align cycles CENTER -> LEFT -> RIGHT -> CENTER and persists!
         assertEquals(RackAlign.CENTER, session.rackAlign)
         session.openMenu(MenuKind.INFO, 10L)
-        assertEquals(8, session.menuItemCount())
+        assertEquals(9, session.menuItemCount())
         session.executeMenuItem(1, 12L) // RACK ALIGN -> LEFT
         assertEquals(RackAlign.LEFT, session.rackAlign)
         assertEquals("LEFT", MemoryPatchStorage.loadStringPref("rack_align", "CENTER"))
@@ -1039,5 +1041,184 @@ class CoreTests {
         session.onTouchUp(0, 110, 162, 60L)
         assertEquals("Left swipe in +MOD advances category", (cat0 + 1) % ModuleCategory.entries.size, session.menuCategory)
         assertEquals("Category swipe keeps +MOD open", MenuKind.ADD_MODULE, session.menuKind)
+    }
+
+    @Test
+    fun v018Hardening100ModulePixelBoundsIntegrityLoupeHapticsAndTwoFingerEdit() {
+        // 1. Metadata, DefaultParams, CvExpanderRegistry, ModuleGuides & ParamFormat integrity across ALL 100 modules!
+        val docProto = PatchDocument.blankPatch()
+        for (k in ModuleKind.entries) {
+            val defs = docProto.defaultParamsFor(k)
+            assertTrue("${k.title} defaultParamsFor(${defs.size}) < numParams(${k.numParams})", defs.size >= k.numParams)
+            val slots = CvExpanderRegistry.slotsFor(k)
+            val seenP = HashSet<Int>()
+            for (sl in slots) {
+                assertTrue("${k.title} CV slot ${sl.label} paramIdx=${sl.paramIdx} out of range 0..${k.numParams - 1}", sl.paramIdx in 0 until k.numParams)
+                assertTrue("${k.title} CV slot duplicate paramIdx=${sl.paramIdx}", seenP.add(sl.paramIdx))
+                assertTrue("${k.title} CV slot label '${sl.label}' blank or too wide (>5 chars)", sl.label.isNotBlank() && sl.label.length <= 5)
+            }
+            val g = ModuleGuides.guideFor(k)
+            assertTrue("${k.title} guide summary blank", g.summary.isNotBlank())
+            assertTrue("${k.title} guide howToUse blank", g.howToUse.isNotBlank())
+            assertTrue("${k.title} guide patchTip blank", g.patchTip.isNotBlank())
+            for (p in 0 until k.numParams) {
+                for (v in floatArrayOf(0f, 0.5f, 1f)) {
+                    assertTrue(ParamFormat.formatParam(k, p, v).isNotBlank())
+                }
+                val (pName, pDesc) = ParamFormat.paramMeta(k, p)
+                assertTrue("${k.title} param $p meta blank", pName.isNotBlank() && pDesc.isNotBlank())
+            }
+            for (i in 0 until k.numInputs) {
+                val (jn, jd) = ParamFormat.jackMeta(k, i, isOut = false)
+                assertTrue("${k.title} IN $i meta blank", jn.isNotBlank() && jd.isNotBlank())
+            }
+            for (o in 0 until k.numOutputs) {
+                val (jn, jd) = ParamFormat.jackMeta(k, o, isOut = true)
+                assertTrue("${k.title} OUT $o meta blank", jn.isNotBlank() && jd.isNotBlank())
+            }
+        }
+
+        // 2. Pixel-Exact Horizontal Bleed Audit across ALL 100 modules (normal, folded, AND CV-expanded)!
+        //    Renders each module alone in a centered blank skiff and verifies ZERO pixels bleed outside [x, x+w)!
+        val surf = CaptureSurface()
+        val px = Px(surf)
+        val bleeds = mutableListOf<String>()
+        for (k in ModuleKind.entries) {
+            val singleDoc = PatchDocument(name = "AUDIT").apply {
+                cases += RackCase(0, "AUDIT", mutableListOf(RackRow()))
+            }
+            val inst = singleDoc.addModuleToRow(k, 0, 0)
+            val s = RackSession(NullDspBridge, MemoryPatchStorage, singleDoc)
+            s.rackAlign = RackAlign.CENTER
+            s.isTouchDevice = false
+            s.gamepadConnected = true
+            val p = RackPainter(s)
+
+            // Normal render check
+            px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 0L)
+            p.draw(px, displayIndex = 0, nowMs = 0L)
+            px.end()
+            val mr = s.viewports[0].moduleRects.firstOrNull { it.modId == inst.id }
+            assertTrue("${k.title} must render a ModuleRect", mr != null)
+            if (mr != null) {
+                val w = surf.lastWidth
+                val pixels = surf.lastPixels
+                val bg = Cart.NIGHT
+                var bleedCount = 0
+                var minBleedX = Int.MAX_VALUE
+                var maxBleedX = Int.MIN_VALUE
+                // Scan interior row band (skip 2px top/bottom Eurorack mounting rails and header/footer)
+                val y0 = (mr.y + 3).coerceAtLeast(Cart.HEADER + 2)
+                val y1 = (mr.y + mr.h - 4).coerceAtMost(surf.lastHeight - Cart.FOOTER - 2)
+                for (yy in y0..y1) {
+                    val rowOff = yy * w
+                    for (xx in 2 until (w - 2)) {
+                        if (xx in (mr.x - 1)..(mr.x + mr.w)) continue // allow 1px focus/frame border
+                        if (pixels[rowOff + xx] != bg) {
+                            bleedCount++
+                            if (xx < minBleedX) minBleedX = xx
+                            if (xx > maxBleedX) maxBleedX = xx
+                        }
+                    }
+                }
+                if (bleedCount > 0) {
+                    bleeds += "${k.title}(w=${k.widthPx}, rect=${mr.x}..${mr.x + mr.w}): $bleedCount px outside (${minBleedX}..${maxBleedX})"
+                }
+            }
+
+            // Also verify folded & CV-expanded render cleanly with zero exceptions
+            if (CvExpanderRegistry.supportsExpander(k)) {
+                inst.expanded = true
+                px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 10L)
+                p.draw(px, displayIndex = 0, nowMs = 10L)
+                px.end()
+                inst.expanded = false
+            }
+            inst.folded = true
+            px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+            p.draw(px, displayIndex = 0, nowMs = 20L)
+            px.end()
+        }
+        assertTrue("Module horizontal pixel bleeds detected:\n${bleeds.joinToString("\n")}", bleeds.isEmpty())
+
+        // 3. v0.18.0 Features: 1-finger title long-press does NOT open EDIT; 2-finger hold DOES open EDIT;
+        //    Touch Bar has Skiff Switcher; Magnified Knob Loupe docks opposite finger; HapticStrength & KnobLoupe persist!
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        session.isTouchDevice = true
+        session.gamepadConnected = false
+        val painter = RackPainter(session)
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 30L)
+        painter.draw(px, displayIndex = 0, nowMs = 30L)
+        px.end()
+
+        val vco = session.doc.modules.first { it.kind == ModuleKind.VCO_COMPLEX }
+        val titleTid = TargetId.pack(TargetId.KIND_HEADER, vco.id, TargetId.HDR_MOD_TITLE)
+        val tx = session.viewports[0].hits.cxOf(titleTid)
+        val ty = session.viewports[0].hits.cyOf(titleTid)
+
+        // Single-finger long-press with allowModuleEdit = false must NOT open MODULE_EDIT (keeps title drag clean!)
+        assertTrue(!session.onTouchLongPress(0, tx, ty, 35L, allowModuleEdit = false))
+        assertEquals(MenuKind.NONE, session.menuKind)
+
+        // Two-finger stationary hold over VCO body DOES open MODULE_EDIT for VCO!
+        val vcoRect = session.viewports[0].moduleRects.first { it.modId == vco.id }
+        assertTrue(session.onTwoFingerHold(0, vcoRect.x + vcoRect.w / 2, vcoRect.y + vcoRect.h / 2, 40L))
+        assertEquals(MenuKind.MODULE_EDIT, session.menuKind)
+        assertEquals(vco.id, session.menuTargetModId)
+        session.menuKind = MenuKind.NONE
+
+        // Touch Bar Skiff Switcher switches Skiff 1 -> Skiff 2 cleanly!
+        val skfTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_NEXT_SKIFF)
+        assertTrue("Touch Bar must include Skiff Switcher target", session.viewports[0].hits.cxOf(skfTid) > 0)
+        val caseBefore = session.viewports[0].caseIndex
+        session.onTouchDown(0, session.viewports[0].hits.cxOf(skfTid), session.viewports[0].hits.cyOf(skfTid), 0f, 0f, 45L, isTouch = true)
+        assertEquals((caseBefore + 1) % session.doc.cases.size, session.viewports[0].caseIndex)
+        // Switch back to Skiff 1
+        session.switchDisplayOrCase(46L)
+
+        // Magnified Knob Loupe renders cleanly on left & right dial drag + CONF persistence for KnobLoupe & HapticStrength!
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 50L)
+        painter.draw(px, displayIndex = 0, nowMs = 50L)
+        px.end()
+        val dialTid = TargetId.pack(TargetId.KIND_DIAL, vco.id, 0)
+        val dx = session.viewports[0].hits.cxOf(dialTid)
+        val dy = session.viewports[0].hits.cyOf(dialTid)
+        session.onTouchDown(0, dx, dy, dx.toFloat(), dy.toFloat(), 52L, isTouch = true)
+        session.onTouchMove(0, dx, dy - 18, (dx + 72).toFloat(), (dy - 18).toFloat(), 54L)
+        assertTrue("Sliding sideways >64px engages FINE", session.dialFineActive)
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 56L)
+        painter.draw(px, displayIndex = 0, nowMs = 56L)
+        px.end()
+        session.onTouchUp(0, dx, dy - 18, 58L)
+        assertTrue(!session.dialFineActive)
+
+        session.openMenu(MenuKind.INFO, 60L)
+        assertEquals(9, session.menuItemCount())
+        session.executeMenuItem(3, 62L) // KNOB LOUPE ON -> TOUCH
+        assertEquals(KnobLoupeMode.TOUCH, session.knobLoupeMode)
+        assertEquals("TOUCH", MemoryPatchStorage.loadStringPref("knob_loupe", "ON"))
+        session.executeMenuItem(4, 64L) // HAPTICS CRISP -> STRONG
+        assertEquals(HapticStrength.STRONG, session.hapticStrength)
+        assertEquals("STRONG", MemoryPatchStorage.loadStringPref("haptic_strength", "CRISP"))
+        session.executeMenuItem(4, 66L) // STRONG -> OFF
+        assertEquals(HapticStrength.OFF, session.hapticStrength)
+        assertTrue(!session.hapticsEnabled)
+        session.executeMenuItem(4, 68L) // OFF -> SOFT
+        session.executeMenuItem(4, 70L) // SOFT -> CRISP
+        assertEquals(HapticStrength.CRISP, session.hapticStrength)
+        assertTrue(session.hapticsEnabled)
+        session.executeMenuItem(3, 72L) // TOUCH -> OFF
+        session.executeMenuItem(3, 74L) // OFF -> ON
+        assertEquals(KnobLoupeMode.ON, session.knobLoupeMode)
+
+        // 4. Corrupted JSON recovery & deleting a module bound to Macro + CV Expander cables leaves zero stale refs!
+        val beforeName = session.doc.name
+        session.loadJson("{not valid json!!!", 80L)
+        assertEquals("Invalid JSON must not clobber active patch", beforeName, session.doc.name)
+        session.bindMacroToDial(0, vco.id, 0, 82L)
+        assertTrue(session.doc.macros[0].bindings.any { it.modId == vco.id })
+        assertTrue(session.doc.removeModuleById(vco.id))
+        assertTrue("Macro bindings to deleted module must be cleaned", session.doc.macros[0].bindings.none { it.modId == vco.id })
+        assertTrue("Cables to deleted module must be cleaned", session.doc.cables.none { it.fromModule == vco.id || it.toModule == vco.id })
     }
 }
