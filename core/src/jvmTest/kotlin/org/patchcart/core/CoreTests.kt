@@ -353,12 +353,12 @@ class CoreTests {
         assertTrue(session.onL2ShortcutDpad(-1, 0, 235L))
         assertEquals(vcoId, TargetId.modId(session.viewports[0].focusTargetId))
 
-        // Hold A on QNT·2 Scale button opens Value Picker with all 5 scales!
+        // Hold A on QNT·2 Scale button opens Value Picker with all 16 scales!
         val qnt = session.doc.addModuleToRow(ModuleKind.A156_QUANT, 0, 0)
         session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_BTN, qnt.id, 0)
         assertTrue(session.onButtonAHold(240L))
         assertEquals(MenuKind.VALUE_PICKER, session.menuKind)
-        assertEquals(5, session.pickerOptions.size)
+        assertEquals(16, session.pickerOptions.size)
         px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 240L)
         painter.draw(px, displayIndex = 0, nowMs = 240L)
         px.end()
@@ -875,7 +875,7 @@ class CoreTests {
         // 1. CONF menu Rack Align cycles CENTER -> LEFT -> RIGHT -> CENTER and persists!
         assertEquals(RackAlign.CENTER, session.rackAlign)
         session.openMenu(MenuKind.INFO, 10L)
-        assertEquals(7, session.menuItemCount())
+        assertEquals(8, session.menuItemCount())
         session.executeMenuItem(1, 12L) // RACK ALIGN -> LEFT
         assertEquals(RackAlign.LEFT, session.rackAlign)
         assertEquals("LEFT", MemoryPatchStorage.loadStringPref("rack_align", "CENTER"))
@@ -931,5 +931,113 @@ class CoreTests {
         assertEquals(7, session.pickerOptions.size)
         assertTrue(TuningHelper.editActionsFor(ModuleKind.OSC_PD1).isNotEmpty())
         assertTrue(TuningHelper.editActionsFor(ModuleKind.OSC_PHAS2).isNotEmpty())
+    }
+
+    @Test
+    fun v017TouchFirstDragReorder16ScalesAndCvExpanderAuditWorkEndToEnd() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // 1. CV Expander audit: VCF·1 (SVF) exposes RES + ENV + DRV; VCF·2 exposes ENV + DRV; PLL·1 & CLNG·1 match real dials!
+        val svfSlots = CvExpanderRegistry.slotsFor(ModuleKind.VCF_SVF).map { it.paramIdx to it.label }
+        assertTrue("VCF·1 must expose RES", svfSlots.contains(1 to "RES"))
+        assertTrue("VCF·1 must expose ENV", svfSlots.contains(2 to "ENV"))
+        assertTrue("VCF·1 must expose DRV", svfSlots.contains(4 to "DRV"))
+        assertTrue("VCF·2 must expose ENV", CvExpanderRegistry.slotsFor(ModuleKind.VCF_LADDER).any { it.paramIdx == 2 && it.label == "ENV" })
+        assertTrue("DLY·1 must expose FDBK", CvExpanderRegistry.slotsFor(ModuleKind.DLY_BBD).any { it.paramIdx == 1 && it.label == "FDBK" })
+        assertTrue("PLL·1 must expose LAG/MULT/RNG", CvExpanderRegistry.slotsFor(ModuleKind.PLL_SYNC).map { it.paramIdx } == listOf(0, 1, 2))
+        assertTrue("CLNG·1 must expose DEC(3)/GRIT(4)/SNAP(5)", CvExpanderRegistry.slotsFor(ModuleKind.DRM_CLNG).map { it.paramIdx } == listOf(3, 4, 5))
+
+        // 2. 16 Musical Scales across QNT·2 & Wave 6 scale modules (preserving 0..4!)
+        assertEquals(16, ParamFormat.WAVE6_SCALES.size)
+        assertEquals(16, ParamFormat.SCALE_FULL_NAMES.size)
+        assertEquals(16, ParamFormat.SCALE_MASKS.size)
+        assertEquals("CHROM", ParamFormat.WAVE6_SCALES[0])
+        assertEquals("DORIAN", ParamFormat.WAVE6_SCALES[4])
+        assertEquals("HIRAJ", ParamFormat.WAVE6_SCALES[13])
+        assertEquals("DIMIN", ParamFormat.WAVE6_SCALES[15])
+        val qnt = session.doc.addModuleToRow(ModuleKind.A156_QUANT, 0, 0)
+        assertTrue(session.openValuePickerForButton(qnt.id, 0, 10L))
+        assertEquals(16, session.pickerOptions.size)
+        session.executeMenuItem(13, 12L) // HIRAJOSHI
+        assertEquals(13f, session.doc.param(qnt.id, 0), 0.01f)
+        assertEquals("SCALE HIRAJ", ParamFormat.formatParam(ModuleKind.A156_QUANT, 0, 13f))
+
+        // 3. Title-bar Drag-to-Reorder modules (intra-row & cross-row + Undo/Redo!)
+        val row0Before = session.doc.cases[0].rows[0].moduleIds.toList()
+        assertTrue("Starter row 0 has >= 3 modules", row0Before.size >= 3)
+        val draggedId = row0Before[0]
+        px.begin(1920, 1080, zoomOutSteps = 2, full = true, nowMs = 20L)
+        painter.draw(px, displayIndex = 0, nowMs = 20L)
+        px.end()
+
+        val titleTid = TargetId.pack(TargetId.KIND_HEADER, draggedId, TargetId.HDR_MOD_TITLE)
+        val tx = session.viewports[0].hits.cxOf(titleTid)
+        val ty = session.viewports[0].hits.cyOf(titleTid)
+        val lastRect = session.viewports[0].moduleRects.filter { it.rowIdx == 0 }.maxBy { it.x }
+        session.onTouchDown(0, tx, ty, tx.toFloat(), ty.toFloat(), 22L, isTouch = false)
+        assertEquals(draggedId, session.dragModPendingId)
+        session.onTouchMove(0, lastRect.x + lastRect.w + 10, ty, (lastRect.x + lastRect.w + 10).toFloat(), ty.toFloat(), 24L)
+        assertEquals(draggedId, session.dragModId)
+        session.onTouchUp(0, lastRect.x + lastRect.w + 10, ty, 26L)
+        assertEquals(-1, session.dragModId)
+        assertEquals(draggedId, session.doc.cases[0].rows[0].moduleIds.last())
+        session.undo(28L)
+        assertEquals(draggedId, session.doc.cases[0].rows[0].moduleIds.first())
+
+        // Cross-row move directly via moveModuleToSlot
+        assertTrue(session.doc.moveModuleToSlot(draggedId, 0, 1, 0))
+        assertEquals(draggedId, session.doc.cases[0].rows[1].moduleIds.first())
+
+        // 4. Touch-First UX: Bottom Touch Bar (AUTO/ON/OFF persisted in CONF) & Tap-vs-Swipe Menu Scrolling + Category Swipe!
+        session.isTouchDevice = true
+        session.gamepadConnected = false
+        assertTrue("AUTO Touch Bar shows on touch-only device", session.showTouchBar())
+        session.gamepadConnected = true
+        assertTrue("AUTO Touch Bar auto-hides when gamepad connected", !session.showTouchBar())
+        session.openMenu(MenuKind.INFO, 30L)
+        session.executeMenuItem(2, 32L) // Touch Bar AUTO -> ON
+        assertEquals(TouchBarMode.ON, session.touchBarMode)
+        assertTrue("ON Touch Bar shows even with gamepad", session.showTouchBar())
+        assertEquals("ON", MemoryPatchStorage.loadStringPref("touch_bar", "AUTO"))
+        session.executeMenuItem(2, 34L) // ON -> OFF
+        assertTrue(!session.showTouchBar())
+        session.executeMenuItem(2, 36L) // OFF -> AUTO
+        session.gamepadConnected = false
+        session.menuKind = MenuKind.NONE
+
+        // Render portrait phone screen with Touch Bar & open PATCHES to test swipe-scroll vs tap!
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 40L)
+        painter.draw(px, displayIndex = 0, nowMs = 40L)
+        px.end()
+
+        session.openMenu(MenuKind.PATCHES, 42L)
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 44L)
+        painter.draw(px, displayIndex = 0, nowMs = 44L)
+        px.end()
+        val item0Tid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, 0)
+        val ix = session.viewports[0].hits.cxOf(item0Tid)
+        val iy = session.viewports[0].hits.cyOf(item0Tid)
+        // Swipe UP by 64px on row 0: MUST scroll list WITHOUT executing "+ NEW BLANK PATCH"!
+        val nameBeforeSwipe = session.doc.name
+        session.onTouchDown(0, ix, iy, ix.toFloat(), iy.toFloat(), 46L, isTouch = true)
+        session.onTouchMove(0, ix, iy - 64, ix.toFloat(), (iy - 64).toFloat(), 48L)
+        session.onTouchUp(0, ix, iy - 64, 50L)
+        assertEquals("Swipe scroll must NOT fire row 0", MenuKind.PATCHES, session.menuKind)
+        assertEquals(nameBeforeSwipe, session.doc.name)
+        assertTrue("Swipe scroll must advance menuScrollOffset > 0", session.menuScrollOffset > 0)
+
+        // Horizontal swipe in +MOD switches category cleanly without inserting!
+        session.openMenu(MenuKind.ADD_MODULE, 52L)
+        val cat0 = session.menuCategory
+        px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 54L)
+        painter.draw(px, displayIndex = 0, nowMs = 54L)
+        px.end()
+        session.onTouchDown(0, 160, 160, 160f, 160f, 56L, isTouch = true)
+        session.onTouchMove(0, 110, 162, 110f, 162f, 58L)
+        session.onTouchUp(0, 110, 162, 60L)
+        assertEquals("Left swipe in +MOD advances category", (cat0 + 1) % ModuleCategory.entries.size, session.menuCategory)
+        assertEquals("Category swipe keeps +MOD open", MenuKind.ADD_MODULE, session.menuKind)
     }
 }

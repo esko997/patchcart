@@ -12,6 +12,7 @@ import kotlin.math.roundToInt
 enum class CableVisibility { FULL, DIM, HIDE }
 enum class ViewportMode { RACK, PERFORM, DESK, OVERVIEW }
 enum class RackAlign(val label: String) { CENTER("CENTER"), LEFT("LEFT"), RIGHT("RIGHT") }
+enum class TouchBarMode(val label: String) { AUTO("AUTO"), ON("ON"), OFF("OFF") }
 enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE }
 
 data class PerfPadBinding(
@@ -90,8 +91,16 @@ object TargetId {
     }
 }
 
-/** Drawn faceplate bounds used strictly for tap-to-focus module (never enters HitMap spatial cursor!). */
-data class ModuleRect(val modId: Int, val x: Int, val y: Int, val w: Int, val h: Int)
+/** Drawn faceplate bounds used strictly for tap-to-focus & drag-to-reorder (never enters HitMap spatial cursor!). */
+data class ModuleRect(
+    val modId: Int,
+    val x: Int,
+    val y: Int,
+    val w: Int,
+    val h: Int,
+    val rowIdx: Int = 0,
+    val slotIdx: Int = 0,
+)
 
 /**
  * Decoupled display viewport looking into any [RackCase] at integer [zoomOutSteps] and pixel-snapped scroll.
@@ -115,6 +124,8 @@ class RackViewport(
     var activeRowIndex: Int = 0
     val hits = HitMap()
     val moduleRects = ArrayList<ModuleRect>(32)
+    /** Drawn `(rowIdx, topY)` pairs for each visible/layout 3U row (used by drag-to-reorder & safe skiff-rail panning). */
+    val rowTops = ArrayList<Pair<Int, Int>>(8)
 
     val jackX = HashMap<Int, Int>(96)
     val jackY = HashMap<Int, Int>(96)
@@ -133,6 +144,8 @@ class RackSession(
     var activeDisplay: Int = 0
     var dualDisplayActive: Boolean = false
     var gamepadConnected: Boolean = false
+    var isTouchDevice: Boolean = false
+    var touchBarMode: TouchBarMode = TouchBarMode.AUTO
     var fullJuice: Boolean = true
     var cableVisibility: CableVisibility = CableVisibility.FULL
     var heldAdjust: Boolean = false
@@ -148,6 +161,11 @@ class RackSession(
     var helpOverlayHeld: Boolean = false
     var menuCategory: Int = 0
     var menuCursor: Int = 0
+    /** Explicit menu list scroll offset (`-1` = follow `menuCursor`; `>= 0` = user-scrolled top row index). */
+    var menuScrollOffset: Int = -1
+    var menuLastComputedStart: Int = 0
+    var menuLastVisibleRows: Int = 8
+    var menuLastRowHeight: Int = 15
     var menuTargetModId: Int = -1
     var replaceTargetModId: Int = -1
     var addTargetCaseIndex: Int = 0
@@ -238,6 +256,28 @@ class RackSession(
     var dragStepCenterY: Int = 0
     var dragStepHalfH: Int = 24
 
+    // Title-bar Drag-to-Reorder module state (PC & Touch, intra-row & cross-row!)
+    var dragModPendingId: Int = -1
+    private var dragModPendingWasFolded: Boolean = false
+    var dragModId: Int = -1
+    var dragModStartX: Int = 0
+    var dragModStartY: Int = 0
+    var dragModDropRow: Int = -1
+    var dragModDropSlot: Int = -1
+    var dragModDropGuideX: Int = 0
+    var dragModDropGuideY: Int = 0
+
+    // Tap-vs-Swipe touch scrolling & category swipe inside modal menus
+    private var menuTouchActive: Boolean = false
+    private var menuTouchPendingHit: Int = -1
+    private var menuTouchOutsideDismiss: Boolean = false
+    private var menuTouchStartX: Int = 0
+    private var menuTouchStartY: Int = 0
+    private var menuTouchStartScroll: Int = 0
+    private var menuTouchDragged: Boolean = false
+    private var menuTouchSwipedCat: Boolean = false
+    private var menuWheelAccum: Int = 0
+
     // Left-stick rotary knob tracking (unsnapped accumulator so detents click cleanly without trapping!)
     private var stickRotaryActive = false
     private var lastStickAngle = 0.0
@@ -250,7 +290,24 @@ class RackSession(
         rackAlign = RackAlign.entries.firstOrNull {
             it.name.equals(storage.loadStringPref("rack_align", "CENTER"), ignoreCase = true)
         } ?: RackAlign.CENTER
+        touchBarMode = TouchBarMode.entries.firstOrNull {
+            it.name.equals(storage.loadStringPref("touch_bar", "AUTO"), ignoreCase = true)
+        } ?: TouchBarMode.AUTO
         dsp.syncFullPatch(doc)
+    }
+
+    /** True when the thumb-friendly bottom touch action bar should be rendered. */
+    fun showTouchBar(): Boolean = when (touchBarMode) {
+        TouchBarMode.ON -> true
+        TouchBarMode.OFF -> false
+        TouchBarMode.AUTO -> isTouchDevice && !gamepadConnected
+    }
+
+    fun cycleTouchBarMode(nowMs: Long) {
+        val entries = TouchBarMode.entries
+        touchBarMode = entries[(touchBarMode.ordinal + 1) % entries.size]
+        storage.saveStringPref("touch_bar", touchBarMode.name)
+        setStatus("TOUCH BAR: ${touchBarMode.label}", nowMs)
     }
 
     fun toggleHaptics(nowMs: Long) {
@@ -739,6 +796,9 @@ class RackSession(
         patchNameDraft = ""
         menuKind = if (menuKind == kind) MenuKind.NONE else kind
         menuCursor = 0
+        menuScrollOffset = -1
+        menuTouchActive = false
+        menuWheelAccum = 0
         if (menuKind == MenuKind.ADD_MODULE) {
             val vp = activeViewport()
             val defaultCase = if (vp.mode != ViewportMode.RACK) 0 else vp.caseIndex
@@ -799,11 +859,29 @@ class RackSession(
     }
 
     fun onTwoFingerPan(displayIndex: Int, deltaLogicalX: Int, deltaLogicalY: Int) {
-        if (menuKind != MenuKind.NONE) return
+        if (menuKind != MenuKind.NONE) {
+            // Two-finger drag or desktop mouse wheel smoothly scrolls the active modal menu list!
+            menuWheelAccum += deltaLogicalY
+            val stepPx = menuLastRowHeight.coerceAtLeast(12)
+            val rows = menuWheelAccum / stepPx
+            if (rows != 0) {
+                menuWheelAccum -= rows * stepPx
+                scrollMenuByRows(-rows)
+            }
+            return
+        }
         cancelActiveTouchDrags()
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         vp.scrollX = (vp.scrollX - deltaLogicalX).coerceIn(0, vp.maxScrollX)
         vp.scrollY = (vp.scrollY - deltaLogicalY).coerceIn(0, vp.maxScrollY)
+    }
+
+    /** Scrolls the active modal menu list by [deltaRows] without changing or firing the highlighted row. */
+    fun scrollMenuByRows(deltaRows: Int) {
+        val total = menuItemCount()
+        val maxStart = (total - menuLastVisibleRows).coerceAtLeast(0)
+        val base = if (menuScrollOffset >= 0) menuScrollOffset else menuLastComputedStart
+        menuScrollOffset = (base + deltaRows).coerceIn(0, maxStart)
     }
 
     fun onPinchZoom(displayIndex: Int, zoomOutDelta: Int, nowMs: Long) {
@@ -869,7 +947,7 @@ class RackSession(
     /** Returns value picker spec for any multi-choice (>2 option) module button, or null if simple toggle. */
     fun buttonChoicesFor(kind: ModuleKind, sub: Int): ValuePickerSpec? {
         val noteList = listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-        val scaleList = listOf("CHROMATIC", "MAJOR", "NATURAL MINOR", "MINOR PENTATONIC", "DORIAN")
+        val scaleList = ParamFormat.SCALE_FULL_NAMES
         return when (kind) {
             ModuleKind.BUS_6       -> ValuePickerSpec("BUS·6 CHANNEL BANK", 0, listOf("BANK A (B1-B6)", "BANK B (B7-B12)", "BANK C (B13-B18)", "BANK D (B19-B24)"))
             ModuleKind.VCO_COMPLEX -> if (sub in 0..2) ValuePickerSpec("VCO·1 WAVEFORM", 2, listOf("SAW", "TRIANGLE", "PULSE")) else null
@@ -1193,6 +1271,12 @@ class RackSession(
         dragPanActive = false
         dragPadModId = -1
         dragStepModId = -1
+        dragModPendingId = -1
+        dragModId = -1
+        dragModDropRow = -1
+        dragModDropSlot = -1
+        menuTouchActive = false
+        menuTouchPendingHit = -1
         heldAdjust = false
         touchPillText = ""
         touchPillDisplay = -1
@@ -1370,6 +1454,7 @@ class RackSession(
 
     fun onDpad(dx: Int, dy: Int, fine: Boolean, nowMs: Long) {
         if (menuKind != MenuKind.NONE) {
+            menuScrollOffset = -1
             if (menuKind == MenuKind.ADD_MODULE && dx != 0) {
                 val n = ModuleCategory.entries.size
                 menuCategory = (menuCategory + dx + n) % n
@@ -1595,6 +1680,7 @@ class RackSession(
     fun applySearchTag(tag: String, nowMs: Long) {
         menuSearchQuery = if (menuSearchQuery.equals(tag, ignoreCase = true)) "" else tag
         menuCursor = 0
+        menuScrollOffset = -1
         setStatus(if (menuSearchQuery.isEmpty()) "ALL IN CATEGORY" else "FILTER: $menuSearchQuery", nowMs)
     }
 
@@ -1709,7 +1795,7 @@ class RackSession(
         MenuKind.ADD_MODULE -> if (replaceTargetModId > 0) modulesInMenuCategory().size else modulesInMenuCategory().size + 3
         MenuKind.PATCHES -> 2 + storage.listNamedPatches().size + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + SaveNamed + Named + Presets + 4 Load + 4 Save
         MenuKind.MODULE_EDIT -> (if (moduleEditHasExpander()) 10 else 9) + moduleEditTuneActions().size // L, R, Up, Dn, Skiff, Replace, Guide, Fold, [Expand CV], Delete + Auto-Tune!
-        MenuKind.INFO -> 7 // Theme, Rack Align, Haptics, Notches, Master Mute, Undo, Redo
+        MenuKind.INFO -> 8 // Theme, Rack Align, Touch Bar, Haptics, Notches, Master Mute, Undo, Redo
         MenuKind.VALUE_PICKER -> pickerOptions.size
         MenuKind.MODULE_JUMP -> allModulesForJump().size
         MenuKind.MODULE_GUIDE -> guideItemCount
@@ -1917,11 +2003,12 @@ class RackSession(
                 when (index) {
                     0 -> cycleTheme(nowMs)
                     1 -> cycleRackAlign(nowMs)
-                    2 -> toggleHaptics(nowMs)
-                    3 -> toggleDetents(nowMs)
-                    4 -> toggleMasterMute(nowMs)
-                    5 -> { menuKind = MenuKind.NONE; undo(nowMs) }
-                    6 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                    2 -> cycleTouchBarMode(nowMs)
+                    3 -> toggleHaptics(nowMs)
+                    4 -> toggleDetents(nowMs)
+                    5 -> toggleMasterMute(nowMs)
+                    6 -> { menuKind = MenuKind.NONE; undo(nowMs) }
+                    7 -> { menuKind = MenuKind.NONE; redo(nowMs) }
                 }
             }
             MenuKind.VALUE_PICKER -> {
@@ -1952,9 +2039,123 @@ class RackSession(
         }
     }
 
-    // ---- Touch Input -------------------------------------------------------
+    // ---- Touch & Pointer Input ---------------------------------------------
 
-    fun onTouchDown(displayIndex: Int, lx: Int, ly: Int, physX: Float, physY: Float, nowMs: Long) {
+    /** True if [ly] falls in the safe aluminum skiff-rail strip between or above 3U rows (guaranteed 1-finger pan handle). */
+    private fun isOnSafeSkiffRail(vp: RackViewport, ly: Int): Boolean {
+        if (vp.mode != ViewportMode.RACK || vp.rowTops.isEmpty()) return false
+        for ((_, ry) in vp.rowTops) {
+            if (ly in (ry + 3) until (ry + RackPainter.ROW_HEIGHT_3U - 3)) return false
+        }
+        return ly >= Cart.HEADER && ly < vp.viewH - Cart.FOOTER
+    }
+
+    private fun executeMenuHit(hit: Int, nowMs: Long) {
+        val modId = TargetId.modId(hit)
+        val sub = TargetId.subIdx(hit)
+        when (modId) {
+            TargetId.MOD_MENU_CAT -> { menuCategory = sub; menuSearchQuery = ""; menuCursor = 0; menuScrollOffset = -1 }
+            TargetId.MOD_MENU_DEST_CASE -> { cycleAddTargetCase(+1, nowMs) }
+            TargetId.MOD_MENU_DEST_ROW -> { cycleAddTargetRow(+1, nowMs) }
+            TargetId.MOD_MENU_GUIDE_OPEN -> {
+                val mods = modulesInMenuCategory()
+                val k = mods.getOrNull(sub) ?: mods.getOrNull(menuCursor)
+                if (k != null) openModuleGuide(k, returnTo = MenuKind.ADD_MODULE, nowMs = nowMs)
+            }
+            TargetId.MOD_MENU_GUIDE_TAB -> { guideTab = sub.coerceIn(0, 2); menuCursor = 0; menuScrollOffset = -1 }
+            TargetId.MOD_MENU_GUIDE_ITEM -> { menuCursor = sub }
+            TargetId.MOD_MENU_SEARCH_TAG -> {
+                val tag = SEARCH_TAGS.getOrNull(sub) ?: ""
+                applySearchTag(tag, nowMs)
+            }
+            TargetId.MOD_MENU_NAMED_DEL -> {
+                val named = storage.listNamedPatches()
+                named.getOrNull(sub)?.let { deleteNamedPatch(it, nowMs) }
+            }
+            TargetId.MOD_MENU_ITEM -> {
+                if (menuKind == MenuKind.ADD_MODULE && menuCursor != sub && sub in modulesInMenuCategory().indices) {
+                    // First tap selects & previews the module's faceplate + blurb; second tap (or Add button) inserts it!
+                    menuCursor = sub
+                    val k = modulesInMenuCategory()[sub]
+                    setStatus("${k.title}: ${k.fullName} (TAP AGAIN TO ${if (replaceTargetModId > 0) "REPLACE" else "ADD"})", nowMs)
+                } else {
+                    menuCursor = sub
+                    executeMenuItem(sub, nowMs)
+                }
+            }
+            TargetId.MOD_MENU_CLOSE -> {
+                if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
+                    menuKind = guideReturnMenu
+                    guideReturnMenu = MenuKind.NONE
+                    menuScrollOffset = -1
+                } else {
+                    menuKind = MenuKind.NONE
+                    replaceTargetModId = -1
+                }
+            }
+            else -> { menuKind = MenuKind.NONE; replaceTargetModId = -1; guideReturnMenu = MenuKind.NONE }
+        }
+    }
+
+    private fun updateModuleDragTarget(vp: RackViewport, lx: Int, ly: Int, nowMs: Long) {
+        val c = doc.cases.getOrNull(vp.caseIndex) ?: return
+        if (c.rows.isEmpty()) return
+
+        // Auto-pan horizontally when dragging near the left/right edges of a wide rack
+        if (vp.maxScrollX > 0) {
+            if (lx < 26 && vp.scrollX > 0) {
+                vp.scrollX = (vp.scrollX - 6).coerceAtLeast(0)
+            } else if (lx > vp.viewW - 26 && vp.scrollX < vp.maxScrollX) {
+                vp.scrollX = (vp.scrollX + 6).coerceAtMost(vp.maxScrollX)
+            }
+        }
+
+        // Pick closest drawn 3U row vertically
+        var bestRow = 0
+        var bestRowY = Cart.HEADER + 2
+        var bestRowDist = Int.MAX_VALUE
+        for ((rIdx, ry) in vp.rowTops) {
+            val cy = ry + RackPainter.ROW_HEIGHT_3U / 2
+            val d = kotlin.math.abs(ly - cy)
+            if (d < bestRowDist) {
+                bestRowDist = d
+                bestRow = rIdx.coerceIn(0, c.rows.lastIndex)
+                bestRowY = ry
+            }
+        }
+
+        // Pick insertion slot inside bestRow based on horizontal midpoint of each drawn module
+        val rowMods = vp.moduleRects.filter { it.rowIdx == bestRow }.sortedBy { it.slotIdx }
+        var slot = if (rowMods.isNotEmpty()) rowMods.last().slotIdx + 1 else 0
+        var guideX = if (rowMods.isNotEmpty()) rowMods.last().x + rowMods.last().w + 1 else 6
+        for (mr in rowMods) {
+            if (lx < mr.x + mr.w / 2) {
+                slot = mr.slotIdx
+                guideX = mr.x - 2
+                break
+            }
+        }
+
+        dragModDropRow = bestRow
+        dragModDropSlot = slot
+        dragModDropGuideX = guideX.coerceIn(2, (vp.viewW - 3).coerceAtLeast(2))
+        dragModDropGuideY = bestRowY
+        val lbl = doc.moduleById(dragModId)?.label ?: "MOD"
+        touchPillText = "MOVE $lbl → ROW ${bestRow + 1} · #${slot + 1}"
+        touchPillX = lx
+        touchPillY = (ly - 26).coerceAtLeast(Cart.HEADER + 2)
+        touchPillDisplay = vp.displayIndex
+    }
+
+    fun onTouchDown(
+        displayIndex: Int,
+        lx: Int,
+        ly: Int,
+        physX: Float,
+        physY: Float,
+        nowMs: Long,
+        isTouch: Boolean = true,
+    ) {
         activeDisplay = displayIndex.coerceIn(0, 1)
         val vp = viewports[activeDisplay]
         dragDisplay = activeDisplay
@@ -1970,57 +2171,35 @@ class RackSession(
             return
         }
 
-        val hit = vp.hits.at(lx, ly)
+        var hit = vp.hits.at(lx, ly)
         if (menuKind != MenuKind.NONE) {
-            if (hit <= 0) {
-                menuKind = MenuKind.NONE
-                replaceTargetModId = -1
-                return
+            if (hit <= 0 && isTouch) {
+                val nearMenu = vp.hits.nearest(lx, ly, maxRadius = 4)
+                if (nearMenu > 0) hit = nearMenu
             }
-            val modId = TargetId.modId(hit)
-            val sub = TargetId.subIdx(hit)
-            when (modId) {
-                TargetId.MOD_MENU_CAT -> { menuCategory = sub; menuCursor = 0 }
-                TargetId.MOD_MENU_DEST_CASE -> { cycleAddTargetCase(+1, nowMs) }
-                TargetId.MOD_MENU_DEST_ROW -> { cycleAddTargetRow(+1, nowMs) }
-                TargetId.MOD_MENU_GUIDE_OPEN -> {
-                    val mods = modulesInMenuCategory()
-                    val k = mods.getOrNull(sub) ?: mods.getOrNull(menuCursor)
-                    if (k != null) openModuleGuide(k, returnTo = MenuKind.ADD_MODULE, nowMs = nowMs)
-                }
-                TargetId.MOD_MENU_GUIDE_TAB -> { guideTab = sub.coerceIn(0, 2); menuCursor = 0 }
-                TargetId.MOD_MENU_GUIDE_ITEM -> { menuCursor = sub }
-                TargetId.MOD_MENU_SEARCH_TAG -> {
-                    val tag = SEARCH_TAGS.getOrNull(sub) ?: ""
-                    applySearchTag(tag, nowMs)
-                }
-                TargetId.MOD_MENU_NAMED_DEL -> {
-                    val named = storage.listNamedPatches()
-                    named.getOrNull(sub)?.let { deleteNamedPatch(it, nowMs) }
-                }
-                TargetId.MOD_MENU_ITEM -> {
-                    if (menuKind == MenuKind.ADD_MODULE && menuCursor != sub && sub in modulesInMenuCategory().indices) {
-                        // First tap selects & previews the module's faceplate + blurb; second tap (or Add button) inserts it!
-                        menuCursor = sub
-                        val k = modulesInMenuCategory()[sub]
-                        setStatus("${k.title}: ${k.fullName} (TAP AGAIN TO ${if (replaceTargetModId > 0) "REPLACE" else "ADD"})", nowMs)
-                    } else {
-                        menuCursor = sub
-                        executeMenuItem(sub, nowMs)
-                    }
-                }
-                TargetId.MOD_MENU_CLOSE -> {
-                    if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
-                        menuKind = guideReturnMenu
-                        guideReturnMenu = MenuKind.NONE
-                    } else {
-                        menuKind = MenuKind.NONE
-                        replaceTargetModId = -1
-                    }
-                }
-                else -> { menuKind = MenuKind.NONE; replaceTargetModId = -1; guideReturnMenu = MenuKind.NONE }
-            }
+            // Tap-vs-Swipe disambiguation: defer menu item firing until touch UP so dragging scrolls cleanly!
+            menuTouchActive = true
+            menuTouchPendingHit = hit
+            menuTouchOutsideDismiss = (hit <= 0)
+            menuTouchStartX = lx
+            menuTouchStartY = ly
+            menuTouchStartScroll = if (menuScrollOffset >= 0) menuScrollOffset else menuLastComputedStart
+            menuTouchDragged = false
+            menuTouchSwipedCat = false
             return
+        }
+
+        // Invisible forgiving touch hitboxes (nearest-center within 8 px on touch only; desktop mouse stays pixel-exact!)
+        if (hit <= 0 && isTouch && !isOnSafeSkiffRail(vp, ly)) {
+            val near = vp.hits.nearest(lx, ly, maxRadius = 8)
+            if (near > 0) {
+                val nk = TargetId.kind(near)
+                val nSub = TargetId.subIdx(near)
+                val isModTitle = nk == TargetId.KIND_HEADER && (nSub == TargetId.HDR_MOD_TITLE || nSub == TargetId.HDR_MOD_UNFOLD)
+                if (!isModTitle || kotlin.math.abs(ly - vp.hits.cyOf(near)) <= 7) {
+                    hit = near
+                }
+            }
         }
 
         if (hit <= 0) {
@@ -2043,15 +2222,12 @@ class RackSession(
         val modId = TargetId.modId(hit)
         val sub = TargetId.subIdx(hit)
 
-        // Quick-tapping module title snaps cursor to that module (long-press title or press A opens EDIT!)
-        if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_TITLE && modId > 0) {
-            focusModuleById(activeDisplay, modId, nowMs, recordBreadcrumb = true)
-            setStatus("FOCUS ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs, "${doc.moduleById(modId)?.label ?: "MOD"} · Hold/Right-click to Edit & Guide")
-            return
-        }
-        // Tapping a folded module spine unfolds it cleanly!
-        if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_UNFOLD && modId > 0) {
-            toggleFoldModule(modId, nowMs)
+        // Module title bar / folded spine: quick tap focuses (or unfolds); drag >= 7 px reorders in rack!
+        if (kind == TargetId.KIND_HEADER && (sub == TargetId.HDR_MOD_TITLE || sub == TargetId.HDR_MOD_UNFOLD) && modId > 0) {
+            dragModPendingId = modId
+            dragModPendingWasFolded = (sub == TargetId.HDR_MOD_UNFOLD)
+            dragModStartX = lx
+            dragModStartY = ly
             return
         }
 
@@ -2216,6 +2392,55 @@ class RackSession(
         if (displayIndex != dragDisplay) return
         dragPointerX = lx
         dragPointerY = ly
+        if (menuTouchActive && menuKind != MenuKind.NONE) {
+            val dx = lx - menuTouchStartX
+            val dy = ly - menuTouchStartY
+            if (!menuTouchSwipedCat && kotlin.math.abs(dx) >= 28 && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.4) {
+                if (menuKind == MenuKind.ADD_MODULE) {
+                    menuTouchDragged = true
+                    menuTouchSwipedCat = true
+                    val n = ModuleCategory.entries.size
+                    menuCategory = (menuCategory + (if (dx < 0) 1 else -1) + n) % n
+                    menuSearchQuery = ""
+                    menuCursor = 0
+                    menuScrollOffset = -1
+                    onHapticTick?.invoke(false)
+                    setStatus("CAT: ${ModuleCategory.entries[menuCategory].label}", nowMs)
+                    return
+                } else if (menuKind == MenuKind.MODULE_GUIDE) {
+                    menuTouchDragged = true
+                    menuTouchSwipedCat = true
+                    guideTab = (guideTab + (if (dx < 0) 1 else -1) + 3) % 3
+                    menuCursor = 0
+                    menuScrollOffset = -1
+                    onHapticTick?.invoke(false)
+                    return
+                }
+            }
+            if (!menuTouchSwipedCat && kotlin.math.abs(dy) >= 7 && kotlin.math.abs(dy) >= kotlin.math.abs(dx)) {
+                menuTouchDragged = true
+                val total = menuItemCount()
+                val maxStart = (total - menuLastVisibleRows).coerceAtLeast(0)
+                val stepPx = menuLastRowHeight.coerceAtLeast(12)
+                val rowDelta = (-dy) / stepPx
+                menuScrollOffset = (menuTouchStartScroll + rowDelta).coerceIn(0, maxStart)
+            }
+            return
+        }
+        if (dragModPendingId > 0) {
+            val dist = hypot((lx - dragModStartX).toDouble(), (ly - dragModStartY).toDouble())
+            if (dist >= 7.0) {
+                dragModId = dragModPendingId
+                dragModPendingId = -1
+                onHapticTick?.invoke(false)
+                updateModuleDragTarget(viewports[displayIndex], lx, ly, nowMs)
+            }
+            return
+        }
+        if (dragModId > 0) {
+            updateModuleDragTarget(viewports[displayIndex], lx, ly, nowMs)
+            return
+        }
         if (dragDialTarget > 0) {
             val modId = TargetId.modId(dragDialTarget)
             val sub = TargetId.subIdx(dragDialTarget)
@@ -2320,6 +2545,69 @@ class RackSession(
         val vp = viewports[displayIndex]
         touchPillText = ""
         touchPillDisplay = -1
+        if (menuTouchActive) {
+            val wasDragged = menuTouchDragged
+            val pendingHit = menuTouchPendingHit
+            val outside = menuTouchOutsideDismiss
+            menuTouchActive = false
+            menuTouchPendingHit = -1
+            menuTouchOutsideDismiss = false
+            menuTouchDragged = false
+            menuTouchSwipedCat = false
+            if (!wasDragged && menuKind != MenuKind.NONE) {
+                if (outside || pendingHit <= 0) {
+                    if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
+                        menuKind = guideReturnMenu
+                        guideReturnMenu = MenuKind.NONE
+                        menuScrollOffset = -1
+                    } else {
+                        menuKind = MenuKind.NONE
+                        replaceTargetModId = -1
+                    }
+                } else {
+                    executeMenuHit(pendingHit, nowMs)
+                }
+            }
+            dragDisplay = -1
+            return
+        }
+        if (dragModId > 0) {
+            val mid = dragModId
+            val dstRow = dragModDropRow
+            val dstSlot = dragModDropSlot
+            dragModId = -1
+            dragModDropRow = -1
+            dragModDropSlot = -1
+            if (dstRow >= 0 && dstSlot >= 0) {
+                val snap = toJson()
+                if (doc.moveModuleToSlot(mid, vp.caseIndex, dstRow, dstSlot)) {
+                    undoStack.addLast(snap)
+                    if (undoStack.size > 20) undoStack.removeFirst()
+                    redoStack.clear()
+                    vp.activeRowIndex = dstRow
+                    onHapticTick?.invoke(true)
+                    val lbl = doc.moduleById(mid)?.label ?: "MOD"
+                    setStatus("MOVED $lbl → ROW ${dstRow + 1}", nowMs)
+                }
+            }
+            dragDisplay = -1
+            return
+        }
+        if (dragModPendingId > 0) {
+            val mid = dragModPendingId
+            val wasFolded = dragModPendingWasFolded
+            dragModPendingId = -1
+            dragModPendingWasFolded = false
+            if (wasFolded) {
+                toggleFoldModule(mid, nowMs)
+            } else {
+                focusModuleById(displayIndex, mid, nowMs, recordBreadcrumb = true)
+                val lbl = doc.moduleById(mid)?.label ?: "MOD"
+                setStatus("FOCUS $lbl", nowMs, "$lbl · Drag title to move · Hold/Right-click to Edit")
+            }
+            dragDisplay = -1
+            return
+        }
         if (dragDialTarget > 0) { dragDialTarget = -1; heldAdjust = false }
         if (dragPanActive) {
             dragPanActive = false
@@ -2617,9 +2905,9 @@ class RackSession(
             }
             ModuleKind.A156_QUANT -> {
                 if (sub == 0) {
-                    val next = ((doc.param(modId, 0).roundToInt() + 1) % 5).toFloat()
+                    val next = ((doc.param(modId, 0).roundToInt() + 1) % ParamFormat.WAVE6_SCALES.size).toFloat()
                     updateParam(modId, 0, next, nowMs)
-                    setStatus("QNT·2: ${arrayOf("CHROM", "MAJOR", "MINOR", "PENT", "DORIAN")[next.toInt()]}", nowMs)
+                    setStatus("QNT·2: ${ParamFormat.SCALE_FULL_NAMES[next.toInt()]}", nowMs)
                 } else {
                     val next = ((doc.param(modId, 1).roundToInt() + 1) % 12).toFloat()
                     updateParam(modId, 1, next, nowMs)
@@ -2855,7 +3143,7 @@ class RackSession(
             }
             ModuleKind.SEQ_CART4 -> when (sub) {
                 0 -> updateParam(modId, 16, ((doc.param(modId, 16).roundToInt() + 1) % 4).toFloat(), nowMs)
-                1 -> updateParam(modId, 17, ((doc.param(modId, 17).roundToInt() + 1) % 5).toFloat(), nowMs)
+                1 -> updateParam(modId, 17, ((doc.param(modId, 17).roundToInt() + 1) % ParamFormat.WAVE6_SCALES.size).toFloat(), nowMs)
                 2 -> {
                     var seed = (nowMs xor (modId.toLong() * 2654435761L)).toInt()
                     for (i in 0 until 16) {
@@ -2873,7 +3161,7 @@ class RackSession(
             }
             ModuleKind.SEQ_TURG1 -> when (sub) {
                 0 -> updateParam(modId, 1, ((doc.param(modId, 1).roundToInt() + 1) % 7).toFloat(), nowMs)
-                1 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % 5).toFloat(), nowMs)
+                1 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % ParamFormat.WAVE6_SCALES.size).toFloat(), nowMs)
             }
             ModuleKind.CLK_POLY6 -> when (sub) {
                 0 -> updateParam(modId, 1, if (doc.param(modId, 1) >= 0.5f) 0f else 1f, nowMs)
@@ -2899,13 +3187,13 @@ class RackSession(
                 }
             }
             ModuleKind.CV_CHRD3 -> when (sub) {
-                0 -> updateParam(modId, 0, ((doc.param(modId, 0).roundToInt() + 1) % 5).toFloat(), nowMs)
+                0 -> updateParam(modId, 0, ((doc.param(modId, 0).roundToInt() + 1) % ParamFormat.WAVE6_SCALES.size).toFloat(), nowMs)
                 1 -> updateParam(modId, 1, ((doc.param(modId, 1).roundToInt() + 1) % 12).toFloat(), nowMs)
                 2 -> updateParam(modId, 2, ((doc.param(modId, 2).roundToInt() + 1) % 5).toFloat(), nowMs)
                 3 -> updateParam(modId, 3, if (doc.param(modId, 3) >= 0.5f) 0f else 1f, nowMs)
             }
             ModuleKind.SEQ_MARK1 -> when (sub) {
-                0 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % 5).toFloat(), nowMs)
+                0 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % ParamFormat.WAVE6_SCALES.size).toFloat(), nowMs)
                 1 -> updateParam(modId, 4, ((doc.param(modId, 4).roundToInt() + 1) % 12).toFloat(), nowMs)
             }
             ModuleKind.CLK_SWNG4 -> when (sub) {

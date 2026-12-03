@@ -669,13 +669,12 @@ internal object ModulePainters {
         rp.drawJack(px, vp, m.id, 0, true,  "COM", x + w - 22, jy2, Cart.GOLD)
     }
 
-    // ---- 19. A-156 (Doepfer Dual Scale Quantizer) ----
+    // ---- 19. QNT·2 (Dual Scale Quantizer — 16 Musical Scales) ----
     private fun drawA156(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
-        val scale = rp.session.doc.param(m.id, 0).roundToInt().coerceIn(0, 4)
+        val scale = rp.session.doc.param(m.id, 0).roundToInt().coerceIn(0, ParamFormat.WAVE6_SCALES.lastIndex)
         val root  = rp.session.doc.param(m.id, 1).roundToInt().coerceIn(0, 11)
-        val sNames = arrayOf("CHROM", "MAJOR", "MINOR", "PENT", "DORIAN")
         val rNames = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-        val masks = intArrayOf(0b111111111111, 0b101010110101, 0b010110101101, 0b010010101001, 0b011010101101)
+        val masks = ParamFormat.SCALE_MASKS
 
         // 12-semitone scale LED bar
         px.frame(x + 6, y + 17, w - 12, 22, Cart.INK, Cart.SLATE)
@@ -684,7 +683,7 @@ internal object ModulePainters {
             px.rect(x + 10 + semi * 5, y + 22, 4, 12, if (semi == root) Cart.GOLD else if (inScale) Cart.lane(1) else Cart.BAND)
         }
 
-        rp.drawBtn(px, vp, m.id, 0, x + 8,  y + 44, w - 16, 13, sNames[scale], true, Cart.lane(1))
+        rp.drawBtn(px, vp, m.id, 0, x + 8,  y + 44, w - 16, 13, ParamFormat.WAVE6_SCALES[scale], true, Cart.lane(1))
         rp.drawBtn(px, vp, m.id, 1, x + 16, y + 61, w - 32, 13, "ROOT: ${rNames[root]}", false, Cart.GOLD)
         rp.drawDial(px, vp, m.id, 2, "OCT", x + w / 2, y + 104, 10, Cart.BONE, nowMs)
 

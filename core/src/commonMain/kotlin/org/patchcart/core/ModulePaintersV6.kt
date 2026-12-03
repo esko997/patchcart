@@ -192,7 +192,7 @@ internal object ModulePaintersV6 {
     private fun drawSeqCart4(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
         val acc = Cart.lane(6)
         val mode = rp.session.doc.param(m.id, 16).roundToInt().coerceIn(0, 3)
-        val scale = rp.session.doc.param(m.id, 17).roundToInt().coerceIn(0, 4)
+        val scale = rp.session.doc.param(m.id, 17).roundToInt().coerceIn(0, ParamFormat.WAVE6_SCALES.lastIndex)
         val modeNames = arrayOf("WRAP", "SNAKE", "PING", "RND")
         val curX = rp.session.telemetry.auxVal(m.id, 0).roundToInt().coerceIn(0, 3)
         val curY = rp.session.telemetry.auxVal(m.id, 1).roundToInt().coerceIn(0, 3)
@@ -238,7 +238,7 @@ internal object ModulePaintersV6 {
         val acc = Cart.lane(4)
         val regBits = rp.session.telemetry.auxVal(m.id, 0).roundToInt() and 0xFF
         val lenIdx = rp.session.doc.param(m.id, 1).roundToInt().coerceIn(0, 6)
-        val scIdx = rp.session.doc.param(m.id, 3).roundToInt().coerceIn(0, 4)
+        val scIdx = rp.session.doc.param(m.id, 3).roundToInt().coerceIn(0, ParamFormat.WAVE6_SCALES.lastIndex)
 
         // 8-LED Shift Register Display
         val bx = x + 7; val by = y + 16; val bw = w - 14; val bh = 16
@@ -351,12 +351,12 @@ internal object ModulePaintersV6 {
     // ---- 71. CHRD·3 — Diatonic Scale Harmonizer ----
     private fun drawCvChrd3(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int) {
         val acc = Cart.lane(1)
-        val sc = rp.session.doc.param(m.id, 0).roundToInt().coerceIn(0, 4)
+        val sc = rp.session.doc.param(m.id, 0).roundToInt().coerceIn(0, ParamFormat.WAVE6_SCALES.lastIndex)
         val key = rp.session.doc.param(m.id, 1).roundToInt().coerceIn(0, 11)
         val voic = rp.session.doc.param(m.id, 2).roundToInt().coerceIn(0, 4)
         val spread = rp.session.doc.param(m.id, 3) >= 0.5f
         val notes = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-        val masks = intArrayOf(0xFFF, 0xAB5, 0x5AD, 0x4A9, 0x6AD)
+        val masks = ParamFormat.SCALE_MASKS
 
         // Mini 12-semitone scale visualizer
         val sx = x + 7; val sy = y + 17; val sw = w - 14
@@ -391,7 +391,7 @@ internal object ModulePaintersV6 {
     // ---- 72. MARK·1 — Melodic Gravity / Markov Note Walker ----
     private fun drawSeqMark1(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
         val acc = Cart.lane(5)
-        val sc = rp.session.doc.param(m.id, 3).roundToInt().coerceIn(0, 4)
+        val sc = rp.session.doc.param(m.id, 3).roundToInt().coerceIn(0, ParamFormat.WAVE6_SCALES.lastIndex)
         val key = rp.session.doc.param(m.id, 4).roundToInt().coerceIn(0, 11)
         val curDeg = rp.session.telemetry.auxVal(m.id, 0).roundToInt().coerceIn(0, 15)
         val notes = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")

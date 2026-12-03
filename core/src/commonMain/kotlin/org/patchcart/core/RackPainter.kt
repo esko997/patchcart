@@ -24,7 +24,36 @@ class RackPainter(val session: RackSession) {
         /** Canonical fixed Eurorack 3U faceplate height in Cartridge pixels. */
         const val ROW_HEIGHT_3U = 228
         const val ROW_GAP = 4
+        const val ROW_GAP_TOUCH = 10
         const val MOD_GAP = 3
+        /** Height of the thumb-friendly bottom Touch Action Bar when active. */
+        const val TOUCH_BAR_H = 22
+    }
+
+    internal fun bottomChromeH(): Int = Cart.FOOTER + if (session.showTouchBar()) TOUCH_BAR_H else 0
+
+    /** Computes visible start index for a scrollable modal list, respecting touch/wheel [RackSession.menuScrollOffset]. */
+    private fun menuListStart(total: Int, visible: Int, rowH: Int, focusIdx: Int = session.menuCursor): Int {
+        session.menuLastVisibleRows = visible.coerceAtLeast(1)
+        session.menuLastRowHeight = rowH.coerceAtLeast(12)
+        val maxStart = (total - visible).coerceAtLeast(0)
+        val start = if (session.menuScrollOffset >= 0) {
+            session.menuScrollOffset.coerceIn(0, maxStart)
+        } else {
+            (focusIdx - visible / 2).coerceIn(0, maxStart)
+        }
+        session.menuLastComputedStart = start
+        return start
+    }
+
+    /** Draws a crisp vertical scrollbar track + thumb when a modal list overflows its visible rows. */
+    private fun drawMenuScrollbar(px: Px, x: Int, y: Int, h: Int, total: Int, visible: Int, start: Int) {
+        if (total <= visible || h < 16) return
+        px.rect(x, y, 3, h, Cart.INK)
+        val thumbH = ((visible.toFloat() / total) * h).roundToInt().coerceIn(10, h)
+        val maxStart = (total - visible).coerceAtLeast(1)
+        val thumbY = y + ((start.toFloat() / maxStart) * (h - thumbH)).roundToInt()
+        px.rect(x, thumbY, 3, thumbH, Cart.GOLD)
     }
 
     fun draw(px: Px, displayIndex: Int, nowMs: Long, batteryPct: Int = 84) {
@@ -33,6 +62,7 @@ class RackPainter(val session: RackSession) {
         vp.viewH = px.h
         vp.hits.clear()
         vp.moduleRects.clear()
+        vp.rowTops.clear()
         vp.jackX.clear()
         vp.jackY.clear()
         vp.jackColor.clear()
@@ -63,18 +93,23 @@ class RackPainter(val session: RackSession) {
             vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_CANCEL_BIND), TargetId.KIND_HEADER, cx - 2, by, 42, 15)
         }
 
+        // Draw thumb-friendly bottom Touch Action Bar right above Footer (phone / touch-only UX)
+        if (session.showTouchBar() && session.menuKind == MenuKind.NONE) {
+            drawTouchBar(px, vp)
+        }
+
         // Draw Cartridge modal menu overlay on the active display if open
         if (session.menuKind != MenuKind.NONE && session.activeDisplay == displayIndex) {
             drawMenuOverlay(px, vp)
         }
 
-        // Draw floating thumb-offset value / jack-snap pill above finger on touch drag
+        // Draw floating thumb-offset value / jack-snap / module-drag pill above finger on touch drag
         if (session.touchPillDisplay == displayIndex && session.touchPillText.isNotEmpty() && session.menuKind == MenuKind.NONE) {
             val txt = session.touchPillText
             val pw = px.textWidth(txt) + 10
             val ph = 13
             val px0 = (session.touchPillX - pw / 2).coerceIn(4, (px.w - pw - 4).coerceAtLeast(4))
-            val py0 = session.touchPillY.coerceIn(Cart.HEADER + 2, px.h - Cart.FOOTER - ph - 2)
+            val py0 = session.touchPillY.coerceIn(Cart.HEADER + 2, px.h - bottomChromeH() - ph - 2)
             px.frame(px0, py0, pw, ph, Cart.INK, Cart.GOLD)
             px.text(txt, px0 + 5, py0 + 3, Cart.WHITE)
         }
@@ -121,15 +156,18 @@ class RackPainter(val session: RackSession) {
             rx -= 3
         }
 
+        val compactTouchHeader = session.showTouchBar() && px.w < 480
         hdrChip("?", TargetId.HDR_HELP, session.menuKind == MenuKind.HELP, Cart.GOLD)
-        hdrChip("CONF", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
+        if (!compactTouchHeader) hdrChip("CONF", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
         hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
         hdrChip("MUTE", TargetId.HDR_MUTE, session.masterMuted, Cart.ERROR)
-        hdrChip("DESK", TargetId.HDR_DESK, vp.mode == ViewportMode.DESK, Cart.GOLD)
-        hdrChip("MACR", TargetId.HDR_PERF, vp.mode == ViewportMode.PERFORM, Cart.lane(2))
-        hdrChip("EDIT", TargetId.HDR_EDIT, session.menuKind == MenuKind.MODULE_EDIT, Cart.lane(3))
-        hdrChip("PATCH", TargetId.HDR_PATCH, session.menuKind == MenuKind.PATCHES, Cart.lane(1))
-        hdrChip("+MOD", TargetId.HDR_ADD, session.menuKind == MenuKind.ADD_MODULE, Cart.lane(0))
+        if (!compactTouchHeader) {
+            hdrChip("DESK", TargetId.HDR_DESK, vp.mode == ViewportMode.DESK, Cart.GOLD)
+            hdrChip("MACR", TargetId.HDR_PERF, vp.mode == ViewportMode.PERFORM, Cart.lane(2))
+            hdrChip("EDIT", TargetId.HDR_EDIT, session.menuKind == MenuKind.MODULE_EDIT, Cart.lane(3))
+            hdrChip("PATCH", TargetId.HDR_PATCH, session.menuKind == MenuKind.PATCHES, Cart.lane(1))
+            hdrChip("+MOD", TargetId.HDR_ADD, session.menuKind == MenuKind.ADD_MODULE, Cart.lane(0))
+        }
 
         // Single-display skiff tabs if not dual display
         if (!session.dualDisplayActive && session.doc.cases.size > 1) {
@@ -179,7 +217,7 @@ class RackPainter(val session: RackSession) {
      */
     private fun drawPerformDeck(px: Px, vp: RackViewport, nowMs: Long) {
         val top = Cart.HEADER + 4
-        val areaH = px.h - Cart.HEADER - Cart.FOOTER - 8
+        val areaH = px.h - Cart.HEADER - bottomChromeH() - 8
         val pad = 6
         val innerW = px.w - pad * 2
 
@@ -297,9 +335,39 @@ class RackPainter(val session: RackSession) {
         }
     }
 
+    /** Thumb-friendly bottom Touch Action Bar (shown on touch-only devices without a gamepad, or when forced ON in CONF). */
+    private fun drawTouchBar(px: Px, vp: RackViewport) {
+        val y = px.h - Cart.FOOTER - TOUCH_BAR_H
+        px.frame(0, y, px.w, TOUCH_BAR_H, Cart.DUSK, Cart.SLATE)
+        val items = arrayOf(
+            Triple("+MOD",  TargetId.HDR_ADD,   Cart.lane(0) to (session.menuKind == MenuKind.ADD_MODULE)),
+            Triple("PATCH", TargetId.HDR_PATCH, Cart.lane(1) to (session.menuKind == MenuKind.PATCHES)),
+            Triple("EDIT",  TargetId.HDR_EDIT,  Cart.lane(3) to (session.menuKind == MenuKind.MODULE_EDIT)),
+            Triple("MACR",  TargetId.HDR_PERF,  Cart.lane(2) to (vp.mode == ViewportMode.PERFORM)),
+            Triple("DESK",  TargetId.HDR_DESK,  Cart.GOLD    to (vp.mode == ViewportMode.DESK)),
+            Triple("CONF",  TargetId.HDR_INFO,  Cart.lane(6) to (session.menuKind == MenuKind.INFO)),
+        )
+        val pad = 3
+        val gap = 3
+        val bw = ((px.w - pad * 2 - gap * (items.size - 1)) / items.size).coerceAtLeast(32)
+        val bh = TOUCH_BAR_H - 4
+        for ((i, item) in items.withIndex()) {
+            val (lbl, subIdx, style) = item
+            val (accent, lit) = style
+            val bx = pad + i * (bw + gap)
+            val by = y + 2
+            px.frame(bx, by, bw, bh, if (lit) accent else Cart.DEEP, if (lit) Cart.WHITE else accent)
+            px.textCenter(lbl, bx + bw / 2, by + (bh - 7) / 2, if (lit) Cart.ON_ACCENT else Cart.BONE)
+            vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, subIdx), TargetId.KIND_HEADER, bx, y, bw, TOUCH_BAR_H)
+        }
+    }
+
     private fun drawRackCase(px: Px, vp: RackViewport, case: RackCase, nowMs: Long) {
-        val areaTop = Cart.HEADER + 2
-        val areaH = px.h - Cart.HEADER - Cart.FOOTER - 4
+        val bottomH = bottomChromeH()
+        val rowGap = if (session.showTouchBar()) ROW_GAP_TOUCH else ROW_GAP
+        val topMargin = if (session.showTouchBar()) 6 else 2
+        val areaTop = Cart.HEADER + topMargin
+        val areaH = px.h - Cart.HEADER - bottomH - topMargin - 2
         val rowCount = case.rows.size.coerceAtLeast(1)
 
         // Compute total rack dimensions using STRICT fixed 3U row height!
@@ -312,7 +380,7 @@ class RackPainter(val session: RackSession) {
             }
             if (rw > maxRowW) maxRowW = rw
         }
-        val totalH = rowCount * ROW_HEIGHT_3U + (rowCount - 1) * ROW_GAP
+        val totalH = rowCount * ROW_HEIGHT_3U + (rowCount - 1) * rowGap
         val maxScrollX = (maxRowW + 8 - px.w).coerceAtLeast(0)
         val maxScrollY = (totalH + 4 - areaH).coerceAtLeast(0)
         vp.maxScrollX = maxScrollX
@@ -320,7 +388,7 @@ class RackPainter(val session: RackSession) {
         vp.scrollX = vp.scrollX.coerceIn(0, maxScrollX)
         vp.scrollY = vp.scrollY.coerceIn(0, maxScrollY)
 
-        px.setClip(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER)
+        px.setClip(0, Cart.HEADER, px.w, px.h - Cart.HEADER - bottomH)
 
         val needOffscreenJacks = session.cableVisibility != CableVisibility.HIDE ||
             vp.pendingJackId > 0 ||
@@ -328,14 +396,20 @@ class RackPainter(val session: RackSession) {
 
         for (rIdx in case.rows.indices) {
             val row = case.rows[rIdx]
-            val ry = areaTop + rIdx * (ROW_HEIGHT_3U + ROW_GAP) - vp.scrollY
-            val rowVisible = ry + ROW_HEIGHT_3U >= Cart.HEADER && ry <= px.h - Cart.FOOTER
+            val ry = areaTop + rIdx * (ROW_HEIGHT_3U + rowGap) - vp.scrollY
+            vp.rowTops += (rIdx to ry)
+            val rowVisible = ry + ROW_HEIGHT_3U >= Cart.HEADER && ry <= px.h - bottomH
             if (!rowVisible && !needOffscreenJacks) continue
 
             if (rowVisible) {
-                // Crisp Eurorack aluminum-slate mounting rails behind each 3U row!
+                // Crisp Eurorack aluminum-slate mounting rails behind each 3U row (wider safe touch-pan handle in touch mode!)
                 px.rect(0, ry, px.w, 2, Cart.BAR)
                 px.rect(0, ry + ROW_HEIGHT_3U - 2, px.w, 2, Cart.BAR)
+                if (session.showTouchBar() && rIdx > 0) {
+                    val railY = ry - rowGap + 2
+                    px.rect(0, railY, px.w, rowGap - 4, Cart.DEEP)
+                    for (rx in 12 until px.w step 24) px.rect(rx, railY + (rowGap - 4) / 2, 4, 1, Cart.SLATE)
+                }
             }
 
             var rw = 0
@@ -353,7 +427,7 @@ class RackPainter(val session: RackSession) {
                 4 - vp.scrollX
             }
 
-            for (modId in row.moduleIds) {
+            for ((slotIdx, modId) in row.moduleIds.withIndex()) {
                 val mod = session.doc.moduleById(modId) ?: continue
                 val mw = mod.displayWidthPx()
                 val modVisible = rowVisible && x + mw >= -20 && x <= px.w + 20
@@ -362,7 +436,7 @@ class RackPainter(val session: RackSession) {
                 if (mod.folded) {
                     if (modVisible) {
                         isLayoutOnly = false
-                        drawFoldedModuleSpine(px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
+                        drawFoldedModuleSpine(px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, rIdx, slotIdx, nowMs)
                     } else if (needOffscreenJacks) {
                         isLayoutOnly = true
                         registerFoldedJackTerminals(vp, mod, x, ry, mw, ROW_HEIGHT_3U)
@@ -370,7 +444,7 @@ class RackPainter(val session: RackSession) {
                     }
                 } else if (modVisible) {
                     isLayoutOnly = false
-                    drawModuleShell(px, vp, mod.id, x, ry, baseW, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.CV, nowMs)
+                    drawModuleShell(px, vp, mod.id, x, ry, baseW, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.CV, rIdx, slotIdx, mw, nowMs)
                     ModulePainters.drawBody(this, px, vp, mod, x, ry, baseW, ROW_HEIGHT_3U, nowMs)
                     if (mod.expanded && wingW > 0) {
                         drawCvExpanderWing(px, vp, mod, x + baseW, ry, wingW, ROW_HEIGHT_3U, nowMs)
@@ -388,7 +462,7 @@ class RackPainter(val session: RackSession) {
                         anchorCollapsedCvExpanderCables(px, vp, mod, x + baseW - 2, ry + 26)
                     }
                     isLayoutOnly = false
-                    px.setClip(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER)
+                    px.setClip(0, Cart.HEADER, px.w, px.h - Cart.HEADER - bottomH)
                 }
                 x += mw + MOD_GAP
             }
@@ -397,11 +471,29 @@ class RackPainter(val session: RackSession) {
 
         drawCables(px, vp, nowMs)
 
+        // Glowing gold drop insertion bar + floating module ghost while dragging a module by its title bar!
+        if (session.dragModId > 0 && session.dragDisplay == vp.displayIndex) {
+            val gx = session.dragModDropGuideX
+            val gy = session.dragModDropGuideY
+            px.rect(gx - 1, gy, 3, ROW_HEIGHT_3U, Cart.GOLD)
+            px.rect(gx - 4, gy, 9, 3, Cart.WHITE)
+            px.rect(gx - 4, gy + ROW_HEIGHT_3U - 3, 9, 3, Cart.WHITE)
+            val dm = session.doc.moduleById(session.dragModId)
+            if (dm != null) {
+                val gw = (px.textWidth(dm.label) + 18).coerceAtLeast(52)
+                val ghostX = (session.dragPointerX - gw / 2).coerceIn(2, (px.w - gw - 2).coerceAtLeast(2))
+                val ghostY = (session.dragPointerY - 9).coerceIn(Cart.HEADER + 2, px.h - bottomH - 20)
+                px.frame(ghostX, ghostY, gw, 16, Cart.withAlpha(Cart.INK, 230), Cart.GOLD)
+                px.rect(ghostX + 2, ghostY + 2, 3, 12, dm.kind.accentColor())
+                px.textCenter(dm.label, ghostX + gw / 2 + 2, ghostY + 4, Cart.WHITE)
+            }
+        }
+
         // Subtle horizontal/vertical scrollbars when zoomed in on a wide or multi-row rack
         if (maxScrollX > 0) {
             val barW = ((px.w.toFloat() / (maxRowW + 8)) * (px.w - 16)).roundToInt().coerceAtLeast(24)
             val barX = 8 + ((vp.scrollX.toFloat() / maxScrollX) * (px.w - 16 - barW)).roundToInt()
-            px.rect(barX, px.h - Cart.FOOTER - 3, barW, 2, Cart.FOG)
+            px.rect(barX, px.h - bottomH - 3, barW, 2, Cart.FOG)
         }
         if (maxScrollY > 0) {
             val trackH = areaH - 8
@@ -413,7 +505,8 @@ class RackPainter(val session: RackSession) {
         px.resetClip()
     }
 
-    private fun drawModuleShell(px: Px, vp: RackViewport, modId: Int, x: Int, y: Int, w: Int, h: Int, title: String, accent: Int, isCvStyle: Boolean, nowMs: Long) {
+    private fun drawModuleShell(px: Px, vp: RackViewport, modId: Int, x: Int, y: Int, w: Int, h: Int, title: String, accent: Int, isCvStyle: Boolean, rowIdx: Int, slotIdx: Int, fullSpanW: Int, nowMs: Long) {
+        val isDragged = session.dragModId == modId
         val isModFocused = session.menuKind == MenuKind.NONE &&
             session.activeDisplay == vp.displayIndex &&
             session.focusedModIdForViewport(vp) == modId
@@ -422,7 +515,7 @@ class RackPainter(val session: RackSession) {
         } else 0f
 
         val fill = if (isCvStyle) Cart.BAND else Cart.NIGHT
-        val baseEdge = if (isCvStyle) Cart.FOG else Cart.SLATE
+        val baseEdge = if (isDragged) Cart.GOLD else if (isCvStyle) Cart.FOG else Cart.SLATE
         val edge = if (isModFocused) Cart.mix(Cart.GOLD, Cart.WHITE, flash * 0.85f) else baseEdge
         px.frame(x, y, w, h, fill, edge)
         if (isModFocused) {
@@ -440,8 +533,8 @@ class RackPainter(val session: RackSession) {
                 px.rect(x + w - 3, y + 2, 1, h - 4, innerCol)
             }
         }
-        // Record faceplate rect outside HitMap for touch tap-to-focus (never an invisible D-pad cursor stop!)
-        vp.moduleRects += ModuleRect(modId, x, y, w, h)
+        // Record faceplate rect outside HitMap for touch tap-to-focus & drag-to-reorder!
+        vp.moduleRects += ModuleRect(modId, x, y, fullSpanW, h, rowIdx, slotIdx)
         // Corner mounting screws
         val screwCol = if (isModFocused) Cart.GOLD else Cart.FOG
         px.rect(x + 3, y + 3, 2, 2, screwCol)
@@ -482,8 +575,8 @@ class RackPainter(val session: RackSession) {
         }
     }
 
-    /** Draws a sleek 28px Eurorack spine strip for a folded/collapsed module (tap/A unfolds, right-click edits). */
-    private fun drawFoldedModuleSpine(px: Px, vp: RackViewport, mod: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
+    /** Draws a sleek 28px Eurorack spine strip for a folded/collapsed module (tap/A unfolds, drag moves, right-click edits). */
+    private fun drawFoldedModuleSpine(px: Px, vp: RackViewport, mod: ModuleInstance, x: Int, y: Int, w: Int, h: Int, rowIdx: Int, slotIdx: Int, nowMs: Long) {
         registerFoldedJackTerminals(vp, mod, x, y, w, h)
         val accent = mod.kind.accentColor()
         val isCvStyle = mod.kind.category == ModuleCategory.CV
@@ -533,7 +626,7 @@ class RackPainter(val session: RackSession) {
             px.textCenter("${totalCables}C", x + w / 2, y + h - 38, Cart.FOG)
         }
 
-        vp.moduleRects += ModuleRect(mod.id, x, y, w, h)
+        vp.moduleRects += ModuleRect(mod.id, x, y, w, h, rowIdx, slotIdx)
         if (isFocused(vp, tid)) px.cursor(x + 1, y + 1, w - 2, h - 2, false)
         vp.hits.add(tid, TargetId.KIND_HEADER, x, y, w, h)
     }
@@ -798,21 +891,27 @@ class RackPainter(val session: RackSession) {
                 y += 27
             }
 
-            val visible = ((my + mh - 6 - y) / 16).coerceAtLeast(4)
-            val start = (session.menuCursor - visible / 2).coerceIn(0, (items.size - visible).coerceAtLeast(0))
-            val maxNameChars = ((listW - 58) / CartFont.ADVANCE).coerceAtLeast(8)
+            val rowStep = if (session.showTouchBar()) 18 else 16
+            val rowH = rowStep - 2
+            val listAreaH = (my + mh - 6 - y).coerceAtLeast(rowStep * 3)
+            val visible = (listAreaH / rowStep).coerceAtLeast(3)
+            val start = menuListStart(items.size, visible, rowStep)
+            val hasScroll = items.size > visible
+            val itemW = if (hasScroll) listW - 5 else listW
+            val maxNameChars = ((itemW - 58) / CartFont.ADVANCE).coerceAtLeast(8)
             var ly = y
             for (idx in start until minOf(items.size, start + visible)) {
                 val item = items[idx]
                 val sel = idx == session.menuCursor
-                px.rect(listX, ly, listW, 14, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(listX - 1, ly - 1, listW + 2, 16, Cart.GOLD)
-                px.text(item.first, listX + 5, ly + 3, item.third)
+                px.rect(listX, ly, itemW, rowH, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(listX - 1, ly - 1, itemW + 2, rowH + 2, Cart.GOLD)
+                px.text(item.first, listX + 5, ly + (rowH - 7) / 2, item.third)
                 val descTxt = if (item.second.length > maxNameChars) item.second.take(maxNameChars - 1) + "…" else item.second
-                px.text(descTxt, listX + 52, ly + 3, if (sel) Cart.WHITE else Cart.BONE)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, listX, ly, listW, 14)
-                ly += 16
+                px.text(descTxt, listX + 52, ly + (rowH - 7) / 2, if (sel) Cart.WHITE else Cart.BONE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, listX, ly, itemW, rowH)
+                ly += rowStep
             }
+            drawMenuScrollbar(px, listX + listW - 3, y, visible * rowStep - 2, items.size, visible, start)
 
             // Right-hand live preview + blurb + Blueprint card on wide screens!
             if (splitPane) {
@@ -896,24 +995,29 @@ class RackPainter(val session: RackSession) {
             for (s in 0 until 4) {
                 rows += Triple("SAVE TO SLOT ${s + 1}", Cart.GOLD, -1)
             }
-            val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
-            val start = (session.menuCursor - visible / 2).coerceIn(0, (rows.size - visible).coerceAtLeast(0))
+            val rowStep = if (session.showTouchBar()) 16 else 14
+            val rowH = rowStep - 1
+            val visible = ((my + mh - 6 - y) / rowStep).coerceAtLeast(4)
+            val start = menuListStart(rows.size, visible, rowStep)
+            val listTopY = y
+            val scrollPad = if (rows.size > visible) 6 else 0
             for (idx in start until minOf(rows.size, start + visible)) {
                 val (lbl, col, namedIdx) = rows[idx]
                 val sel = idx == session.menuCursor
-                val rowW = if (namedIdx >= 0) mw - 30 else mw - 12
-                px.rect(mx + 6, y, rowW, 13, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 5, y - 1, rowW + 2, 15, Cart.GOLD)
-                px.text(lbl, mx + 12, y + 3, if (sel) Cart.WHITE else col)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, rowW, 13)
+                val rowW = (if (namedIdx >= 0) mw - 30 else mw - 12) - scrollPad
+                px.rect(mx + 6, y, rowW, rowH, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 5, y - 1, rowW + 2, rowH + 2, Cart.GOLD)
+                px.text(lbl, mx + 12, y + (rowH - 7) / 2, if (sel) Cart.WHITE else col)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, rowW, rowH)
                 if (namedIdx >= 0) {
-                    val dx = mx + mw - 22
-                    px.rect(dx, y, 16, 13, Cart.DEEP)
-                    px.textCenter("×", dx + 8, y + 3, Cart.ERROR)
-                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_NAMED_DEL, namedIdx), TargetId.KIND_BTN, dx, y, 16, 13)
+                    val dx = mx + mw - 22 - scrollPad
+                    px.rect(dx, y, 16, rowH, Cart.DEEP)
+                    px.textCenter("×", dx + 8, y + (rowH - 7) / 2, Cart.ERROR)
+                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_NAMED_DEL, namedIdx), TargetId.KIND_BTN, dx, y, 16, rowH)
                 }
-                y += 14
+                y += rowStep
             }
+            drawMenuScrollbar(px, mx + mw - 8, listTopY, visible * rowStep - 2, rows.size, visible, start)
         } else if (session.menuKind == MenuKind.MODULE_EDIT) {
             val editMod = session.doc.moduleById(session.menuTargetModId)
             if (editMod != null) {
@@ -944,17 +1048,23 @@ class RackPainter(val session: RackSession) {
             for (t in session.moduleEditTuneActions()) {
                 actions += (t.label to Cart.lane(0))
             }
-            val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
-            val start = (session.menuCursor - visible / 2).coerceIn(0, (actions.size - visible).coerceAtLeast(0))
+            val rowStep = if (session.showTouchBar()) 16 else 14
+            val rowH = rowStep - 1
+            val visible = ((my + mh - 6 - y) / rowStep).coerceAtLeast(4)
+            val start = menuListStart(actions.size, visible, rowStep)
+            val listTopY = y
+            val scrollPad = if (actions.size > visible) 6 else 0
             for (idx in start until minOf(actions.size, start + visible)) {
                 val pair = actions[idx]
                 val sel = idx == session.menuCursor
-                px.rect(mx + 10, y, mw - 20, 13, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 9, y - 1, mw - 18, 15, Cart.GOLD)
-                px.text(pair.first, mx + 16, y + 2, if (sel) Cart.WHITE else pair.second)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 13)
-                y += 14
+                val rw = mw - 20 - scrollPad
+                px.rect(mx + 10, y, rw, rowH, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 9, y - 1, rw + 2, rowH + 2, Cart.GOLD)
+                px.text(pair.first, mx + 16, y + (rowH - 7) / 2, if (sel) Cart.WHITE else pair.second)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, rw, rowH)
+                y += rowStep
             }
+            drawMenuScrollbar(px, mx + mw - 8, listTopY, visible * rowStep - 2, actions.size, visible, start)
         } else if (session.menuKind == MenuKind.HELP) {
             val binds = if (session.gamepadConnected) arrayOf(
                 "D-PAD"      to "Snap cursor · HOLD B+DPAD: jump mod",
@@ -975,50 +1085,64 @@ class RackPainter(val session: RackSession) {
                 "HOLD BTN"   to "Long-press mode btn opens value list",
                 "DRAG JACK"  to "Drag jack-to-jack (or tap → tap)",
                 "HOLD JACK"  to "Long-press plugged jack to unplug",
-                "HOLD TITLE" to "Long-press module title to edit/tune",
-                "2F DRAG"    to "Two-finger drag pans anywhere",
+                "DRAG TITLE" to "Drag module title to reorder rows",
+                "HOLD TITLE" to "Long-press title for Edit/Wing/Guide",
+                "MENU SWIPE" to "Swipe up/down lists · ↔ switches cat",
+                "2F DRAG"    to "Two-finger drag or skiff rail pans",
                 "2F PINCH"   to "Pinch steps integer zoom (down to 1×)",
                 "3F HOLD"    to "Hold 3 fingers to peek gestures",
                 "DESK/MACR"  to "16-Ch Mixing Desk (F4) · Macro Deck",
-                "G / GUIDE"  to "Press G or Right-Click mod for Blueprint",
-                "CONF/PATCH" to "Theme/Align/WAV · +Blank/Racks/Presets",
+                "CONF/PATCH" to "Theme/Align/TouchBar · +Blank/Racks",
             )
             for ((k, desc) in binds) {
                 if (y + 11 > my + mh - 4) break
-                px.cap(mx + 8, y, k, if (k.startsWith("A") || k.startsWith("HOLD") || k.startsWith("DRAG")) Cart.lane(0) else if (k.startsWith("L2") || k.startsWith("R3")) Cart.lane(2) else Cart.FOG)
+                px.cap(mx + 8, y, k, if (k.startsWith("A") || k.startsWith("HOLD") || k.startsWith("DRAG") || k.startsWith("MENU")) Cart.lane(0) else if (k.startsWith("L2") || k.startsWith("R3")) Cart.lane(2) else Cart.FOG)
                 px.text(desc, mx + 82, y + 1, Cart.BONE)
                 y += 12
             }
         } else if (session.menuKind == MenuKind.VALUE_PICKER) {
             val curVal = session.doc.param(session.pickerModId, session.pickerParamIdx).roundToInt() - session.pickerValueOffset
-            val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
-            val start = (session.menuCursor - visible / 2).coerceIn(0, (session.pickerOptions.size - visible).coerceAtLeast(0))
+            val rowStep = if (session.showTouchBar()) 16 else 14
+            val rowH = rowStep - 1
+            val visible = ((my + mh - 6 - y) / rowStep).coerceAtLeast(4)
+            val start = menuListStart(session.pickerOptions.size, visible, rowStep)
+            val listTopY = y
+            val scrollPad = if (session.pickerOptions.size > visible) 6 else 0
             for (idx in start until minOf(session.pickerOptions.size, start + visible)) {
                 val opt = session.pickerOptions[idx]
                 val sel = idx == session.menuCursor
                 val isCur = idx == curVal
-                px.rect(mx + 10, y, mw - 20, 13, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 9, y - 1, mw - 18, 15, Cart.GOLD)
+                val rw = mw - 20 - scrollPad
+                px.rect(mx + 10, y, rw, rowH, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 9, y - 1, rw + 2, rowH + 2, Cart.GOLD)
                 val prefix = if (isCur) "● " else "  "
-                px.text("$prefix$opt", mx + 16, y + 3, if (sel) Cart.WHITE else if (isCur) Cart.GOLD else Cart.BONE)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 13)
-                y += 14
+                px.text("$prefix$opt", mx + 16, y + (rowH - 7) / 2, if (sel) Cart.WHITE else if (isCur) Cart.GOLD else Cart.BONE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, rw, rowH)
+                y += rowStep
             }
+            drawMenuScrollbar(px, mx + mw - 8, listTopY, visible * rowStep - 2, session.pickerOptions.size, visible, start)
         } else if (session.menuKind == MenuKind.MODULE_JUMP) {
             val entries = session.allModulesForJump()
-            val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
-            val start = (session.menuCursor - visible / 2).coerceIn(0, (entries.size - visible).coerceAtLeast(0))
+            val rowStep = if (session.showTouchBar()) 16 else 14
+            val rowH = rowStep - 1
+            val visible = ((my + mh - 6 - y) / rowStep).coerceAtLeast(4)
+            val start = menuListStart(entries.size, visible, rowStep)
+            val listTopY = y
+            val scrollPad = if (entries.size > visible) 6 else 0
             for (idx in start until minOf(entries.size, start + visible)) {
                 val (ci, ri, mod) = entries[idx]
                 val sel = idx == session.menuCursor
-                px.rect(mx + 8, y, mw - 16, 13, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 7, y - 1, mw - 14, 15, Cart.GOLD)
-                px.text("S${ci + 1}·R${ri + 1}", mx + 12, y + 3, Cart.FOG)
-                px.text(mod.label, mx + 52, y + 3, mod.kind.accentColor())
-                px.text(mod.kind.fullName, mx + 102, y + 3, if (sel) Cart.WHITE else Cart.BONE)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 8, y, mw - 16, 13)
-                y += 14
+                val rw = mw - 16 - scrollPad
+                px.rect(mx + 8, y, rw, rowH, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 7, y - 1, rw + 2, rowH + 2, Cart.GOLD)
+                val ty = y + (rowH - 7) / 2
+                px.text("S${ci + 1}·R${ri + 1}", mx + 12, ty, Cart.FOG)
+                px.text(mod.label, mx + 52, ty, mod.kind.accentColor())
+                px.text(mod.kind.fullName, mx + 102, ty, if (sel) Cart.WHITE else Cart.BONE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 8, y, rw, rowH)
+                y += rowStep
             }
+            drawMenuScrollbar(px, mx + mw - 7, listTopY, visible * rowStep - 2, entries.size, visible, start)
         } else if (session.menuKind == MenuKind.INFO) {
             val d = session.diagnostics
             val modeStr = if (d.exclusive) "AAUDIO EXCLUSIVE" else "AAUDIO SHARED"
@@ -1030,20 +1154,29 @@ class RackPainter(val session: RackSession) {
             val btns = arrayOf(
                 "THEME: ${Cart.theme.displayName} (TAP TO SWITCH)" to Cart.GOLD,
                 "RACK ALIGN: ${session.rackAlign.label} (LEFT / CENTER / RIGHT)" to Cart.lane(2),
+                "TOUCH BAR: ${session.touchBarMode.label} (AUTO / ON / OFF)" to Cart.lane(5),
                 "HAPTICS / RUMBLE: ${if (session.hapticsEnabled) "ON" else "OFF"}" to Cart.lane(6),
                 "PITCH & CENTER NOTCHES: ${if (session.detentsEnabled) "ON" else "OFF"}" to Cart.lane(0),
                 (if (session.masterMuted) "MASTER MUTE: ON (L3 TO UNMUTE)" else "MASTER MUTE: LIVE (L3 TO SILENCE)") to Cart.ERROR,
                 "UNDO LAST EDIT (L2+X)" to Cart.BONE,
                 "REDO EDIT (L2+Y)" to Cart.lane(1),
             )
-            for ((idx, pair) in btns.withIndex()) {
+            val rowStep = 13
+            val visible = ((my + mh - 24 - y) / rowStep).coerceAtLeast(5)
+            val start = menuListStart(btns.size, visible, rowStep)
+            val listTopY = y
+            val scrollPad = if (btns.size > visible) 6 else 0
+            for (idx in start until minOf(btns.size, start + visible)) {
+                val pair = btns[idx]
                 val sel = idx == session.menuCursor
-                px.rect(mx + 10, y, mw - 20, 12, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 9, y - 1, mw - 18, 14, Cart.GOLD)
+                val rw = mw - 20 - scrollPad
+                px.rect(mx + 10, y, rw, 12, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 9, y - 1, rw + 2, 14, Cart.GOLD)
                 px.text(pair.first, mx + 16, y + 2, if (sel) Cart.WHITE else pair.second)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 12)
-                y += 13
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, rw, 12)
+                y += rowStep
             }
+            drawMenuScrollbar(px, mx + mw - 8, listTopY, visible * rowStep - 1, btns.size, visible, start)
             y += 3
             px.text("WAV TAKES (${d.wavTakes.size}):", mx + 10, y, Cart.ERROR); y += 10
             if (d.wavTakes.isEmpty()) {
@@ -1180,9 +1313,10 @@ class RackPainter(val session: RackSession) {
         px.frame(infoX, bodyY, infoW, bodyH, Cart.INK, Cart.SLATE)
         val rowH = 22
         val visible = ((bodyH - 8) / rowH).coerceAtLeast(3)
-        val start = (activeIdx - visible / 2).coerceIn(0, (callouts.size - visible).coerceAtLeast(0))
-        val maxTitleC = ((infoW - 26) / CartFont.ADVANCE).coerceAtLeast(12)
-        val maxDescC = ((infoW - 14) / CartFont.ADVANCE).coerceAtLeast(14)
+        val start = menuListStart(callouts.size, visible, rowH, focusIdx = activeIdx)
+        val scrollPad = if (callouts.size > visible) 6 else 0
+        val maxTitleC = ((infoW - 26 - scrollPad) / CartFont.ADVANCE).coerceAtLeast(12)
+        val maxDescC = ((infoW - 14 - scrollPad) / CartFont.ADVANCE).coerceAtLeast(14)
 
         var activeRowY = bodyY + 12
         var ry = bodyY + 4
@@ -1190,8 +1324,9 @@ class RackPainter(val session: RackSession) {
             val c = callouts[idx]
             val sel = idx == activeIdx
             if (sel) activeRowY = ry + rowH / 2
-            px.rect(infoX + 3, ry, infoW - 6, rowH - 2, if (sel) Cart.SLATE else Cart.NIGHT)
-            if (sel) px.corners(infoX + 2, ry - 1, infoW - 4, rowH, Cart.GOLD)
+            val rw = infoW - 6 - scrollPad
+            px.rect(infoX + 3, ry, rw, rowH - 2, if (sel) Cart.SLATE else Cart.NIGHT)
+            if (sel) px.corners(infoX + 2, ry - 1, rw + 2, rowH, Cart.GOLD)
             // Number badge
             px.rect(infoX + 5, ry + 2, 14, 9, if (sel) Cart.GOLD else Cart.DEEP)
             px.textCenter("${idx + 1}", infoX + 12, ry + 3, if (sel) Cart.ON_ACCENT else c.color)
@@ -1199,9 +1334,10 @@ class RackPainter(val session: RackSession) {
             px.text(tStr, infoX + 22, ry + 3, if (sel) Cart.WHITE else c.color)
             val dStr = if (c.desc.length > maxDescC) c.desc.take(maxDescC - 1) + "…" else c.desc
             px.text(dStr, infoX + 7, ry + 12, if (sel) Cart.BONE else Cart.FOG)
-            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_ITEM, idx), TargetId.KIND_BTN, infoX + 3, ry, infoW - 6, rowH - 2)
+            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_ITEM, idx), TargetId.KIND_BTN, infoX + 3, ry, rw, rowH - 2)
             ry += rowH
         }
+        drawMenuScrollbar(px, infoX + infoW - 6, bodyY + 4, visible * rowH - 2, callouts.size, visible, start)
 
         // Draw numbered callout pins directly on the faceplate + bright GOLD orthogonal leader line for active item!
         if (showArt) {

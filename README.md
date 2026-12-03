@@ -33,7 +33,9 @@ All **100 modules**, presets, and UI controls are **100% original and brand-clea
   - **Cable Spotlight** dims unrelated patch cords when focusing a module, and **Live Jack Voltage Probe** reads exact live voltage (`[+3.8V]`, `[+10.0V HI]`) right in the footer.
   - **Zero-Latency `BUS·6` Inter-Display Rails:** 4 selectable banks (`A`–`D` = 24 summing rails) bridging multi-row skiffs and dual-screen handheld displays with zero extra latency.
   - **Performance Macro Switchboard (`MACR` / `F2`):** 8 live switchboard pads + 6 auto-relabeling **invertible** macro knobs (`INV`) + clickless ~3 ms Master Mute (`L3` / `M`).
-  - **Config & Rack Justification (`CONF`):** Set persisted default rack justification (`CENTER`, `LEFT`, or `RIGHT`), audio engine stats, theme (`CARTRIDGE`, `DARK`, `LIGHT`), and UI chrome scale.
+  - **Config, Rack Justification & Touch-First Mode (`CONF`):** Set persisted default rack justification (`CENTER`, `LEFT`, or `RIGHT`), a thumb-friendly bottom **Touch Action Bar** (`AUTO` on touch-only phones/tablets, auto-hiding when a gamepad connects, or `ON`/`OFF`), tap-vs-swipe menu scrolling + category swiping, invisible forgiving touch hitboxes, and safe skiff-rail panning.
+  - **Drag-to-Reorder Modules:** Drag any module by its title bar on PC or touchscreen to reorder within a row or drop across 3U rows with a glowing gold insertion guide and full Undo/Redo.
+  - **16 Musical Scales:** Full scale library (`Chromatic`, `Major`, `Natural Minor`, `Minor/Major Pentatonic`, `Dorian`, `Phrygian`, `Lydian`, `Mixolydian`, `Harmonic/Melodic Minor`, `Blues`, `Whole Tone`, `Hirajoshi`, `In Sen`, `Diminished`) across `QNT·2`, `CART·4`, `TURG·1`, `CHRD·3`, and `MARK·1`.
   - **Magnetic Concert-Pitch Detents & Auto-Tune:** Gentle haptic/rumble notches at `C4 (261.6 Hz)`, `A4 (440 Hz)`, and bipolar centers, plus one-tap concert auto-tuning in `EDIT`.
   - **Unlimited Named User Patches** + 4 quick slots + full Undo/Redo.
 

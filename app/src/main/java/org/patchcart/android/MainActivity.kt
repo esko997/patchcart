@@ -94,6 +94,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         dsp.setRecordingDir(recDir.absolutePath)
 
         session = RackSession(dsp, AndroidPatchStorage(this))
+        session.isTouchDevice = true
         session.onMicRequested = { wantLive ->
             if (!wantLive) {
                 dsp.setMicEnabled(false)

@@ -17,16 +17,27 @@ inline float rand01(uint32_t& s) noexcept {
     return static_cast<float>((nextU32(s) >> 8) & 0xFFFFFFu) * (1.0f / 16777216.0f);
 }
 
-// Quantize a semitone offset to one of 5 musical scales (0=CHROM, 1=MAJOR, 2=MINOR, 3=PENT, 4=DORIAN)
+// Quantize a semitone offset to one of 16 musical scales (0..4 match legacy indices!)
 inline int quantizeSemi(int semi, int scaleIdx, int rootKey = 0) noexcept {
-    static constexpr uint16_t MASKS[5] = {
-        0x0FFFu, // Chromatic
-        0x0AB5u, // Major: 0,2,4,5,7,9,11
-        0x05ADu, // Natural Minor: 0,2,3,5,7,8,10
-        0x04A9u, // Minor Pentatonic: 0,3,5,7,10
-        0x06ADu, // Dorian: 0,2,3,5,7,9,10
+    static constexpr uint16_t MASKS[16] = {
+        0x0FFFu, // 0  Chromatic
+        0x0AB5u, // 1  Major
+        0x05ADu, // 2  Natural Minor
+        0x04A9u, // 3  Minor Pentatonic
+        0x06ADu, // 4  Dorian
+        0x0295u, // 5  Major Pentatonic
+        0x05ABu, // 6  Phrygian
+        0x0AD5u, // 7  Lydian
+        0x06B5u, // 8  Mixolydian
+        0x09ADu, // 9  Harmonic Minor
+        0x0AADu, // 10 Melodic Minor
+        0x04E9u, // 11 Blues
+        0x0555u, // 12 Whole Tone
+        0x018Du, // 13 Hirajoshi
+        0x04A3u, // 14 In Sen
+        0x0B6Du, // 15 Diminished
     };
-    const uint16_t mask = MASKS[std::clamp(scaleIdx, 0, 4)];
+    const uint16_t mask = MASKS[std::clamp(scaleIdx, 0, 15)];
     const int rel = semi - rootKey;
     const int oct = (rel >= 0) ? (rel / 12) : ((rel - 11) / 12);
     const int note = rel - oct * 12;
@@ -44,17 +55,28 @@ inline int quantizeSemi(int semi, int scaleIdx, int rootKey = 0) noexcept {
     return oct * 12 + best + rootKey;
 }
 
-// Scale degree -> semitone offset for harmonizer / Markov walker
+// Scale degree -> semitone offset for harmonizer / Markov walker (16 musical scales)
 inline int degreeToSemi(int degree, int scaleIdx) noexcept {
-    static constexpr int LEN[5] = { 12, 7, 7, 5, 7 };
-    static constexpr int NOTES[5][12] = {
-        { 0,1,2,3,4,5,6,7,8,9,10,11 },
-        { 0,2,4,5,7,9,11, 0,0,0,0,0 },
-        { 0,2,3,5,7,8,10, 0,0,0,0,0 },
-        { 0,3,5,7,10, 0,0,0,0,0,0,0 },
-        { 0,2,3,5,7,9,10, 0,0,0,0,0 },
+    static constexpr int LEN[16] = { 12, 7, 7, 5, 7, 5, 7, 7, 7, 7, 7, 6, 6, 5, 5, 8 };
+    static constexpr int NOTES[16][12] = {
+        { 0,1,2,3,4,5,6,7,8,9,10,11 }, // 0  Chromatic
+        { 0,2,4,5,7,9,11, 0,0,0,0,0 }, // 1  Major
+        { 0,2,3,5,7,8,10, 0,0,0,0,0 }, // 2  Natural Minor
+        { 0,3,5,7,10, 0,0,0,0,0,0,0 }, // 3  Minor Pentatonic
+        { 0,2,3,5,7,9,10, 0,0,0,0,0 }, // 4  Dorian
+        { 0,2,4,7,9,  0,0,0,0,0,0,0 }, // 5  Major Pentatonic
+        { 0,1,3,5,7,8,10, 0,0,0,0,0 }, // 6  Phrygian
+        { 0,2,4,6,7,9,11, 0,0,0,0,0 }, // 7  Lydian
+        { 0,2,4,5,7,9,10, 0,0,0,0,0 }, // 8  Mixolydian
+        { 0,2,3,5,7,8,11, 0,0,0,0,0 }, // 9  Harmonic Minor
+        { 0,2,3,5,7,9,11, 0,0,0,0,0 }, // 10 Melodic Minor
+        { 0,3,5,6,7,10, 0,0,0,0,0,0 }, // 11 Blues
+        { 0,2,4,6,8,10, 0,0,0,0,0,0 }, // 12 Whole Tone
+        { 0,2,3,7,8,  0,0,0,0,0,0,0 }, // 13 Hirajoshi
+        { 0,1,5,7,10, 0,0,0,0,0,0,0 }, // 14 In Sen
+        { 0,2,3,5,6,8,9,11, 0,0,0,0 }, // 15 Diminished
     };
-    const int sc = std::clamp(scaleIdx, 0, 4);
+    const int sc = std::clamp(scaleIdx, 0, 15);
     const int len = LEN[sc];
     const int oct = (degree >= 0) ? (degree / len) : ((degree - len + 1) / len);
     const int idx = degree - oct * len;
@@ -268,7 +290,7 @@ void SeqCart4::process(const ProcessContext& ctx) noexcept {
     const int n = ctx.blockSize;
     const float sr = ctx.sampleRate;
     const int mode = std::clamp(static_cast<int>(std::lround(getParam(16))), 0, 3);
-    const int scale = std::clamp(static_cast<int>(std::lround(getParam(17))), 0, 4);
+    const int scale = std::clamp(static_cast<int>(std::lround(getParam(17))), 0, 15);
     const float glide = std::clamp(getParam(18), 0.0f, 1.0f);
     const float slew = (glide < 0.01f) ? 1.0f : (1.0f - std::exp(-1.0f / ((0.002f + glide * glide * 0.14f) * sr)));
     const int gateSamps = std::max(1, static_cast<int>(0.025f * sr));
@@ -355,7 +377,7 @@ void SeqTuring1::process(const ProcessContext& ctx) noexcept {
     const float lockBase = std::clamp(getParam(0), 0.0f, 1.0f);
     const int lenBase = std::clamp(static_cast<int>(std::lround(getParam(1))), 0, 6);
     const float octRange = 0.5f + std::clamp(getParam(2), 0.0f, 1.0f) * 3.0f;
-    const int scale = std::clamp(static_cast<int>(std::lround(getParam(3))), 0, 4);
+    const int scale = std::clamp(static_cast<int>(std::lround(getParam(3))), 0, 15);
     const float dens = std::clamp(getParam(4), 0.0f, 1.0f);
     const int gateSamps = std::max(1, static_cast<int>(0.028f * sr));
     const int plsSamps  = std::max(1, static_cast<int>(0.008f * sr));
@@ -576,7 +598,7 @@ void CvChrd3::process(const ProcessContext& ctx) noexcept {
     static constexpr int H1[5] = { 2, 4, 2, 3, 4 }; // 3rd, 5th, 3rd, 4th, 5th
     static constexpr int H2[5] = { 4, 9, 6, 4, 7 }; // 5th, 10th, 7th, 5th, Oct
     const int n = ctx.blockSize;
-    const int scale = std::clamp(static_cast<int>(std::lround(getParam(0))), 0, 4);
+    const int scale = std::clamp(static_cast<int>(std::lround(getParam(0))), 0, 15);
     const int baseKey = std::clamp(static_cast<int>(std::lround(getParam(1))), 0, 11);
     const int baseVoic = std::clamp(static_cast<int>(std::lround(getParam(2))), 0, 4);
     const int spreadOct = (getParam(3) >= 0.5f) ? 12 : 0;
@@ -634,7 +656,7 @@ void SeqMarkov1::process(const ProcessContext& ctx) noexcept {
     const float grvBase = std::clamp(getParam(0), 0.0f, 1.0f);
     const float leapBase = std::clamp(getParam(1), 0.0f, 1.0f);
     const float dens = std::clamp(getParam(2), 0.0f, 1.0f);
-    const int scale = std::clamp(static_cast<int>(std::lround(getParam(3))), 0, 4);
+    const int scale = std::clamp(static_cast<int>(std::lround(getParam(3))), 0, 15);
     const int key = std::clamp(static_cast<int>(std::lround(getParam(4))), 0, 11);
     const int maxDeg = 5 + static_cast<int>(std::lround(std::clamp(getParam(5), 0.0f, 1.0f) * 14.0f));
     const int gateSamps = std::max(1, static_cast<int>(0.030f * sr));

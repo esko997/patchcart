@@ -676,14 +676,25 @@ void DoepferA156::reset(float /*sampleRate*/) noexcept {
 }
 
 float DoepferA156::quantizeVolt(float v, int scaleIdx, int rootSemi, float octShift) const noexcept {
-    static constexpr uint16_t MASKS[5] = {
-        0b111111111111, // 0 Chromatic
-        0b101010110101, // 1 Major (0,2,4,5,7,9,11)
-        0b010110101101, // 2 Natural Minor (0,2,3,5,7,8,10)
-        0b010010101001, // 3 Minor Pentatonic (0,3,5,7,10)
-        0b011010101101, // 4 Dorian (0,2,3,5,7,9,10)
+    static constexpr uint16_t MASKS[16] = {
+        0x0FFFu, // 0  Chromatic (0..11)
+        0x0AB5u, // 1  Major (0,2,4,5,7,9,11)
+        0x05ADu, // 2  Natural Minor (0,2,3,5,7,8,10)
+        0x04A9u, // 3  Minor Pentatonic (0,3,5,7,10)
+        0x06ADu, // 4  Dorian (0,2,3,5,7,9,10)
+        0x0295u, // 5  Major Pentatonic (0,2,4,7,9)
+        0x05ABu, // 6  Phrygian (0,1,3,5,7,8,10)
+        0x0AD5u, // 7  Lydian (0,2,4,6,7,9,11)
+        0x06B5u, // 8  Mixolydian (0,2,4,5,7,9,10)
+        0x09ADu, // 9  Harmonic Minor (0,2,3,5,7,8,11)
+        0x0AADu, // 10 Melodic Minor (0,2,3,5,7,9,11)
+        0x04E9u, // 11 Blues (0,3,5,6,7,10)
+        0x0555u, // 12 Whole Tone (0,2,4,6,8,10)
+        0x018Du, // 13 Hirajoshi (0,2,3,7,8)
+        0x04A3u, // 14 In Sen (0,1,5,7,10)
+        0x0B6Du, // 15 Diminished / Octatonic (0,2,3,5,6,8,9,11)
     };
-    const uint16_t mask = MASKS[std::clamp(scaleIdx, 0, 4)];
+    const uint16_t mask = MASKS[std::clamp(scaleIdx, 0, 15)];
     const float totalSemi = v * 12.0f - static_cast<float>(rootSemi);
     int base = static_cast<int>(std::lround(totalSemi));
     int best = base;
@@ -699,7 +710,7 @@ float DoepferA156::quantizeVolt(float v, int scaleIdx, int rootSemi, float octSh
 }
 
 void DoepferA156::process(const ProcessContext& ctx) noexcept {
-    const int scale = std::clamp(static_cast<int>(std::lround(getParam(0))), 0, 4);
+    const int scale = std::clamp(static_cast<int>(std::lround(getParam(0))), 0, 15);
     const int root  = std::clamp(static_cast<int>(std::lround(getParam(1))), 0, 11);
     const float oct = std::round((getParam(2) - 0.5f) * 4.0f);
 

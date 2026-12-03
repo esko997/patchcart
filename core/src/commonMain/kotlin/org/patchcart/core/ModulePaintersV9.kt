@@ -129,7 +129,7 @@ internal object ModulePaintersV9 {
 
     // ---- 97. TOOL·6 — 6-in-1 Analog Utility Toolbox ----
     private fun drawCvTool6(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
-        px.textCenter("INV · MIX · EDG · OR · SLW", x + w / 2, y + 17, Cart.FOG)
+        px.textCenter("INV·MIX·EDG·OR·SLW", x + w / 2, y + 17, Cart.FOG)
 
         // 4 Dials across 4 cols
         val xs4 = col4(x, w)

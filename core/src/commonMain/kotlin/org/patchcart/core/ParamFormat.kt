@@ -124,7 +124,7 @@ object ParamFormat {
             }
             ModuleKind.A151_SWITCH -> "STEPS ${v.roundToInt().coerceIn(0, 2) + 2}"
             ModuleKind.A156_QUANT -> when (paramIdx) {
-                0 -> "SCALE ${arrayOf("CHROM", "MAJOR", "MINOR", "PENT", "DORIAN")[v.roundToInt().coerceIn(0, 4)]}"
+                0 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, WAVE6_SCALES.lastIndex)]}"
                 1 -> "ROOT ${NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]}"
                 2 -> "OCT ${signedInt(((v - 0.5f) * 4f).roundToInt())}"
                 else -> pct
@@ -476,7 +476,7 @@ object ParamFormat {
             ModuleKind.SEQ_CART4 -> when (paramIdx) {
                 in 0..15 -> "C${paramIdx + 1} ${noteName(v.roundToInt())}"
                 16 -> "MODE ${arrayOf("WRAP", "SNAKE", "PING", "RND")[v.roundToInt().coerceIn(0, 3)]}"
-                17 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, 4)]}"
+                17 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, WAVE6_SCALES.lastIndex)]}"
                 18 -> "GLIDE $pct"
                 else -> pct
             }
@@ -488,7 +488,7 @@ object ParamFormat {
                 }
                 1 -> "LEN ${TURG_LENS[v.roundToInt().coerceIn(0, 6)]}"
                 2 -> "RNG ${((0.5f + v * 3f) * 10f).roundToInt() / 10.0} OCT"
-                3 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, 4)]}"
+                3 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, WAVE6_SCALES.lastIndex)]}"
                 4 -> "DENS $pct"
                 else -> pct
             }
@@ -508,7 +508,7 @@ object ParamFormat {
                 else -> pct
             }
             ModuleKind.CV_CHRD3 -> when (paramIdx) {
-                0 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, 4)]}"
+                0 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, WAVE6_SCALES.lastIndex)]}"
                 1 -> "KEY ${NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]}"
                 2 -> "VOIC ${CHRD3_VOICINGS[v.roundToInt().coerceIn(0, 4)]}"
                 3 -> if (v >= 0.5f) "SPREAD +OCT" else "SPREAD NORM"
@@ -518,7 +518,7 @@ object ParamFormat {
                 0 -> "GRAV $pct"
                 1 -> "LEAP $pct"
                 2 -> "DENS $pct"
-                3 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, 4)]}"
+                3 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, WAVE6_SCALES.lastIndex)]}"
                 4 -> "KEY ${NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]}"
                 5 -> "RNG ${((1f + v * 2f) * 10f).roundToInt() / 10.0} OCT"
                 else -> pct
@@ -766,7 +766,21 @@ object ParamFormat {
         }
     }
 
-    val WAVE6_SCALES = arrayOf("CHROM", "MAJOR", "MINOR", "PENT", "DORIAN")
+    val WAVE6_SCALES = arrayOf(
+        "CHROM", "MAJOR", "MINOR", "P.MIN", "DORIAN",
+        "P.MAJ", "PHRYG", "LYDIAN", "MIXOL", "H.MIN",
+        "M.MIN", "BLUES", "WHOLE", "HIRAJ", "INSEN", "DIMIN",
+    )
+    val SCALE_FULL_NAMES = listOf(
+        "CHROMATIC", "MAJOR (IONIAN)", "NATURAL MINOR", "MINOR PENTATONIC", "DORIAN",
+        "MAJOR PENTATONIC", "PHRYGIAN", "LYDIAN", "MIXOLYDIAN", "HARMONIC MINOR",
+        "MELODIC MINOR", "BLUES", "WHOLE TONE", "HIRAJOSHI", "IN SEN", "DIMINISHED",
+    )
+    val SCALE_MASKS = intArrayOf(
+        0x0FFF, 0x0AB5, 0x05AD, 0x04A9, 0x06AD,
+        0x0295, 0x05AB, 0x0AD5, 0x06B5, 0x09AD,
+        0x0AAD, 0x04E9, 0x0555, 0x018D, 0x04A3, 0x0B6D,
+    )
     val TURG_LENS = arrayOf(2, 4, 5, 7, 8, 12, 16)
     val POLY6_RATIOS = arrayOf("/8", "/6", "/5", "/4", "/3", "/2", "1×", "×2", "×3", "×4", "×5", "×6", "×8")
     val POLY6_MODS = arrayOf("NONE", "ROTATE", "HALF-T", "P-MUTE", "HUMAN")

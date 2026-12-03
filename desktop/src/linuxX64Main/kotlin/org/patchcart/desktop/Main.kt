@@ -277,7 +277,7 @@ private class PatchCartDesktopApp(
                         } else {
                             leftDown = true
                             mouseDownPhysX = mx; mouseDownPhysY = lyPhys
-                            session.onTouchDown(d, lx, ly, mx, lyPhys, now)
+                            session.onTouchDown(d, lx, ly, mx, lyPhys, now, isTouch = false)
                         }
                     }
                     SDL_BUTTON_RIGHT -> {

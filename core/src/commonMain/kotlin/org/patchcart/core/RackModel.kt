@@ -466,6 +466,48 @@ data class PatchDocument(
         return null
     }
 
+    /**
+     * Moves [modId] to an exact `(targetCaseIdx, targetRowIdx, insertBeforeIdx)` slot (intra-row or cross-row),
+     * used by title-bar drag-to-reorder on both PC and touchscreen. Returns true only if the position changed.
+     */
+    fun moveModuleToSlot(modId: Int, targetCaseIdx: Int, targetRowIdx: Int, insertBeforeIdx: Int): Boolean {
+        var srcCaseIdx = -1
+        var srcRowIdx = -1
+        var srcIdx = -1
+        for (ci in cases.indices) {
+            val c = cases[ci]
+            for (ri in c.rows.indices) {
+                val idx = c.rows[ri].moduleIds.indexOf(modId)
+                if (idx >= 0) {
+                    srcCaseIdx = ci; srcRowIdx = ri; srcIdx = idx
+                    break
+                }
+            }
+            if (srcCaseIdx >= 0) break
+        }
+        if (srcCaseIdx < 0) return false
+        val dstCase = cases.getOrNull(targetCaseIdx) ?: return false
+        val clampedRow = targetRowIdx.coerceIn(0, dstCase.rows.size)
+        val sameRow = srcCaseIdx == targetCaseIdx && srcRowIdx == clampedRow
+        val adjIdx = if (sameRow && srcIdx < insertBeforeIdx) insertBeforeIdx - 1 else insertBeforeIdx
+        if (sameRow && adjIdx == srcIdx) return false
+
+        val srcRow = cases[srcCaseIdx].rows[srcRowIdx]
+        srcRow.moduleIds.removeAt(srcIdx)
+        while (dstCase.rows.size <= clampedRow) dstCase.rows += RackRow()
+        val dstRow = dstCase.rows[clampedRow]
+        dstRow.moduleIds.add(adjIdx.coerceIn(0, dstRow.moduleIds.size), modId)
+
+        // Clean up trailing empty rows beyond the destination row
+        val srcCase = cases[srcCaseIdx]
+        while (srcCase.rows.size > 1 && srcCase.rows.last().moduleIds.isEmpty() &&
+            !(srcCaseIdx == targetCaseIdx && srcCase.rows.lastIndex == clampedRow)
+        ) {
+            srcCase.rows.removeAt(srcCase.rows.lastIndex)
+        }
+        return true
+    }
+
     /** Moves [modId] to the next RackCase / Skiff (creating SKIFF 2 if only one exists). Returns destination name. */
     fun moveModuleToNextSkiff(modId: Int): Pair<Int, String>? {
         for (ci in cases.indices) {

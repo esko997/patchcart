@@ -33,20 +33,22 @@ object CvExpanderRegistry {
     /** Curated list of continuous un-CV'd dials for [kind], or empty if [kind] needs no CV expander. */
     fun slotsFor(kind: ModuleKind): List<CvExpanderSlot> = when (kind) {
         // Core Synth & FX
-        ModuleKind.VCO_COMPLEX -> listOf(s(1, "FINE", 0))
-        ModuleKind.VCF_SVF     -> listOf(s(4, "DRV", 1))
+        ModuleKind.VCO_COMPLEX -> listOf(s(1, "FINE", 0), s(4, "FM·A", 0))
+        ModuleKind.VCF_SVF     -> listOf(s(1, "RES", 1), s(2, "ENV", 2), s(4, "DRV", 1))
         ModuleKind.ENV_FUNC    -> listOf(s(0, "RISE", 2), s(1, "FALL", 2), s(3, "CRV", 4))
         ModuleKind.LFO_NOISE   -> listOf(s(1, "LVL", 4))
         ModuleKind.SEQ_8       -> listOf(s(0, "BPM", 3))
+        ModuleKind.OUT_MASTER  -> listOf(s(0, "LVL", 6))
         ModuleKind.VCA_MIX     -> listOf(s(0, "LV1", 4), s(1, "LV2", 4), s(2, "AX3", 4), s(3, "AX4", 4))
-        ModuleKind.DLY_BBD     -> listOf(s(2, "MIX", 5), s(3, "TONE", 5), s(4, "SPRD", 5))
+        ModuleKind.DLY_BBD     -> listOf(s(1, "FDBK", 5), s(2, "MIX", 5), s(3, "TONE", 5), s(4, "SPRD", 5))
         ModuleKind.VCO_TZFM    -> listOf(s(3, "FINE", 0))
-        ModuleKind.VCF_LADDER  -> listOf(s(4, "DRV", 1))
+        ModuleKind.VCF_LADDER  -> listOf(s(2, "ENV", 2), s(4, "DRV", 1))
         ModuleKind.ENV_ADSR    -> listOf(s(0, "ATK", 2), s(1, "DEC", 2), s(2, "SUS", 6), s(3, "REL", 2))
         ModuleKind.FOLD_RING   -> listOf(s(1, "SYM", 7), s(2, "RING", 7))
         ModuleKind.REV_SPRING  -> listOf(s(0, "DEC", 5), s(1, "DAMP", 5))
         ModuleKind.CLK_LOGIC   -> listOf(s(0, "BPM", 3), s(1, "PROB", 3))
         ModuleKind.UTIL_ATTEN  -> listOf(s(0, "ATN1", 4), s(1, "OFF1", 4), s(2, "ATN2", 4), s(3, "OFF2", 4))
+        ModuleKind.A156_QUANT  -> listOf(s(2, "OCT", 1))
         ModuleKind.A170_SLEW   -> listOf(s(0, "SLW", 4), s(1, "RISE", 2), s(2, "FALL", 2))
 
         // Wave 2
@@ -63,18 +65,18 @@ object CvExpanderRegistry {
 
         // Wave 3
         ModuleKind.MIX_4       -> listOf(s(0, "LV1", 6), s(1, "LV2", 6), s(2, "LV3", 6), s(3, "LV4", 6))
-        ModuleKind.EUCL_4      -> listOf(s(0, "BPM", 3), s(2, "FIL1", 3), s(4, "FIL2", 3), s(6, "FIL3", 3), s(8, "FIL4", 3))
-        ModuleKind.NOIS_SH     -> listOf(s(0, "RATE", 4), s(1, "TONE", 4))
+        ModuleKind.EUCL_4      -> listOf(s(0, "BPM", 3), s(2, "FIL1", 3), s(3, "ROT", 3), s(4, "FIL2", 3), s(6, "FIL3", 3), s(8, "FIL4", 3))
+        ModuleKind.NOIS_SH     -> listOf(s(0, "RATE", 4), s(1, "TONE", 4), s(2, "SLEW", 4))
         ModuleKind.BOOL_4      -> listOf(s(0, "THR", 4))
         ModuleKind.FFB_4       -> listOf(s(0, "B1", 1), s(1, "B2", 1), s(2, "B3", 1), s(3, "B4", 1), s(4, "Q", 6))
-        ModuleKind.VCF_JUNE    -> listOf(s(1, "RES", 1), s(3, "HPF", 1), s(5, "CHOR", 5))
+        ModuleKind.VCF_JUNE    -> listOf(s(1, "RES", 1), s(2, "CVAM", 2), s(3, "HPF", 1), s(5, "CHOR", 5))
         ModuleKind.VCF_SK20    -> listOf(s(1, "HRES", 7), s(3, "LRES", 7), s(4, "DRV", 7))
-        ModuleKind.PLL_SYNC    -> listOf(s(0, "MULT", 0), s(2, "LPF", 4))
+        ModuleKind.PLL_SYNC    -> listOf(s(0, "LAG", 6), s(1, "MULT", 0), s(2, "RNG", 4))
         ModuleKind.PHS_VC      -> listOf(s(1, "FDBK", 5), s(2, "MIX", 5), s(4, "RATE", 4), s(5, "DPTH", 5))
 
         // Wave 4
         ModuleKind.JOY_AXIS    -> listOf(s(4, "SPD", 4))
-        ModuleKind.ALIS_OSC    -> listOf(s(3, "SUB", 0))
+        ModuleKind.ALIS_OSC    -> listOf(s(2, "BITS", 7), s(3, "SUB", 0))
         ModuleKind.WOBL_LFO    -> listOf(s(2, "DAMP", 4))
         ModuleKind.SLOP_2      -> listOf(s(2, "CRV1", 2), s(5, "CRV2", 2))
         ModuleKind.MTX_3       -> listOf(
@@ -99,8 +101,8 @@ object CvExpanderRegistry {
         ModuleKind.DRM_MTL78   -> listOf(s(0, "HTON", 7), s(2, "TTON", 7), s(3, "GSPD", 3), s(4, "GLEN", 3), s(5, "LVL", 7))
         ModuleKind.DRM_MINIP   -> listOf(s(0, "BDTN", 3), s(1, "SDTN", 3), s(2, "QJTN", 3), s(3, "CYDC", 3), s(4, "AGE", 7), s(5, "LVL", 3))
         ModuleKind.DRM_ZAP     -> listOf(s(3, "SNAP", 2), s(4, "NOIS", 2))
-        ModuleKind.DRM_CLNG    -> listOf(s(1, "DEC", 7), s(4, "GRIT", 7), s(5, "RING", 7))
-        ModuleKind.DRM_BONG    -> listOf(s(2, "VACT", 0), s(3, "FM", 0), s(4, "WOOD", 0), s(5, "DEC", 2))
+        ModuleKind.DRM_CLNG    -> listOf(s(3, "DEC", 7), s(4, "GRIT", 7), s(5, "SNAP", 7))
+        ModuleKind.DRM_BONG    -> listOf(s(1, "LO.D", 2), s(2, "VACT", 0), s(3, "FM", 0), s(4, "WOOD", 0), s(5, "DEC", 2))
 
         // Wave 6 Sequencers & Mod
         ModuleKind.SEQ_DUAL8   -> listOf(s(0, "BPM", 3))

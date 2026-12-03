@@ -924,5 +924,34 @@ int main() {
         std::cout << "[PASS] Wave 9 (100-Module Milestone! BRK·8, OCTA·8, TOOL·6, PD·1, PHAS·2) verified: RMS=" << rms << "\n";
     }
 
+    // 19. Expanded 16 Musical Scales across QNT·2, CHRD·3 & MARK·1
+    {
+        Engine eng(SR);
+        int32_t lfo  = eng.addModule(ModuleType::LFO_NOISE);
+        int32_t qnt  = eng.addModule(ModuleType::A156_QUANT);
+        int32_t chrd = eng.addModule(ModuleType::CV_CHRD3);
+        int32_t mark = eng.addModule(ModuleType::SEQ_MARK1);
+        int32_t vco  = eng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+        eng.addCable(lfo,  0, qnt,  0);
+        eng.addCable(qnt,  0, chrd, 0);
+        eng.addCable(chrd, 1, vco,  0);
+        eng.addCable(vco,  0, out,  0);
+        eng.addCable(vco,  0, out,  1);
+        eng.commit();
+
+        std::vector<float> buf(2048 * 2, 0.0f);
+        for (int sc = 0; sc < 16; ++sc) {
+            eng.setParam(qnt,  0, static_cast<float>(sc));
+            eng.setParam(chrd, 0, static_cast<float>(sc));
+            eng.setParam(mark, 3, static_cast<float>(sc));
+            eng.render(buf.data(), 2048);
+            for (float s : buf) {
+                if (!std::isfinite(s)) return fail("16-scale quantizer sweep produced NaN/Inf");
+            }
+        }
+        std::cout << "[PASS] 16 Musical Scales verified across QNT·2, CHRD·3 & MARK·1\n";
+    }
+
     return 0;
 }

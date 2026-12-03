@@ -17,7 +17,7 @@ internal fun RackPainter.drawDeskView(px: Px, vp: RackViewport, nowMs: Long) {
     desk.ensureSize()
 
     val top = Cart.HEADER + 3
-    val areaH = (px.h - Cart.HEADER - Cart.FOOTER - 6).coerceAtLeast(160)
+    val areaH = (px.h - Cart.HEADER - bottomChromeH() - 6).coerceAtLeast(160)
     val masterW = if (px.w < 440) 74 else 86
     val masterX = px.w - masterW - 4
     val leftX = 4
