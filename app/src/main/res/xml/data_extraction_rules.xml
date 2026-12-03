@@ -1,16 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+ explicit backup rules: back up ONLY user patches & prefs, exclude WAV recordings & temp share cache -->
+<!-- Android 12+ explicit backup allowlist: back up ONLY user patches & prefs (everything else, including WAV recordings, is excluded) -->
 <data-extraction-rules>
     <cloud-backup>
         <include domain="file" path="patches/" />
         <include domain="file" path="prefs/" />
-        <exclude domain="file" path="recordings/" />
-        <exclude domain="cache" path="." />
     </cloud-backup>
     <device-transfer>
         <include domain="file" path="patches/" />
         <include domain="file" path="prefs/" />
-        <exclude domain="file" path="recordings/" />
-        <exclude domain="cache" path="." />
     </device-transfer>
 </data-extraction-rules>
