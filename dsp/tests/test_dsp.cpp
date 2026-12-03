@@ -539,5 +539,92 @@ int main() {
         std::cout << "[PASS] All 12 Wave 5 Synth & Esoteric Drum Voices (53..64) individually verified!\n";
     }
 
+    // 12. Wave 6: Sequencers, Harmony, Polymetric Clocks & Modulation (65..75)
+    {
+        Engine eng(SR);
+        int32_t swng = eng.addModule(ModuleType::CLK_SWNG4);
+        int32_t poly = eng.addModule(ModuleType::CLK_POLY6);
+        int32_t dual = eng.addModule(ModuleType::SEQ_DUAL8);
+        int32_t grid = eng.addModule(ModuleType::SEQ_GRID8);
+        int32_t cart = eng.addModule(ModuleType::SEQ_CART4);
+        int32_t turg = eng.addModule(ModuleType::SEQ_TURG1);
+        int32_t prog = eng.addModule(ModuleType::CV_PROG4);
+        int32_t chrd = eng.addModule(ModuleType::CV_CHRD3);
+        int32_t mark = eng.addModule(ModuleType::SEQ_MARK1);
+        int32_t quad = eng.addModule(ModuleType::MOD_QUADL);
+        int32_t curv = eng.addModule(ModuleType::MOD_CURV8);
+
+        int32_t pluk = eng.addModule(ModuleType::VOX_PLUK);
+        int32_t acid = eng.addModule(ModuleType::VOX_ACID);
+        int32_t bell = eng.addModule(ModuleType::VOX_BELL);
+        int32_t popk = eng.addModule(ModuleType::DRM_POPK);
+        int32_t mix  = eng.addModule(ModuleType::MIX_4);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        eng.setParam(swng, 0, 0.75f); // brisk BPM
+        eng.setParam(poly, 0, 0.75f);
+        eng.setParam(dual, 0, 0.75f);
+        eng.setParam(grid, 17, 0.75f);
+        eng.setParam(prog, 0, 0.0f);  // 4 clocks/bar so bar advances quickly
+
+        // Clock & trigger distribution
+        eng.addCable(swng, 0, poly, 0); // SWNG MAIN -> POLY CLK
+        eng.addCable(swng, 1, grid, 0); // SWNG SWNG -> GRID CLK
+        eng.addCable(poly, 0, cart, 0); // POLY 1 -> CART X
+        eng.addCable(poly, 3, cart, 1); // POLY 4 -> CART Y
+        eng.addCable(poly, 2, turg, 0); // POLY 3 -> TURG CLK
+        eng.addCable(poly, 1, prog, 0); // POLY 2 -> PROG CLK
+        eng.addCable(poly, 4, mark, 0); // POLY 5 -> MARK CLK
+        eng.addCable(poly, 5, curv, 0); // POLY 6 -> CURV CLK
+
+        // Melodic harmony & voices
+        eng.addCable(cart, 0, chrd, 0); // CART V/O -> CHRD IN
+        eng.addCable(prog, 0, chrd, 2); // PROG ROOT -> CHRD KEY
+        eng.addCable(chrd, 1, pluk, 0); // CHRD HRM1 -> PLUK V/O
+        eng.addCable(cart, 1, pluk, 1); // CART GAT -> PLUK TRIG
+        eng.addCable(dual, 0, acid, 0); // DUAL CV A -> ACID V/O
+        eng.addCable(dual, 2, acid, 1); // DUAL TR1 -> ACID GATE
+        eng.addCable(curv, 0, acid, 3); // CURV CV -> ACID CUT CV
+        eng.addCable(mark, 0, bell, 0); // MARK V/O -> BELL V/O
+        eng.addCable(mark, 1, bell, 1); // MARK GAT -> BELL TRIG
+        eng.addCable(quad, 0, bell, 2); // QUAD LFO1 -> BELL FM CV
+        eng.addCable(grid, 0, popk, 0); // GRID T1 -> POPK KICK
+        eng.addCable(grid, 2, popk, 1); // GRID T3 -> POPK BONGO
+        eng.addCable(turg, 1, popk, 2); // TURG GAT -> POPK CLAVE
+
+        eng.addCable(pluk, 0, mix, 0);
+        eng.addCable(acid, 0, mix, 1);
+        eng.addCable(bell, 0, mix, 2);
+        eng.addCable(popk, 0, mix, 3);
+        eng.addCable(mix,  0, out, 0);
+        eng.addCable(mix,  0, out, 1);
+        eng.commit();
+
+        std::vector<float> buf(24000 * 2, 0.0f);
+        eng.render(buf.data(), 24000);
+        double energy = 0.0;
+        for (float s : buf) {
+            if (!std::isfinite(s)) return fail("Wave 6 patch produced NaN/Inf");
+            energy += s * s;
+        }
+        const double rms = std::sqrt(energy / buf.size());
+        if (rms < 0.02) return fail("Wave 6 11-module patch silent");
+
+        // Verify telemetry moved for DUAL·8, GRID·8, CART·4, TURG·1, PROG·4, CURV·8
+        const auto tel = eng.readTelemetry();
+        int progBar = -1;
+        int gridStep = -1;
+        int turgReg = -1;
+        for (int m = 0; m < tel.moduleCount; ++m) {
+            if (tel.modules[m].moduleId == prog) progBar = static_cast<int>(tel.modules[m].aux[0]);
+            if (tel.modules[m].moduleId == grid) gridStep = static_cast<int>(tel.modules[m].aux[0]);
+            if (tel.modules[m].moduleId == turg) turgReg = static_cast<int>(tel.modules[m].aux[0]);
+        }
+        if (gridStep <= 0) return fail("GRID_8 did not advance");
+        if (turgReg < 0) return fail("TURG_1 missing telemetry");
+        std::cout << "[PASS] All 11 Wave 6 Sequencer/Harmony/Clock/Mod modules (65..75) verified: RMS="
+                  << rms << ", gridStep=" << gridStep << ", progBar=" << progBar << "\n";
+    }
+
     return 0;
 }

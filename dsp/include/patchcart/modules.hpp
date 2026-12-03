@@ -962,6 +962,203 @@ private:
     float lp_[2]{};
 };
 
+// ============================================================================
+// Wave 6 — Sequencers, Compositional Harmony, Polymetric Clocks & Modulation (65..75)
+// ============================================================================
+
+// 65. DUAL·8 — Dual-Row 8-Step CV + 3-Way Trigger Switch Sequencer (A-155 inspired)
+class SeqDual8 final : public Module {
+public:
+    explicit SeqDual8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override { aux[0] = static_cast<float>(step_); }
+private:
+    SchmittTrigger clkTrig_, rstTrig_;
+    float phase_ = 0.0f;
+    int step_ = 0;
+    int pendDir_ = 1;
+    float cvASlew_ = 0.0f, cvBSlew_ = 0.0f;
+    int trig1Cnt_ = 0, trig2Cnt_ = 0;
+    uint32_t rng_ = 0xA1550008u;
+};
+
+// 66. GRID·8 — 8-Channel x 16-Step Polyrhythmic Trigger Matrix (Circadian-inspired)
+class SeqGrid8 final : public Module {
+public:
+    explicit SeqGrid8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(masterStep_);
+        aux[1] = static_cast<float>(rotOffset_);
+    }
+private:
+    SchmittTrigger clkTrig_, rstTrig_, rotTrig_;
+    float phase_ = 0.0f;
+    int masterStep_ = 0;
+    int chStep_[8]{};
+    int trigCnt_[8]{};
+    int rotOffset_ = 0;
+};
+
+// 67. CART·4 — 4x4 Cartesian X/Y Matrix Sequencer
+class SeqCart4 final : public Module {
+public:
+    explicit SeqCart4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(curX_);
+        aux[1] = static_cast<float>(curY_);
+    }
+private:
+    SchmittTrigger xTrig_, yTrig_, rstTrig_, rndTrig_;
+    int curX_ = 0, curY_ = 0;
+    int dirX_ = 1, dirY_ = 1;
+    float cvSlew_ = 0.0f;
+    int gateCnt_ = 0;
+    uint32_t rng_ = 0xCA470004u;
+};
+
+// 68. TURG·1 — Probabilistic Looping Melody Machine (Turing-style)
+class SeqTuring1 final : public Module {
+public:
+    explicit SeqTuring1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(reg_ & 0xFFu);
+        aux[1] = lastCv_;
+    }
+private:
+    SchmittTrigger clkTrig_, rstTrig_;
+    uint16_t reg_ = 0xA5C3u;
+    float lastCv_ = 0.0f;
+    int gateCnt_ = 0;
+    int pulseCnt_ = 0;
+    uint32_t rng_ = 0x7081954u;
+};
+
+// 69. POLY·6 — 6-Channel Polyphonic Tempo & Phase Matrix (TEMPI-inspired + Phase/Rotate Flair)
+class ClkPoly6 final : public Module {
+public:
+    explicit ClkPoly6(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(rotShift_);
+        aux[1] = halfTime_ ? 1.0f : 0.0f;
+    }
+private:
+    SchmittTrigger extClk_, rstTrig_, modTrig_;
+    int samplesSinceExt_ = 0;
+    float extPeriod_ = 24000.0f;
+    bool extLocked_ = false;
+    float masterPhase_ = 0.0f;
+    float chPhase_[6]{};
+    int trigCnt_[6]{};
+    int rotShift_ = 0;
+    bool halfTime_ = false;
+    int pingMuteIdx_ = -1;
+    uint32_t rng_ = 0x90170006u;
+};
+
+// 70. PROG·4 — 4-Bar Harmonic Chord Progression & Transposer
+class CvProg4 final : public Module {
+public:
+    explicit CvProg4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(barIdx_);
+        aux[1] = static_cast<float>(clkCount_);
+    }
+private:
+    SchmittTrigger clkTrig_, rstTrig_, advTrig_;
+    int barIdx_ = 0;
+    int clkCount_ = 0;
+    int barTrigCnt_ = 0;
+};
+
+// 71. CHRD·3 — Diatonic Scale Harmonizer (3-Voice Voicing)
+class CvChrd3 final : public Module {
+public:
+    explicit CvChrd3(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+};
+
+// 72. MARK·1 — Melodic Gravity / Markov Note Walker
+class SeqMarkov1 final : public Module {
+public:
+    explicit SeqMarkov1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(curDegree_);
+    }
+private:
+    SchmittTrigger clkTrig_, rstTrig_;
+    int curDegree_ = 0;
+    float curVo_ = 0.0f;
+    int gateCnt_ = 0;
+    int accCnt_ = 0;
+    uint32_t rng_ = 0xAA4C0001u;
+};
+
+// 73. SWNG·4 — Master Groove Clock (Swing / Humanize / Triplet / Accent)
+class ClkSwing4 final : public Module {
+public:
+    explicit ClkSwing4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(beatCount_ & 7);
+    }
+private:
+    SchmittTrigger extClk_, rstTrig_;
+    float phase_ = 0.0f;
+    float tripPhase_ = 0.0f;
+    int beatCount_ = 0;
+    int swingDelaySamps_ = -1;
+    int trigCnt_[4]{};
+    int samplesSinceExt_ = 0;
+    float extPeriod_ = 24000.0f;
+    bool extLocked_ = false;
+    uint32_t rng_ = 0x50160004u;
+};
+
+// 74. QUAD·L — Quad Phase-Locked LFO Bank
+class ModQuadLfo final : public Module {
+public:
+    explicit ModQuadLfo(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    SchmittTrigger rstTrig_;
+    float phases_[4]{};
+};
+
+// 75. CURV·8 — 8-Stage Drawable Motion / Automation Sequencer
+class ModCurv8 final : public Module {
+public:
+    explicit ModCurv8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(step_);
+        aux[1] = outVal_;
+    }
+private:
+    SchmittTrigger clkTrig_, rstTrig_;
+    float phase_ = 0.0f;
+    int step_ = 0;
+    bool doneOneShot_ = false;
+    float outVal_ = 0.0f;
+    int eocCnt_ = 0;
+};
+
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);
 
 } // namespace patchcart

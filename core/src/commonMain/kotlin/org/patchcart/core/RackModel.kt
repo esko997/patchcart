@@ -17,7 +17,7 @@ enum class ModuleCategory(val label: String) {
     CV("CV"),
 }
 
-/** All 65 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
+/** All 76 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
 @Serializable
 enum class ModuleKind(
     val nativeId: Int,
@@ -95,12 +95,24 @@ enum class ModuleKind(
     DRM_MINIP(61,   "MINI·P", "Pop-Box Lounge Perc",     ModuleCategory.DRUM,   122, 3, 4, 2, 6),
     DRM_ZAP(62,     "ZAP·1",  "Disco Syndrum Sweep",     ModuleCategory.DRUM,   114, 2, 4, 2, 6),
     DRM_CLNG(63,    "CLNG·1", "Industrial FM Clang",     ModuleCategory.DRUM,   114, 7, 4, 2, 6),
-    DRM_BONG(64,    "BONG·2", "West Coast LPG Bongo",    ModuleCategory.DRUM,   118, 0, 4, 3, 6);
+    DRM_BONG(64,    "BONG·2", "West Coast LPG Bongo",    ModuleCategory.DRUM,   118, 0, 4, 3, 6),
+    // Wave 6 — Sequencers, Compositional Harmony, Polymetric Clocks & Modulation (65..75)
+    SEQ_DUAL8(65,   "DUAL·8", "Dual 8-Step CV + Trig",   ModuleCategory.SEQ,    178, 3, 4, 4, 29),
+    SEQ_GRID8(66,   "GRID·8", "8-Ch Polyrhythm Matrix",  ModuleCategory.SEQ,    198, 2, 3, 8, 20),
+    SEQ_CART4(67,   "CART·4", "4×4 Cartesian X/Y Seq",   ModuleCategory.SEQ,    146, 6, 4, 3, 19),
+    SEQ_TURG1(68,   "TURG·1", "Probabilistic Loop Seq",  ModuleCategory.SEQ,    118, 4, 4, 3, 6),
+    CLK_POLY6(69,   "POLY·6", "6-Ch Tempo & Phase Mat",  ModuleCategory.SEQ,    150, 3, 4, 6, 16),
+    CV_PROG4(70,    "PROG·4", "4-Bar Chord Sequencer",   ModuleCategory.CV,     146, 1, 3, 5, 10),
+    CV_CHRD3(71,    "CHRD·3", "Diatonic 3-Voice Harm",   ModuleCategory.CV,     106, 1, 3, 3, 4),
+    SEQ_MARK1(72,   "MARK·1", "Markov Melody Walker",    ModuleCategory.SEQ,    118, 5, 4, 3, 6),
+    CLK_SWNG4(73,   "SWNG·4", "Master Groove Clock",     ModuleCategory.SEQ,    114, 3, 3, 4, 6),
+    MOD_QUADL(74,   "QUAD·L", "Quad Phase-Locked LFO",   ModuleCategory.MOD,    114, 4, 3, 4, 6),
+    MOD_CURV8(75,   "CURV·8", "8-Stage Motion Curve",    ModuleCategory.MOD,    150, 5, 3, 2, 13);
 
     fun accentColor(): Int = when (this) {
         OUT_MASTER, SW_MULT, JOY_AXIS -> Cart.GOLD
         REC_WAV, MIC_ENV, VCF_SK20 -> Cart.ERROR
-        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4 -> Cart.BONE
+        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3 -> Cart.BONE
         else -> Cart.lane(accentLane)
     }
 }
@@ -195,6 +207,56 @@ data class PatchDocument(
         for (mk in macros) mk.bindings.removeAll { it.modId == modId }
         for (c in cases) for (r in c.rows) r.moduleIds.removeAll { it == modId }
         return true
+    }
+
+    /**
+     * Replaces [oldModId] in-place at its exact `(case, row, slot)` with a fresh [newKind] instance,
+     * preserving compatible cables (`fromPort < newKind.numOutputs` / `toPort < newKind.numInputs`)
+     * re-pointed to the new module ID and clearing stale macro bindings.
+     * Returns `(newInstance, keptCableCount)` or `null` if [oldModId] was not found.
+     */
+    fun replaceModuleById(oldModId: Int, newKind: ModuleKind): Pair<ModuleInstance, Int>? {
+        val modIdx = modules.indexOfFirst { it.id == oldModId }
+        if (modIdx < 0) return null
+        val newId = nextModuleId++
+        val newInst = ModuleInstance(newId, newKind, defaultParamsFor(newKind), newKind.title)
+        modules[modIdx] = newInst
+
+        // Swap in exact slot across cases/rows
+        for (c in cases) {
+            for (r in c.rows) {
+                val slotIdx = r.moduleIds.indexOf(oldModId)
+                if (slotIdx >= 0) {
+                    r.moduleIds[slotIdx] = newId
+                }
+            }
+        }
+
+        // Preserve compatible cables (re-pointed to newId); drop incompatible overflow ports
+        var kept = 0
+        val updated = mutableListOf<PatchCable>()
+        for (cb in cables) {
+            val touchesFrom = cb.fromModule == oldModId
+            val touchesTo = cb.toModule == oldModId
+            if (!touchesFrom && !touchesTo) {
+                updated += cb
+                continue
+            }
+            val newFromMod = if (touchesFrom) newId else cb.fromModule
+            val newToMod = if (touchesTo) newId else cb.toModule
+            val fromOk = !touchesFrom || cb.fromPort in 0 until newKind.numOutputs
+            val toOk = !touchesTo || cb.toPort in 0 until newKind.numInputs
+            if (fromOk && toOk) {
+                updated += cb.copy(fromModule = newFromMod, toModule = newToMod)
+                kept++
+            }
+        }
+        cables.clear()
+        cables.addAll(updated)
+
+        // Clear macro bindings targeting the replaced module (param indices changed)
+        for (mk in macros) mk.bindings.removeAll { it.modId == oldModId }
+        return newInst to kept
     }
 
     fun moveModuleInRow(modId: Int, delta: Int): Boolean {
@@ -330,6 +392,41 @@ data class PatchDocument(
         ModuleKind.DRM_ZAP     -> mutableListOf(0.42f, 0.72f, 0.40f, 0.48f, 0.25f, 0.0f)
         ModuleKind.DRM_CLNG    -> mutableListOf(0.48f, 0.62f, 0.55f, 0.45f, 0.42f, 0.35f)
         ModuleKind.DRM_BONG    -> mutableListOf(0.35f, 0.48f, 0.62f, 0.38f, 0.45f, 0.55f)
+        ModuleKind.SEQ_DUAL8   -> mutableListOf(
+            0.45f, 1.0f, 8.0f, 0.0f, 0.08f,
+            0.0f, 0.25f, 0.50f, 0.35f, 0.65f, 0.50f, 0.80f, 0.40f,
+            0.85f, 0.30f, 0.60f, 0.25f, 0.90f, 0.40f, 0.70f, 0.50f,
+            1.0f, 2.0f, 1.0f, 0.0f, 1.0f, 2.0f, 1.0f, 2.0f,
+        )
+        ModuleKind.SEQ_GRID8   -> mutableListOf(
+            0x1111.toFloat(), 0x1010.toFloat(), 0xAAAA.toFloat(), 0x4484.toFloat(),
+            0x0101.toFloat(), 0x2082.toFloat(), 0x0040.toFloat(), 0x8001.toFloat(),
+            0.0f,
+            16f, 16f, 16f, 16f, 16f, 16f, 16f, 16f,
+            0.45f, 1.0f, 0.0f,
+        )
+        ModuleKind.SEQ_CART4   -> mutableListOf(
+            0f, 3f, 7f, 10f,
+            2f, 5f, 7f, 12f,
+            3f, 7f, 10f, 14f,
+            5f, 10f, 12f, 15f,
+            1f, 2f, 0.05f,
+        )
+        ModuleKind.SEQ_TURG1   -> mutableListOf(0.88f, 4.0f, 0.45f, 3.0f, 0.78f, 0.0f)
+        ModuleKind.CLK_POLY6   -> mutableListOf(
+            0.45f, 1.0f, 0.0f, 1.0f,
+            6f, 5f, 7f, 4f, 8f, 3f,
+            0f, 0f, 0f, 0f, 0f, 0f,
+        )
+        ModuleKind.CV_PROG4    -> mutableListOf(1.0f, 0.0f, 0f, 8f, 10f, 7f, 1f, 0f, 0f, 2f)
+        ModuleKind.CV_CHRD3    -> mutableListOf(2.0f, 0.0f, 0.0f, 0.0f)
+        ModuleKind.SEQ_MARK1   -> mutableListOf(0.55f, 0.35f, 0.80f, 2.0f, 0.0f, 0.50f)
+        ModuleKind.CLK_SWNG4   -> mutableListOf(0.45f, 1.0f, 0.35f, 0.15f, 2.0f, 0.35f)
+        ModuleKind.MOD_QUADL   -> mutableListOf(0.38f, 0.45f, 0.80f, 1.0f, 0.0f, 1.0f)
+        ModuleKind.MOD_CURV8   -> mutableListOf(
+            0.35f, 0.65f, 1.0f, 0.0f, 8.0f,
+            0.15f, 0.45f, 0.85f, 0.60f, 0.95f, 0.50f, 0.30f, 0.10f,
+        )
     }
 
     companion object {
@@ -345,6 +442,8 @@ data class PatchDocument(
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
             "STUDIO STARTER (UNPATCHED)" to ::studioStarterUnpatchedPatch,
             "ACID DRIFT" to ::defaultFenixPatch,
+            "POLYRHYTHM MATRIX" to ::polyrhythmMatrixPatch,
+            "CARTESIAN HARMONY" to ::cartesianHarmonyPatch,
             "COMPU-POP JAM" to ::compuPopJamPatch,
             "ESOTERIC SYNDROME" to ::esotericSyndromePatch,
             "IMPROV LIVE RIG" to ::improvLiveRigPatch,
@@ -924,6 +1023,153 @@ data class PatchDocument(
             doc.macros[3].apply { name = "ZAP SWP";value = 0.72f; bindings += MacroBinding(zap,  1, 0.05f, 0.95f) }
             doc.macros[4].apply { name = "CLANG";  value = 0.62f; bindings += MacroBinding(clng, 1, 0.0f, 1.0f) }
             doc.macros[5].apply { name = "SPACE";  value = 0.55f; bindings += MacroBinding(rev,  2, 0.0f, 0.90f) }
+            return doc
+        }
+
+        /** Wave 6 Preset A: Polyrhythm Matrix (GRID·8 + POLY·6 + SWNG·4 + DUAL·8 + CURV·8 + ACID·3 + Drums). */
+        fun polyrhythmMatrixPatch(): PatchDocument {
+            val doc = PatchDocument(name = "POLYRHYTHM MATRIX")
+            doc.cases += RackCase(0, "SKIFF A · SEQ+CLOCK", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · VOX+DRUMS", mutableListOf(RackRow()))
+
+            // Skiff A Row 0: SWNG·4 -> POLY·6 -> GRID·8 + BUS
+            val swng = doc.addModuleToRow(ModuleKind.CLK_SWNG4,  0, 0, "SWNG·4").id
+            val poly = doc.addModuleToRow(ModuleKind.CLK_POLY6,  0, 0, "POLY·6").id
+            val grid = doc.addModuleToRow(ModuleKind.SEQ_GRID8,  0, 0, "GRID·8").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,      0, 0, "BUS↔B").id
+
+            // Skiff A Row 1: DUAL·8 + CURV·8 + ACID·3 + MIX·4 + OUT·M
+            val dual = doc.addModuleToRow(ModuleKind.SEQ_DUAL8,  0, 1, "DUAL·8").id
+            val curv = doc.addModuleToRow(ModuleKind.MOD_CURV8,  0, 1, "CURV·8").id
+            val acid = doc.addModuleToRow(ModuleKind.VOX_ACID,   0, 1, "ACID·3").id
+            val mix  = doc.addModuleToRow(ModuleKind.MIX_4,      0, 1, "MIX·4").id
+            val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 1, "OUT·M").id
+
+            // Skiff B Row 0: Drum voices + Bus B
+            val popk = doc.addModuleToRow(ModuleKind.DRM_POPK,   1, 0, "POP·K").id
+            val mtl  = doc.addModuleToRow(ModuleKind.DRM_MTL78,  1, 0, "MTL·78").id
+            val bong = doc.addModuleToRow(ModuleKind.DRM_BONG,   1, 0, "BONG·2").id
+            val dly  = doc.addModuleToRow(ModuleKind.DLY_BBD,    1, 0, "DLY·1").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,      1, 0, "BUS↔A").id
+
+            // Polymetric groove!
+            doc.setParam(grid, 11, 12f) // CH3 hats = 12 steps polymeter
+            doc.setParam(grid, 12, 10f) // CH4 bongo = 10 steps polymeter
+
+            // Clocking
+            wire(doc, swng, 0, poly, 0, 3) // Straight clock -> POLY·6
+            wire(doc, swng, 1, grid, 0, 3) // Swung clock -> GRID·8
+            wire(doc, swng, 3, poly, 2, 2) // Accent -> POLY·6 MOD (rotates clock ratios!)
+            wire(doc, poly, 0, dual, 0, 1) // POLY 1x -> DUAL·8 CLK
+            wire(doc, poly, 3, curv, 0, 5) // POLY /3 -> CURV·8 motion CLK
+
+            // Acid bassline from DUAL·8 + CURV·8 filter sweep
+            wire(doc, dual, 0, acid, 0, 1) // Row A -> V/O
+            wire(doc, dual, 2, acid, 1, 2) // TR1 -> GATE
+            wire(doc, dual, 3, acid, 2, 3) // TR2 -> ACCENT
+            wire(doc, curv, 0, acid, 3, 5) // Motion Curve -> CUT CV
+
+            // Send drum triggers to Skiff B over Bus 1..4, audio returns on Bus 5..6
+            wire(doc, grid, 0, busA, 0, 3) // T1 Kick -> B1
+            wire(doc, grid, 2, busA, 1, 4) // T3 Hat -> B2
+            wire(doc, grid, 3, busA, 2, 6) // T4 Bongo -> B3
+            wire(doc, grid, 4, busA, 3, 2) // T5 Guiro -> B4
+
+            wire(doc, busB, 0, popk, 0, 3); wire(doc, busB, 2, popk, 1, 6)
+            wire(doc, busB, 1, mtl,  0, 4); wire(doc, busB, 3, mtl,  2, 2)
+            wire(doc, busB, 2, bong, 0, 0); wire(doc, busB, 3, bong, 1, 0)
+            wire(doc, popk, 0, busB, 4, 3); wire(doc, mtl,  0, busB, 4, 4)
+            wire(doc, bong, 0, dly,  0, 0); wire(doc, dly,  0, busB, 5, 5)
+
+            // Final stereo mix on Skiff A
+            wire(doc, acid, 0, mix, 0, 4)
+            wire(doc, busA, 4, mix, 1, 3)
+            wire(doc, busA, 5, mix, 2, 5)
+            wire(doc, mix,  0, outM, 0, 5)
+            wire(doc, mix,  1, outM, 1, 5)
+
+            doc.macros[0].apply { name = "SWING";   value = 0.35f; bindings += MacroBinding(swng, 2, 0.0f, 1.0f) }
+            doc.macros[1].apply { name = "PHASE";   value = 0.00f; bindings += MacroBinding(poly, 2, 0.0f, 0.9f) }
+            doc.macros[2].apply { name = "ACID CUT";value = 0.32f; bindings += MacroBinding(acid, 1, 0.08f, 0.92f) }
+            doc.macros[3].apply { name = "CURV SM"; value = 0.65f; bindings += MacroBinding(curv, 1, 0.0f, 1.0f) }
+            doc.macros[4].apply { name = "DELAY";   value = 0.34f; bindings += MacroBinding(dly,  2, 0.0f, 0.80f) }
+            doc.macros[5].apply { name = "TEMPO";   value = 0.45f; bindings += MacroBinding(swng, 0, 0.12f, 0.88f) }
+            return doc
+        }
+
+        /** Wave 6 Preset B: Cartesian Harmony (CART·4 + PROG·4 + CHRD·3 + TURG·1 + MARK·1 + QUAD·L). */
+        fun cartesianHarmonyPatch(): PatchDocument {
+            val doc = PatchDocument(name = "CARTESIAN HARMONY")
+            doc.cases += RackCase(0, "SKIFF A · HARMONY", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · VOICES", mutableListOf(RackRow()))
+
+            // Skiff A Row 0: POLY·6 + CART·4 + PROG·4 + CHRD·3
+            val poly = doc.addModuleToRow(ModuleKind.CLK_POLY6,  0, 0, "POLY·6").id
+            val cart = doc.addModuleToRow(ModuleKind.SEQ_CART4,  0, 0, "CART·4").id
+            val prog = doc.addModuleToRow(ModuleKind.CV_PROG4,   0, 0, "PROG·4").id
+            val chrd = doc.addModuleToRow(ModuleKind.CV_CHRD3,   0, 0, "CHRD·3").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,      0, 0, "BUS↔B").id
+
+            // Skiff A Row 1: TURG·1 + MARK·1 + QUAD·L + PLUK·1 + OUT·M
+            val turg = doc.addModuleToRow(ModuleKind.SEQ_TURG1,  0, 1, "TURG·1").id
+            val mark = doc.addModuleToRow(ModuleKind.SEQ_MARK1,  0, 1, "MARK·1").id
+            val quad = doc.addModuleToRow(ModuleKind.MOD_QUADL,  0, 1, "QUAD·L").id
+            val pluk = doc.addModuleToRow(ModuleKind.VOX_PLUK,   0, 1, "PLUK·1").id
+            val rev  = doc.addModuleToRow(ModuleKind.REV_SPRING, 0, 1, "REV·1").id
+            val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 1, "OUT·M").id
+
+            // Skiff B Row 0: BELL·2 + DRON·3 + MIX·4 + BUS
+            val bell = doc.addModuleToRow(ModuleKind.VOX_BELL,   1, 0, "BELL·2").id
+            val dron = doc.addModuleToRow(ModuleKind.VOX_DRON,   1, 0, "DRON·3").id
+            val mix  = doc.addModuleToRow(ModuleKind.MIX_4,      1, 0, "MIX·4").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,      1, 0, "BUS↔A").id
+
+            doc.setParam(rev, 3, 1.0f) // Space reverb mode
+            doc.setParam(rev, 2, 0.45f)
+
+            // Polymetric clocks drive Cartesian X/Y, Chord Progression, Turing Loop & Markov Walker
+            wire(doc, poly, 0, cart, 0, 3) // 1x -> CART X
+            wire(doc, poly, 3, cart, 1, 4) // /3 -> CART Y
+            wire(doc, poly, 1, prog, 0, 1) // /2 -> PROG·4 CLK
+            wire(doc, poly, 2, turg, 0, 4) // 2x -> TURG·1 CLK
+            wire(doc, poly, 4, mark, 0, 5) // 3x -> MARK·1 CLK
+
+            // Harmonizer follows CART·4 transposed by PROG·4 chord root!
+            wire(doc, cart, 0, chrd, 0, 1)
+            wire(doc, prog, 0, chrd, 2, 1)
+            wire(doc, chrd, 0, pluk, 0, 0) // Root -> PLUK·1
+            wire(doc, cart, 1, pluk, 1, 2) // Gate -> PLUK·1
+            wire(doc, quad, 0, pluk, 2, 4) // Quad LFO 0° -> Pluck damping
+
+            // Send harmony & Markov/Turing over Bus A -> Skiff B voices
+            wire(doc, chrd, 1, busA, 0, 1) // Harm 1 -> B1
+            wire(doc, turg, 1, busA, 1, 2) // Turing Gate -> B2
+            wire(doc, prog, 0, busA, 2, 6) // Chord Root -> B3 (Dron)
+            wire(doc, quad, 1, busA, 3, 4) // Quad LFO 90° -> B4
+
+            wire(doc, busB, 0, bell, 0, 1)
+            wire(doc, busB, 1, bell, 1, 2)
+            wire(doc, busB, 3, bell, 2, 4)
+            wire(doc, busB, 2, dron, 0, 6)
+            wire(doc, busB, 3, dron, 2, 4)
+            wire(doc, bell, 0, mix,  0, 6)
+            wire(doc, dron, 0, mix,  1, 5)
+            wire(doc, mix,  0, busB, 4, 5)
+            wire(doc, mix,  1, busB, 5, 5)
+
+            // Space mix out
+            wire(doc, pluk, 0, rev, 0, 0)
+            wire(doc, busA, 4, rev, 0, 5)
+            wire(doc, busA, 5, rev, 1, 5)
+            wire(doc, rev,  0, outM, 0, 5)
+            wire(doc, rev,  1, outM, 1, 5)
+
+            doc.macros[0].apply { name = "TURG LCK"; value = 0.88f; bindings += MacroBinding(turg, 0, 0.0f, 1.0f) }
+            doc.macros[1].apply { name = "GRAVITY";  value = 0.55f; bindings += MacroBinding(mark, 0, 0.0f, 1.0f) }
+            doc.macros[2].apply { name = "QUAD RT";  value = 0.38f; bindings += MacroBinding(quad, 0, 0.05f, 0.85f) }
+            doc.macros[3].apply { name = "PLUK DMP"; value = 0.72f; bindings += MacroBinding(pluk, 1, 0.15f, 0.96f) }
+            doc.macros[4].apply { name = "SPACE";    value = 0.45f; bindings += MacroBinding(rev,  2, 0.05f, 0.90f) }
+            doc.macros[5].apply { name = "TEMPO";    value = 0.45f; bindings += MacroBinding(poly, 0, 0.12f, 0.88f) }
             return doc
         }
     }

@@ -9,7 +9,7 @@ namespace patchcart {
 // Eurorack voltage & block constants
 constexpr int BLOCK_SIZE = 32;            // 0.67 ms @ 48 kHz
 constexpr int MAX_PORTS = 16;             // Max inputs or outputs per module
-constexpr int MAX_PARAMS = 24;            // Max float parameters per module
+constexpr int MAX_PARAMS = 36;            // Max float parameters per module
 constexpr int MAX_MODULES = 128;
 constexpr int MAX_CABLES = 512;
 constexpr int BUS_CHANNELS = 6;           // Ports per BUS·6 module (6 sends + 6 receives)
@@ -93,6 +93,18 @@ enum class ModuleType : int32_t {
     DRM_ZAP     = 62, // ZAP·1 Disco Syndrum Analog Pitch-Sweep Drum
     DRM_CLNG    = 63, // CLNG·1 Industrial Metallic FM Clang & Anvil Perc
     DRM_BONG    = 64, // BONG·2 Dual West Coast Vactrol Bongo / Timbale
+    // Wave 6 — Sequencers, Compositional Harmony, Polymetric Clocks & Modulation (65..75)
+    SEQ_DUAL8   = 65, // DUAL·8 Dual-Row 8-Step CV + 3-Way Trigger Switch Sequencer
+    SEQ_GRID8   = 66, // GRID·8 8-Channel x 16-Step Polyrhythmic Trigger Matrix
+    SEQ_CART4   = 67, // CART·4 4x4 Cartesian X/Y Matrix Sequencer
+    SEQ_TURG1   = 68, // TURG·1 Probabilistic Looping Melody Machine
+    CLK_POLY6   = 69, // POLY·6 6-Channel Polyphonic Tempo & Phase Matrix
+    CV_PROG4    = 70, // PROG·4 4-Bar Harmonic Chord Progression & Transposer
+    CV_CHRD3    = 71, // CHRD·3 Diatonic Scale Harmonizer (3-Voice Voicing)
+    SEQ_MARK1   = 72, // MARK·1 Melodic Gravity / Markov Note Walker
+    CLK_SWNG4   = 73, // SWNG·4 Master Groove Clock (Swing / Humanize / Triplet / Accent)
+    MOD_QUADL   = 74, // QUAD·L Quad Phase-Locked LFO Bank
+    MOD_CURV8   = 75, // CURV·8 8-Stage Drawable Motion / Automation Sequencer
 };
 
 struct CableSpec {

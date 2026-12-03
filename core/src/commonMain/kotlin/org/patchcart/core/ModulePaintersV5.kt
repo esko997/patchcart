@@ -28,7 +28,7 @@ internal object ModulePaintersV5 {
             ModuleKind.DRM_ZAP   -> drawDrmZap(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.DRM_CLNG  -> drawDrmClng(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.DRM_BONG  -> drawDrmBong(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> ModulePaintersV6.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 

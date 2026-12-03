@@ -475,7 +475,11 @@ class RackPainter(val session: RackSession) {
         px.frame(mx, my, mw, mh, Cart.DUSK, Cart.GOLD)
 
         val title = when (session.menuKind) {
-            MenuKind.ADD_MODULE -> "ADD MODULE TO RACK"
+            MenuKind.ADD_MODULE -> if (session.replaceTargetModId > 0) {
+                "REPLACE ${session.doc.moduleById(session.replaceTargetModId)?.label ?: "MOD"} WITH:"
+            } else {
+                "ADD MODULE TO RACK"
+            }
             MenuKind.PATCHES -> "PATCHES & FACTORY PRESETS"
             MenuKind.MODULE_EDIT -> "EDIT MODULE: ${session.doc.moduleById(session.menuTargetModId)?.label ?: ""}"
             MenuKind.HELP -> if (session.gamepadConnected) "CONTROLS & KEYBINDS (L2+R2)" else "TOUCH GESTURES (3-FINGER HOLD)"
@@ -494,40 +498,43 @@ class RackPainter(val session: RackSession) {
 
         var y = my + 19
         if (session.menuKind == MenuKind.ADD_MODULE) {
-            // Destination Skiff -> Row picker strip (tappable pills; X = Skiff, Y = Row on controller)
-            val dstCaseIdx = session.addTargetCaseIndex.coerceIn(0, session.doc.cases.lastIndex.coerceAtLeast(0))
-            val dstCase = session.doc.cases.getOrNull(dstCaseIdx)
-            val rowTotal = dstCase?.rows?.size ?: 1
-            val dstRowIdx = session.addTargetRowIndex.coerceIn(0, rowTotal)
-            val caseLbl = "S${dstCaseIdx + 1}:${(dstCase?.name ?: "SKIFF").substringAfter("· ").take(12)} ▾"
-            val rowLbl = if (dstRowIdx >= rowTotal) "+NEW ROW ${rowTotal + 1} ▾" else "ROW ${dstRowIdx + 1}/$rowTotal ▾"
+            val isReplace = session.replaceTargetModId > 0
+            if (!isReplace) {
+                // Destination Skiff -> Row picker strip (tappable pills; X = Skiff, Y = Row on controller)
+                val dstCaseIdx = session.addTargetCaseIndex.coerceIn(0, session.doc.cases.lastIndex.coerceAtLeast(0))
+                val dstCase = session.doc.cases.getOrNull(dstCaseIdx)
+                val rowTotal = dstCase?.rows?.size ?: 1
+                val dstRowIdx = session.addTargetRowIndex.coerceIn(0, rowTotal)
+                val caseLbl = "S${dstCaseIdx + 1}:${(dstCase?.name ?: "SKIFF").substringAfter("· ").take(12)} ▾"
+                val rowLbl = if (dstRowIdx >= rowTotal) "+NEW ROW ${rowTotal + 1} ▾" else "ROW ${dstRowIdx + 1}/$rowTotal ▾"
 
-            var dx = mx + 6
-            px.text("TO:", dx, y + 3, Cart.FOG)
-            dx += px.textWidth("TO:") + 3
-            if (session.gamepadConnected) {
-                px.cap(dx, y + 1, "X", Cart.lane(1))
-                dx += px.textWidth("X") + 6
-            }
-            val cw = (px.textWidth(caseLbl) + 6).coerceAtMost(mw - 132)
-            px.rect(dx, y, cw, 12, Cart.DEEP)
-            px.rect(dx, y + 11, cw, 1, Cart.GOLD)
-            px.text(caseLbl, dx + 3, y + 2, Cart.GOLD)
-            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_DEST_CASE, 0), TargetId.KIND_BTN, dx, y, cw, 13)
-            dx += cw + 3
+                var dx = mx + 6
+                px.text("TO:", dx, y + 3, Cart.FOG)
+                dx += px.textWidth("TO:") + 3
+                if (session.gamepadConnected) {
+                    px.cap(dx, y + 1, "X", Cart.lane(1))
+                    dx += px.textWidth("X") + 6
+                }
+                val cw = (px.textWidth(caseLbl) + 6).coerceAtMost(mw - 132)
+                px.rect(dx, y, cw, 12, Cart.DEEP)
+                px.rect(dx, y + 11, cw, 1, Cart.GOLD)
+                px.text(caseLbl, dx + 3, y + 2, Cart.GOLD)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_DEST_CASE, 0), TargetId.KIND_BTN, dx, y, cw, 13)
+                dx += cw + 3
 
-            px.text("→", dx, y + 2, Cart.FOG)
-            dx += px.textWidth("→") + 3
-            if (session.gamepadConnected) {
-                px.cap(dx, y + 1, "Y", Cart.lane(3))
-                dx += px.textWidth("Y") + 6
+                px.text("→", dx, y + 2, Cart.FOG)
+                dx += px.textWidth("→") + 3
+                if (session.gamepadConnected) {
+                    px.cap(dx, y + 1, "Y", Cart.lane(3))
+                    dx += px.textWidth("Y") + 6
+                }
+                val rwChip = (px.textWidth(rowLbl) + 6).coerceAtMost((mx + mw - 6 - dx).coerceAtLeast(48))
+                px.rect(dx, y, rwChip, 12, Cart.DEEP)
+                px.rect(dx, y + 11, rwChip, 1, Cart.lane(6))
+                px.text(rowLbl, dx + 3, y + 2, if (dstRowIdx >= rowTotal) Cart.GOLD else Cart.lane(6))
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_DEST_ROW, 0), TargetId.KIND_BTN, dx, y, rwChip, 13)
+                y += 15
             }
-            val rwChip = (px.textWidth(rowLbl) + 6).coerceAtMost((mx + mw - 6 - dx).coerceAtLeast(48))
-            px.rect(dx, y, rwChip, 12, Cart.DEEP)
-            px.rect(dx, y + 11, rwChip, 1, Cart.lane(6))
-            px.text(rowLbl, dx + 3, y + 2, if (dstRowIdx >= rowTotal) Cart.GOLD else Cart.lane(6))
-            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_DEST_ROW, 0), TargetId.KIND_BTN, dx, y, rwChip, 13)
-            y += 15
 
             // Category strip (wraps onto a second line cleanly on narrow portrait screens!)
             var tx = mx + 6
@@ -548,9 +555,11 @@ class RackPainter(val session: RackSession) {
             val mods = session.modulesInMenuCategory()
             val items = mutableListOf<Triple<String, String, Int>>()
             for (k in mods) items += Triple(k.title, k.fullName, k.accentColor())
-            items += Triple("+ BUS·6", "Add 6-Ch Bus Link (Banks A-D: B1-B24)", Cart.lane(6))
-            items += Triple("+ ROW", "Add another 3U row to this skiff", Cart.lane(6))
-            items += Triple("+ SKIFF", "Create a new Rack Case / Skiff", Cart.GOLD)
+            if (!isReplace) {
+                items += Triple("+ BUS·6", "Add 6-Ch Bus Link (Banks A-D: B1-B24)", Cart.lane(6))
+                items += Triple("+ ROW", "Add another 3U row to this skiff", Cart.lane(6))
+                items += Triple("+ SKIFF", "Create a new Rack Case / Skiff", Cart.GOLD)
+            }
 
             val visible = ((my + mh - 6 - y) / 16).coerceAtLeast(4)
             val start = (session.menuCursor - visible / 2).coerceIn(0, (items.size - visible).coerceAtLeast(0))
@@ -593,6 +602,7 @@ class RackPainter(val session: RackSession) {
                 "↑ MOVE UP A ROW" to Cart.lane(6),
                 "↓ MOVE DOWN A ROW (+NEW ROW)" to Cart.lane(6),
                 "⇄ MOVE TO NEXT SKIFF / RACK" to Cart.GOLD,
+                "⇄ REPLACE MODULE (KEEP CABLES)" to Cart.lane(0),
                 "× DELETE MODULE & CABLES" to Cart.ERROR,
             )
             for (t in session.moduleEditTuneActions()) {
@@ -643,7 +653,7 @@ class RackPainter(val session: RackSession) {
                 y += 12
             }
         } else if (session.menuKind == MenuKind.VALUE_PICKER) {
-            val curVal = session.doc.param(session.pickerModId, session.pickerParamIdx).roundToInt()
+            val curVal = session.doc.param(session.pickerModId, session.pickerParamIdx).roundToInt() - session.pickerValueOffset
             val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
             val start = (session.menuCursor - visible / 2).coerceIn(0, (session.pickerOptions.size - visible).coerceAtLeast(0))
             for (idx in start until minOf(session.pickerOptions.size, start + visible)) {
@@ -756,6 +766,7 @@ class RackPainter(val session: RackSession) {
         if (session.gamepadConnected) {
             val hints = when {
                 session.menuKind == MenuKind.HELP -> arrayOf("B" to "CLOSE")
+                session.menuKind == MenuKind.ADD_MODULE && session.replaceTargetModId > 0 -> arrayOf("A" to "REPLACE", "←→" to "CAT", "B" to "CANCEL")
                 session.menuKind == MenuKind.ADD_MODULE -> arrayOf("A" to "ADD", "X" to "SKIFF", "Y" to "ROW", "←→" to "CAT", "B" to "CLOSE")
                 session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")
                 session.l2ModifierHeld && !session.heldAdjust -> arrayOf("↑" to "MUTE", "↓" to "FIND", "→" to "CABLE", "←" to "BACK", "B" to "EDIT", "X" to "UNDO")

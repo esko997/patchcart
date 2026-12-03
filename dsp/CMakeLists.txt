@@ -12,6 +12,7 @@ add_library(patchcart_dsp STATIC
     src/modules_v3.cpp
     src/modules_v4.cpp
     src/modules_v5.cpp
+    src/modules_v6.cpp
     src/wav_recorder.cpp
     src/engine.cpp
 )

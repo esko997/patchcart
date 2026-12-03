@@ -158,10 +158,14 @@ class CoreTests {
     }
 
     @Test
-    fun all65ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
-        // 1. All 65 modules exist and contain zero third-party brand/artist trademarks
-        assertEquals(65, ModuleKind.entries.size)
-        val banned = listOf("DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD", "A-151", "A-156", "A-170", "ROLAND", "KORG", "SIMMONS", "CR-78", "MINIPOPS", "TB-303")
+    fun all76ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
+        // 1. All 76 modules exist and contain zero third-party brand/artist trademarks
+        assertEquals(76, ModuleKind.entries.size)
+        val banned = listOf(
+            "DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD",
+            "A-151", "A-155", "A-156", "A-170", "ROLAND", "KORG", "SIMMONS",
+            "CR-78", "MINIPOPS", "TB-303", "TEMPI", "CIRCADIAN", "TURING", "RENE", "MAKE NOISE",
+        )
         for (k in ModuleKind.entries) {
             val hay = "${k.title} ${k.fullName}".uppercase()
             for (b in banned) assertTrue("Trademark '$b' leaked in $hay", !hay.contains(b))
@@ -219,8 +223,8 @@ class CoreTests {
         // One-tap EDIT menu auto-tune back to C4 (0V = C4, A4=440 STD)
         session.menuTargetModId = vco.id
         session.menuKind = MenuKind.MODULE_EDIT
-        assertEquals(8, session.menuItemCount()) // L, R, Up, Down, Skiff, Del + C4 + A440!
-        session.executeMenuItem(6, 60L) // TUNE -> C4!
+        assertEquals(9, session.menuItemCount()) // L, R, Up, Down, Skiff, Replace, Del + C4 + A440!
+        session.executeMenuItem(7, 60L) // TUNE -> C4!
         assertEquals(0.5000f, session.doc.param(vco.id, 0), 0.0005f)
         assertEquals(0.5000f, session.doc.param(vco.id, 1), 0.0005f)
 
@@ -481,8 +485,8 @@ class CoreTests {
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
 
-        // All 65 ModuleKinds exist & VOX / DRUM categories each contain 6 bespoke modules
-        assertEquals(65, ModuleKind.entries.size)
+        // All 76 ModuleKinds exist & VOX / DRUM categories each contain 6 bespoke modules
+        assertEquals(76, ModuleKind.entries.size)
         assertEquals(6, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
         assertEquals(6, ModuleKind.entries.count { it.category == ModuleCategory.DRUM })
 
@@ -517,5 +521,80 @@ class CoreTests {
         assertTrue(TuningHelper.editActionsFor(ModuleKind.VOX_ACID).isNotEmpty())
         assertEquals("EXC PICK", ParamFormat.formatParam(ModuleKind.VOX_PLUK, 5, 0f))
         assertTrue(ParamFormat.paramControlName(ModuleKind.VOX_ACID, 1) == "CUTOFF")
+    }
+
+    @Test
+    fun wave6SequencersHarmonyModulationAndReplaceModuleWorkEndToEnd() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // 1. Render both Wave 6 factory presets cleanly at desktop & handheld aspect ratios!
+        for (presetName in listOf("POLYRHYTHM MATRIX", "CARTESIAN HARMONY")) {
+            val idx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == presetName }
+            assertTrue("Preset $presetName must exist", idx >= 0)
+            session.loadFactoryPreset(idx, 10L)
+            px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+            painter.draw(px, displayIndex = 0, nowMs = 20L)
+            px.end()
+            px.begin(1280, 800, zoomOutSteps = 1, full = true, nowMs = 25L)
+            painter.draw(px, displayIndex = 1, nowMs = 25L)
+            px.end()
+        }
+
+        // 2. Test Wave 6 Value Pickers (with both 0-based enums & 1-based length offsets!)
+        val polyIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "POLYRHYTHM MATRIX" }
+        session.loadFactoryPreset(polyIdx, 30L)
+        val poly = session.doc.modules.first { it.kind == ModuleKind.CLK_POLY6 }
+        assertTrue(session.openValuePickerForButton(poly.id, 10, 35L)) // CH1 Ratio
+        assertEquals(13, session.pickerOptions.size)
+        session.executeMenuItem(12, 40L) // x8
+        assertEquals(12f, session.doc.param(poly.id, 4), 0.01f)
+
+        val dual = session.doc.modules.first { it.kind == ModuleKind.SEQ_DUAL8 }
+        assertTrue(session.openValuePickerForButton(dual.id, 1, 45L)) // LEN 1..8 (1-based offset!)
+        assertEquals(8, session.pickerOptions.size)
+        assertEquals(1, session.pickerValueOffset)
+        session.executeMenuItem(4, 50L) // index 4 + offset 1 = 5 steps!
+        assertEquals(5f, session.doc.param(dual.id, 2), 0.01f)
+
+        val grid = session.doc.modules.first { it.kind == ModuleKind.SEQ_GRID8 }
+        val beforePat = session.doc.param(grid.id, 0).toInt()
+        // Toggle CH1 Step 2 via button sub=101
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 55L)
+        painter.draw(px, displayIndex = 0, nowMs = 55L)
+        px.end()
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_BTN, grid.id, 101)
+        session.onButtonADown(60L)
+        assertEquals(beforePat xor (1 shl 1), session.doc.param(grid.id, 0).toInt())
+
+        // 3. Test "Replace Module" inside MODULE_EDIT (keeps exact slot & compatible cables + supports Undo!)
+        val acid = session.doc.modules.first { it.kind == ModuleKind.VOX_ACID }
+        val acidRow = session.doc.cases[0].rows[1]
+        val acidSlot = acidRow.moduleIds.indexOf(acid.id)
+        val acidCableCount = session.doc.cables.count { it.fromModule == acid.id || it.toModule == acid.id }
+        assertTrue("ACID·3 should be patched in POLYRHYTHM MATRIX", acidSlot >= 0 && acidCableCount >= 4)
+
+        session.menuTargetModId = acid.id
+        session.menuKind = MenuKind.MODULE_EDIT
+        session.executeMenuItem(5, 70L) // "⇄ REPLACE MODULE (KEEP CABLES)"
+        assertEquals(MenuKind.ADD_MODULE, session.menuKind)
+        assertEquals(acid.id, session.replaceTargetModId)
+        // Pick PLUK·1 (index 0 in VOX category, which also has 4 ins / 2 outs!)
+        assertEquals(ModuleCategory.VOX.ordinal, session.menuCategory)
+        session.executeMenuItem(0, 75L)
+        assertEquals(MenuKind.NONE, session.menuKind)
+        assertEquals(-1, session.replaceTargetModId)
+
+        val replacedId = session.doc.cases[0].rows[1].moduleIds[acidSlot]
+        val replacedMod = session.doc.moduleById(replacedId)!!
+        assertEquals(ModuleKind.VOX_PLUK, replacedMod.kind)
+        val keptCables = session.doc.cables.count { it.fromModule == replacedId || it.toModule == replacedId }
+        assertEquals("All compatible cables should survive Replace Module", acidCableCount, keptCables)
+
+        // Undo restores ACID·3 cleanly!
+        session.undo(80L)
+        val restoredId = session.doc.cases[0].rows[1].moduleIds[acidSlot]
+        assertEquals(ModuleKind.VOX_ACID, session.doc.moduleById(restoredId)?.kind)
     }
 }

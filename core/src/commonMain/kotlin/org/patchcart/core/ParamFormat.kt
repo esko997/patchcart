@@ -453,9 +453,115 @@ object ParamFormat {
                 5 -> "VACT $pct"
                 else -> pct
             }
+            ModuleKind.SEQ_DUAL8 -> when (paramIdx) {
+                0 -> "${(40f + v * 200f).roundToInt()} BPM"
+                1 -> if (v >= 0.5f) "RUN" else "STOP"
+                2 -> "LEN ${v.roundToInt().coerceIn(1, 8)}"
+                3 -> "DIR ${arrayOf("FWD", "REV", "PEND", "RND")[v.roundToInt().coerceIn(0, 3)]}"
+                4 -> "GLIDE $pct"
+                in 5..12 -> "A${paramIdx - 4} ${noteName((v * 24f).roundToInt())}"
+                in 13..20 -> "B${paramIdx - 12} ${((v * 50f).roundToInt() / 10.0)}V"
+                in 21..28 -> "S${paramIdx - 20} ${arrayOf("OFF", "TR1", "TR2")[v.roundToInt().coerceIn(0, 2)]}"
+                else -> pct
+            }
+            ModuleKind.SEQ_GRID8 -> when (paramIdx) {
+                in 0..7 -> "CH${paramIdx + 1} MASK"
+                8 -> "MUTES"
+                in 9..16 -> "L${paramIdx - 8} ${v.roundToInt().coerceIn(1, 16)}"
+                17 -> "${(40f + v * 200f).roundToInt()} BPM"
+                18 -> if (v >= 0.5f) "RUN" else "STOP"
+                19 -> if (v >= 0.5f) "STEPS 9-16" else "STEPS 1-8"
+                else -> pct
+            }
+            ModuleKind.SEQ_CART4 -> when (paramIdx) {
+                in 0..15 -> "C${paramIdx + 1} ${noteName(v.roundToInt())}"
+                16 -> "MODE ${arrayOf("WRAP", "SNAKE", "PING", "RND")[v.roundToInt().coerceIn(0, 3)]}"
+                17 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, 4)]}"
+                18 -> "GLIDE $pct"
+                else -> pct
+            }
+            ModuleKind.SEQ_TURG1 -> when (paramIdx) {
+                0 -> when {
+                    v >= 0.96f -> "LOCKED"
+                    v <= 0.04f -> "INV LOOP"
+                    else -> "LOCK $pct"
+                }
+                1 -> "LEN ${TURG_LENS[v.roundToInt().coerceIn(0, 6)]}"
+                2 -> "RNG ${((0.5f + v * 3f) * 10f).roundToInt() / 10.0} OCT"
+                3 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, 4)]}"
+                4 -> "DENS $pct"
+                else -> pct
+            }
+            ModuleKind.CLK_POLY6 -> when (paramIdx) {
+                0 -> "${(40f + v * 200f).roundToInt()} BPM"
+                1 -> if (v >= 0.5f) "RUN" else "STOP"
+                2 -> "PHASE ${(v * 180f).roundToInt()}°"
+                3 -> "MOD ${POLY6_MODS[v.roundToInt().coerceIn(0, 4)]}"
+                in 4..9 -> "CH${paramIdx - 3} ${POLY6_RATIOS[v.roundToInt().coerceIn(0, 12)]}"
+                in 10..15 -> "CH${paramIdx - 9} ${if (v >= 0.5f) "MUTE" else "ON"}"
+                else -> pct
+            }
+            ModuleKind.CV_PROG4 -> when (paramIdx) {
+                0 -> "DIV ${arrayOf("4", "8", "16", "32")[v.roundToInt().coerceIn(0, 3)]}"
+                in 2..5 -> "B${paramIdx - 1} ${NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]}"
+                in 6..9 -> "B${paramIdx - 5} ${PROG4_QUALS[v.roundToInt().coerceIn(0, 5)]}"
+                else -> pct
+            }
+            ModuleKind.CV_CHRD3 -> when (paramIdx) {
+                0 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, 4)]}"
+                1 -> "KEY ${NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]}"
+                2 -> "VOIC ${CHRD3_VOICINGS[v.roundToInt().coerceIn(0, 4)]}"
+                3 -> if (v >= 0.5f) "SPREAD +OCT" else "SPREAD NORM"
+                else -> pct
+            }
+            ModuleKind.SEQ_MARK1 -> when (paramIdx) {
+                0 -> "GRAV $pct"
+                1 -> "LEAP $pct"
+                2 -> "DENS $pct"
+                3 -> "SCALE ${WAVE6_SCALES[v.roundToInt().coerceIn(0, 4)]}"
+                4 -> "KEY ${NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]}"
+                5 -> "RNG ${((1f + v * 2f) * 10f).roundToInt() / 10.0} OCT"
+                else -> pct
+            }
+            ModuleKind.CLK_SWNG4 -> when (paramIdx) {
+                0 -> "${(40f + v * 200f).roundToInt()} BPM"
+                1 -> if (v >= 0.5f) "RUN" else "STOP"
+                2 -> "SWING ${(50f + v * 22f).roundToInt()}%"
+                3 -> "HUMAN $pct"
+                4 -> "ACC /${arrayOf(2, 3, 4, 6, 8)[v.roundToInt().coerceIn(0, 4)]}"
+                5 -> "PW $pct"
+                else -> pct
+            }
+            ModuleKind.MOD_QUADL -> when (paramIdx) {
+                0 -> "RATE ${hzStr(0.05 * 2.0.pow(v * 8.5))}"
+                1 -> "SPRD $pct"
+                2 -> "DEPTH $pct"
+                3 -> "MODE ${QUADL_MODES[v.roundToInt().coerceIn(0, 3)]}"
+                4 -> "WAVE ${QUADL_SHAPES[v.roundToInt().coerceIn(0, 3)]}"
+                5 -> if (v >= 0.5f) "±5V BI" else "0-10V UNI"
+                else -> pct
+            }
+            ModuleKind.MOD_CURV8 -> when (paramIdx) {
+                0 -> "RATE ${hzStr(0.25 * 2.0.pow(v * 6.5))}"
+                1 -> "SMTH $pct"
+                2 -> if (v >= 0.5f) "LOOP" else "1-SHOT"
+                3 -> if (v >= 0.5f) "±5V BI" else "0-5V UNI"
+                4 -> "LEN ${v.roundToInt().coerceIn(1, 8)}"
+                in 5..12 -> "S${paramIdx - 4} $pct"
+                else -> pct
+            }
             else -> pct
         }
     }
+
+    val WAVE6_SCALES = arrayOf("CHROM", "MAJOR", "MINOR", "PENT", "DORIAN")
+    val TURG_LENS = arrayOf(2, 4, 5, 7, 8, 12, 16)
+    val POLY6_RATIOS = arrayOf("/8", "/6", "/5", "/4", "/3", "/2", "1×", "×2", "×3", "×4", "×5", "×6", "×8")
+    val POLY6_MODS = arrayOf("NONE", "ROTATE", "HALF-T", "P-MUTE", "HUMAN")
+    val PROG4_QUALS = arrayOf("MAJ", "MIN", "7", "MAJ7", "SUS4", "DIM")
+    val CHRD3_VOICINGS = arrayOf("CLOSE", "OPEN", "DROP2", "SUS", "POWER")
+    val QUADL_MODES = arrayOf("FREE", "QUAD90", "PHASE", "DIVIDE")
+    val QUADL_SHAPES = arrayOf("SINE", "TRI", "SAW", "SQR")
 
     fun jackName(kind: ModuleKind, portIdx: Int, isOut: Boolean): String = when (kind) {
         ModuleKind.VCO_COMPLEX -> if (isOut) arrayOf("OUT", "SUB", "SIN").getOrElse(portIdx) { "O$portIdx" }
@@ -581,6 +687,28 @@ object ParamFormat {
                                   else arrayOf("TRIG", "V/OCT", "METAL CV", "CHAOS CV").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.DRM_BONG    -> if (isOut) arrayOf("MIX", "LO OUT", "HI OUT").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("LO TRIG", "HI TRIG", "LO V/O", "HI V/O").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SEQ_DUAL8   -> if (isOut) arrayOf("CV A", "CV B", "TRIG 1", "TRIG 2").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK IN", "RST", "REV", "GLD CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SEQ_GRID8   -> if (isOut) "TRG ${portIdx + 1}"
+                                  else arrayOf("CLK IN", "RST", "ROT").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SEQ_CART4   -> if (isOut) arrayOf("V/OCT", "GATE", "XY CV").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("X CLK", "Y CLK", "RST", "RND").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SEQ_TURG1   -> if (isOut) arrayOf("V/OCT", "GATE", "PULSE").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK IN", "RST", "LCK CV", "LEN CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CLK_POLY6   -> if (isOut) "CH ${portIdx + 1}"
+                                  else arrayOf("CLK IN", "RST", "MOD", "PHS CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CV_PROG4    -> if (isOut) arrayOf("ROOT", "3RD", "5TH", "7TH", "BAR").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK IN", "RST", "ADV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CV_CHRD3    -> if (isOut) arrayOf("ROOT", "HRM 1", "HRM 2").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "VOIC CV", "KEY CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SEQ_MARK1   -> if (isOut) arrayOf("V/OCT", "GATE", "ACC").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK IN", "RST", "GRV CV", "LEAP CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CLK_SWNG4   -> if (isOut) arrayOf("MAIN", "SWNG", "TRIP", "ACC").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK IN", "RST", "SWG CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MOD_QUADL   -> if (isOut) "LFO ${portIdx + 1}"
+                                  else arrayOf("RATE CV", "SPRD CV", "RST").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MOD_CURV8   -> if (isOut) arrayOf("CV OUT", "EOC").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK IN", "RST", "SMTH CV").getOrElse(portIdx) { "I$portIdx" }
     }
 
     /** Returns (Full Parameter Name, concise help description) for discoverable footer readouts. */
@@ -998,6 +1126,88 @@ object ParamFormat {
             3 -> "High Decay" to "high voice strike decay"
             4 -> "Timbale FM" to "woody FM overtone ping depth"
             else -> "Vactrol Tail" to "organic LPG ring & brightness tail"
+        }
+        ModuleKind.SEQ_DUAL8 -> when (paramIdx) {
+            0 -> "Internal Tempo" to "clock speed when CLK IN is unpatched"
+            1 -> "Run / Stop" to "starts or pauses internal step clock"
+            2 -> "Pattern Length" to "active loop steps (1..8)"
+            3 -> "Direction" to "forward, reverse, pendulum, or random"
+            4 -> "Portamento Glide" to "smooths transitions on CV A & CV B"
+            in 5..12 -> "Row A Pitch" to "0..2V pitch CV for step ${paramIdx - 4}"
+            in 13..20 -> "Row B Mod CV" to "0..5V accent/filter CV for step ${paramIdx - 12}"
+            else -> "3-Way Trigger Switch" to "routes step to OFF, TRIG 1, or TRIG 2"
+        }
+        ModuleKind.SEQ_GRID8 -> when (paramIdx) {
+            in 0..7 -> "Channel ${paramIdx + 1} Steps" to "16-step trigger pattern bitmask"
+            8 -> "Channel Mutes" to "live performance mute switches"
+            in 9..16 -> "Channel ${paramIdx - 8} Length" to "independent polymeter loop length (1..16)"
+            17 -> "Internal Tempo" to "16th-note clock when CLK IN is unpatched"
+            18 -> "Run / Stop" to "starts or pauses internal clock"
+            else -> "Pattern Page" to "switches visible 8×8 grid between steps 1-8 and 9-16"
+        }
+        ModuleKind.SEQ_CART4 -> when (paramIdx) {
+            in 0..15 -> "Grid Note" to "quantized pitch for cell (${paramIdx % 4 + 1},${paramIdx / 4 + 1})"
+            16 -> "Traversal Mode" to "wrap, snake, ping-pong, or random walk"
+            17 -> "Scale Quantizer" to "snaps 4×4 matrix notes to musical scale"
+            else -> "Portamento Glide" to "smooths pitch transitions between cells"
+        }
+        ModuleKind.SEQ_TURG1 -> when (paramIdx) {
+            0 -> "Loop Lock" to "100%=locked loop, 50%=random, 0%=double-length inverted loop"
+            1 -> "Loop Length" to "shift-register loop length (2..16 steps)"
+            2 -> "Octave Range" to "melodic pitch span (0.5..3.5 octaves)"
+            3 -> "Scale Quantizer" to "quantizes shift-register output to musical scale"
+            else -> "Gate Density" to "probability of firing gate on each clock step"
+        }
+        ModuleKind.CLK_POLY6 -> when (paramIdx) {
+            0 -> "Master Tempo" to "internal BPM when CLK IN is unpatched"
+            1 -> "Run / Stop" to "starts or pauses all 6 clock channels"
+            2 -> "Phase Syncopation" to "offsets odd channels for instant polyrhythmic groove"
+            3 -> "MOD Input Action" to "MOD trigger rotates ratios, half-times, ping-mutes, or humanizes"
+            in 4..9 -> "Channel ${paramIdx - 3} Ratio" to "division or multiplication (/8..×8)"
+            else -> "Channel ${paramIdx - 9} Mute" to "live performance mute toggle"
+        }
+        ModuleKind.CV_PROG4 -> when (paramIdx) {
+            0 -> "Bar Length" to "clocks per chord stage (4, 8, 16, or 32)"
+            in 2..5 -> "Bar ${paramIdx - 1} Root" to "chord root note (C..B)"
+            else -> "Bar ${paramIdx - 5} Quality" to "MAJ, MIN, 7, MAJ7, SUS4, or DIM voicing"
+        }
+        ModuleKind.CV_CHRD3 -> when (paramIdx) {
+            0 -> "Harmony Scale" to "diatonic scale used to build harmonies"
+            1 -> "Key Root" to "musical key center (C..B)"
+            2 -> "Voicing Style" to "close, open, drop-2, suspended, or power chord"
+            else -> "Octave Spread" to "lifts top harmony voice up one octave"
+        }
+        ModuleKind.SEQ_MARK1 -> when (paramIdx) {
+            0 -> "Tonal Gravity" to "pull back toward scale root and fifth"
+            1 -> "Melodic Leap" to "stepwise motion ↔ wide arpeggio leaps"
+            2 -> "Note Density" to "probability of playing note vs rest"
+            3 -> "Scale" to "diatonic note palette"
+            4 -> "Key Root" to "musical key center (C..B)"
+            else -> "Octave Range" to "vertical pitch range for melody walker"
+        }
+        ModuleKind.CLK_SWNG4 -> when (paramIdx) {
+            0 -> "Master Tempo" to "internal BPM when CLK IN is unpatched"
+            1 -> "Run / Stop" to "starts or pauses master groove clock"
+            2 -> "Swing Feel" to "delays odd 16th notes (50% straight → 72% heavy shuffle)"
+            3 -> "Humanize Jitter" to "subtle organic micro-timing drift"
+            4 -> "Accent Interval" to "fires ACC pulse every 2, 3, 4, 6, or 8 steps"
+            else -> "Pulse Width" to "gate duration of output clock pulses"
+        }
+        ModuleKind.MOD_QUADL -> when (paramIdx) {
+            0 -> "Master Rate" to "base LFO frequency (0.05 Hz .. 18 Hz)"
+            1 -> "Spread / Phase" to "frequency spread or phase fan across the 4 LFOs"
+            2 -> "Mod Depth" to "output amplitude scaling"
+            3 -> "Sync Mode" to "free spread, true 90° quadrature, phase fan, or clock divide"
+            4 -> "Waveform" to "sine, triangle, ramp saw, or square"
+            else -> "Polarity" to "±5V bipolar or 0..+10V unipolar"
+        }
+        ModuleKind.MOD_CURV8 -> when (paramIdx) {
+            0 -> "Internal Rate" to "playback speed when CLK IN is unpatched"
+            1 -> "Curve Smooth" to "stepped bars (0%) ↔ silky spline automation (100%)"
+            2 -> "Loop Mode" to "continuous loop or one-shot automation curve"
+            3 -> "Polarity" to "0..+5V unipolar or ±5V bipolar CV"
+            4 -> "Stage Length" to "active stages (1..8)"
+            else -> "Stage ${paramIdx - 4} Level" to "automation curve height for step ${paramIdx - 4}"
         }
         else -> kind.title to kind.fullName
     }

@@ -600,6 +600,17 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::DRM_ZAP:     return std::make_unique<DrmZapSyndrum>(id);
         case ModuleType::DRM_CLNG:    return std::make_unique<DrmClangFm>(id);
         case ModuleType::DRM_BONG:    return std::make_unique<DrmVactrolBongo>(id);
+        case ModuleType::SEQ_DUAL8:   return std::make_unique<SeqDual8>(id);
+        case ModuleType::SEQ_GRID8:   return std::make_unique<SeqGrid8>(id);
+        case ModuleType::SEQ_CART4:   return std::make_unique<SeqCart4>(id);
+        case ModuleType::SEQ_TURG1:   return std::make_unique<SeqTuring1>(id);
+        case ModuleType::CLK_POLY6:   return std::make_unique<ClkPoly6>(id);
+        case ModuleType::CV_PROG4:    return std::make_unique<CvProg4>(id);
+        case ModuleType::CV_CHRD3:    return std::make_unique<CvChrd3>(id);
+        case ModuleType::SEQ_MARK1:   return std::make_unique<SeqMarkov1>(id);
+        case ModuleType::CLK_SWNG4:   return std::make_unique<ClkSwing4>(id);
+        case ModuleType::MOD_QUADL:   return std::make_unique<ModQuadLfo>(id);
+        case ModuleType::MOD_CURV8:   return std::make_unique<ModCurv8>(id);
     }
     return nullptr;
 }
