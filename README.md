@@ -94,11 +94,17 @@ cmake -S dsp -B dsp/build -DPATCHCART_BUILD_TESTS=ON
 cmake --build dsp/build -j
 ./dsp/build/patchcart_dsp_test
 
-# 2. Core KMP unit tests & Android Debug APK
-./gradlew :core:jvmTest :app:assembleDebug
+# 2. Core KMP unit tests, R8 Beta APK & Play Store Release AAB
+./gradlew :core:jvmTest :app:assembleBeta :app:bundleRelease
 ```
 
 Linux `x86_64` AppImages are built automatically by GitHub Actions (`.github/workflows/ci.yml`, `linux-appimage` job) with bundled SDL3 and headless smoke verification.
+
+---
+
+## Privacy & Play Store Compliance
+
+PatchCart is 100% offline with zero telemetry, zero ads, and no `INTERNET` permission. See [docs/PRIVACY_POLICY.md](docs/PRIVACY_POLICY.md) and [docs/PLAY_STORE_CHECKLIST.md](docs/PLAY_STORE_CHECKLIST.md).
 
 ---
 

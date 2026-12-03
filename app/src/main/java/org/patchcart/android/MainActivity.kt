@@ -149,7 +149,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
             } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 dsp.setMicEnabled(true)
             } else {
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_PERM)
+                showMicRationaleAndRequest()
             }
         }
         session.onHapticTick = { strong -> triggerHapticTick(strong) }
@@ -374,6 +374,39 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         }
     }
 
+    private fun showMicRationaleAndRequest() {
+        runOnUiThread {
+            if (shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+                AlertDialog.Builder(this)
+                    .setTitle("Microphone for MIC·1")
+                    .setMessage("PatchCart uses your microphone strictly for live local audio processing inside the MIC·1 module. Audio never leaves your device.")
+                    .setPositiveButton("CONTINUE") { _, _ ->
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_PERM)
+                    }
+                    .setNegativeButton("KEEP MUTED") { _, _ ->
+                        muteAllMicModules()
+                        hideSystemBars()
+                    }
+                    .setOnCancelListener {
+                        muteAllMicModules()
+                        hideSystemBars()
+                    }
+                    .show()
+            } else {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC_PERM)
+            }
+        }
+    }
+
+    private fun muteAllMicModules() {
+        for (m in session.doc.modules) {
+            if (m.kind == org.patchcart.core.ModuleKind.MIC_ENV) {
+                session.updateParam(m.id, 4, 0f, SystemClock.uptimeMillis())
+            }
+        }
+        refreshAll()
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_MIC_PERM) {
@@ -383,11 +416,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 session.setStatus("MIC LIVE INPUT READY", SystemClock.uptimeMillis())
             } else {
                 // Mute any MIC·1 modules gracefully if user declined mic permission
-                for (m in session.doc.modules) {
-                    if (m.kind == org.patchcart.core.ModuleKind.MIC_ENV) {
-                        session.updateParam(m.id, 4, 0f, SystemClock.uptimeMillis())
-                    }
-                }
+                muteAllMicModules()
                 session.setStatus("MIC PERMISSION DENIED", SystemClock.uptimeMillis())
             }
             refreshAll()

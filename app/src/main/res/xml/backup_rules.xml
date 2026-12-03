@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 9-11 explicit backup rules: back up ONLY user patches & prefs, exclude WAV recordings & temp share cache -->
+<full-backup-content>
+    <include domain="file" path="patches/" />
+    <include domain="file" path="prefs/" />
+    <exclude domain="file" path="recordings/" />
+</full-backup-content>

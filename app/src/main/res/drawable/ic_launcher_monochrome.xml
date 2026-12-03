@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 13+/16 Material You monochrome themed launcher glyph -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.72" android:scaleY="0.72">
+        <!-- Outer module frame outline -->
+        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="4"
+            android:pathData="M24,22H84V84H24Z" />
+        <!-- Header divider -->
+        <path android:fillColor="#FFFFFF" android:pathData="M26,34H82V37H26Z" />
+        <!-- Dual dials -->
+        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="3.2"
+            android:pathData="M34,43H48V57H34Z M60,43H74V57H60Z" />
+        <path android:fillColor="#FFFFFF" android:pathData="M40,44H42V51H40Z M66,49H73V51H66Z" />
+        <!-- Three jacks -->
+        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="3"
+            android:pathData="M32,65H40V73H32Z M50,65H58V73H50Z M68,65H76V73H68Z" />
+        <!-- Patch cord arc -->
+        <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="3.6"
+            android:strokeLineCap="round"
+            android:pathData="M36,69 Q54,88 72,69" />
+    </group>
+</vector>

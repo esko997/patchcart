@@ -11,6 +11,11 @@ add_library(patchcart_jni SHARED
     audio_host.cpp
 )
 
+# Mandatory Google Play 16 KB ELF page-size alignment for Android 15+/16+ devices
+target_link_options(patchcart_jni PRIVATE
+    "-Wl,-z,max-page-size=16384"
+)
+
 target_link_libraries(patchcart_jni PRIVATE
     patchcart_dsp
     aaudio
