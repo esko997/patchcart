@@ -50,6 +50,10 @@ object ParamFormat {
                 in 10..17 -> "STEP ${paramIdx - 9} GATE ${if (v >= 0.5f) "ON" else "OFF"}"
                 else -> pct
             }
+            ModuleKind.BUS_6 -> when (paramIdx) {
+                0 -> arrayOf("BANK A (B1-B6)", "BANK B (B7-B12)", "BANK C (B13-B18)", "BANK D (B19-B24)")[v.roundToInt().coerceIn(0, 3)]
+                else -> pct
+            }
             ModuleKind.OUT_MASTER -> "LEVEL $pct"
             ModuleKind.VCA_MIX -> when (paramIdx) {
                 0 -> "CH1 $pct"; 1 -> "CH2 $pct"; 2 -> "AUX3 $pct"; 3 -> "AUX4 $pct"
@@ -774,6 +778,24 @@ object ParamFormat {
         val medium = if (fullName.isNotEmpty()) "$valStr · $fullName" else short
         val full = if (desc.isNotEmpty()) "$valStr · $fullName - $desc" else medium
         return Triple(short, medium, full)
+    }
+
+    /** Returns a crisp, human-readable control name (e.g. CUTOFF, DECAY, FOLD, RATE) for Macro knob auto-relabeling. */
+    fun paramControlName(kind: ModuleKind, paramIdx: Int): String {
+        val raw = formatParam(kind, paramIdx, 0.5f).substringBefore(' ').trim().uppercase()
+        return when (raw) {
+            "CUT" -> "CUTOFF"
+            "RES" -> "RESO"
+            "ATK" -> "ATTACK"
+            "DEC" -> "DECAY"
+            "SUS" -> "SUSTAIN"
+            "REL" -> "RELEASE"
+            "FDBK" -> "FEEDBK"
+            "DRV" -> "DRIVE"
+            "AMT" -> "AMOUNT"
+            "MOD" -> "MOD"
+            else -> if (raw.isNotEmpty() && !raw.endsWith("%")) raw.take(8) else "PARAM ${paramIdx + 1}"
+        }
     }
 
     /** Returns (Full Jack Name, concise explanation) for every jack across all 53 modules. */

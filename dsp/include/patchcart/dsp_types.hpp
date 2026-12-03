@@ -12,7 +12,9 @@ constexpr int MAX_PORTS = 16;             // Max inputs or outputs per module
 constexpr int MAX_PARAMS = 24;            // Max float parameters per module
 constexpr int MAX_MODULES = 128;
 constexpr int MAX_CABLES = 512;
-constexpr int BUS_CHANNELS = 6;           // BUS·6 channels B1..B6
+constexpr int BUS_CHANNELS = 6;           // Ports per BUS·6 module (6 sends + 6 receives)
+constexpr int BUS_BANKS    = 4;           // 4 selectable Bus Banks (A:1-6, B:7-12, C:13-18, D:19-24)
+constexpr int TOTAL_BUS_CHANNELS = BUS_CHANNELS * BUS_BANKS; // 24 independent virtual summing rails!
 constexpr int SCOPE_SAMPLES = 64;
 
 constexpr float AUDIO_NOMINAL_V = 5.0f;   // ±5V = 10 Vpp nominal audio

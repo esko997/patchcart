@@ -57,6 +57,12 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private var aHoldFired: Boolean = false
     private var lastHatX: Int = 0
     private var lastHatY: Int = 0
+    private var touchActive: Boolean = false
+    private var lastRx: Float = 0f
+    private var lastRy: Float = 0f
+    private var rightStickGuard: Boolean = false
+    private var guardRx: Float = 0f
+    private var guardRy: Float = 0f
 
     private val fineHeld: Boolean get() = l2Held || l2AxisHeld
     private val r2Active: Boolean get() = r2Held || r2AxisHeld
@@ -101,7 +107,9 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         painter = RackPainter(session)
         displayManager = getSystemService(DisplayManager::class.java)
 
-        primaryView = RackView(this, session, painter, displayIndex = 0) { batteryPct }
+        primaryView = RackView(this, session, painter, displayIndex = 0, batteryProvider = { batteryPct }) { down ->
+            onTouchActiveChanged(down)
+        }
         setContentView(primaryView)
 
         controllerDetector = ControllerDetector(this) { connected ->
@@ -149,9 +157,38 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
 
     override fun onPause() {
         mainHandler.removeCallbacks(aHoldTask)
+        resetAnalogSticksOnFocusOrTouch(armGuard = true)
         detachSecondaryDisplay()
         dsp.stopAudio()
         super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        resetAnalogSticksOnFocusOrTouch(armGuard = true)
+    }
+
+    private fun onTouchActiveChanged(down: Boolean) {
+        touchActive = down
+        if (down && (abs(lastRx) > 0.18f || abs(lastRy) > 0.18f)) {
+            // Guard against Retroid/Android touch+right-stick latch bug: ignore stale/stuck stick readings until centered or moved!
+            rightStickGuard = true
+            guardRx = lastRx
+            guardRy = lastRy
+        }
+    }
+
+    private fun resetAnalogSticksOnFocusOrTouch(armGuard: Boolean) {
+        l2AxisHeld = false
+        r2AxisHeld = false
+        session.l2ModifierHeld = fineHeld
+        lastHatX = 0
+        lastHatY = 0
+        if (armGuard && (abs(lastRx) > 0.18f || abs(lastRy) > 0.18f)) {
+            rightStickGuard = true
+            guardRx = lastRx
+            guardRy = lastRy
+        }
     }
 
     override fun onDestroy() {
@@ -197,7 +234,9 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 override fun onCreate(savedInstanceState: Bundle?) {
                     super.onCreate(savedInstanceState)
                     window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    val v = RackView(context, session, painter, displayIndex = 1) { batteryPct }
+                    val v = RackView(context, session, painter, displayIndex = 1, batteryProvider = { batteryPct }) { down ->
+                        onTouchActiveChanged(down)
+                    }
                     secondaryView = v
                     setContentView(v)
                 }
@@ -408,6 +447,10 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     }
 
     private fun handleMotion(event: MotionEvent): Boolean {
+        val isJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
+            (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+        if (!isJoystick || event.actionMasked != MotionEvent.ACTION_MOVE) return false
+
         val now = SystemClock.uptimeMillis()
         var handled = false
 
@@ -444,12 +487,27 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         }
 
         // 3. Right stick pans wide / multi-row 3U racks both horizontally and vertically!
+        // Respects hardware flat deadzone, clamps to maxScroll, and guards against Retroid touch+stick latch!
         val rx = event.getAxisValue(MotionEvent.AXIS_Z)
         val ry = event.getAxisValue(MotionEvent.AXIS_RZ)
-        if (abs(rx) > 0.25f || abs(ry) > 0.25f) {
+        lastRx = rx
+        lastRy = ry
+        val flatX = event.device?.getMotionRange(MotionEvent.AXIS_Z, event.source)?.flat ?: 0f
+        val flatY = event.device?.getMotionRange(MotionEvent.AXIS_RZ, event.source)?.flat ?: 0f
+        val dzX = maxOf(0.28f, flatX + 0.08f)
+        val dzY = maxOf(0.28f, flatY + 0.08f)
+
+        if (rightStickGuard) {
+            val centered = abs(rx) < 0.20f && abs(ry) < 0.20f
+            val movedDeliberately = !touchActive && (abs(rx - guardRx) > 0.22f || abs(ry - guardRy) > 0.22f)
+            if (centered || movedDeliberately) {
+                rightStickGuard = false
+            }
+        }
+        if (!rightStickGuard && !touchActive && session.menuKind == MenuKind.NONE && (abs(rx) > dzX || abs(ry) > dzY)) {
             val vp = session.activeViewport()
-            if (abs(rx) > 0.25f) vp.scrollX = (vp.scrollX + (rx * 14f).toInt()).coerceAtLeast(0)
-            if (abs(ry) > 0.25f) vp.scrollY = (vp.scrollY + (ry * 14f).toInt()).coerceAtLeast(0)
+            if (abs(rx) > dzX) vp.scrollX = (vp.scrollX + (rx * 14f).toInt()).coerceIn(0, vp.maxScrollX)
+            if (abs(ry) > dzY) vp.scrollY = (vp.scrollY + (ry * 14f).toInt()).coerceIn(0, vp.maxScrollY)
             handled = true
         }
 

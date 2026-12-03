@@ -79,6 +79,9 @@ object TargetId {
     }
 }
 
+/** Drawn faceplate bounds used strictly for tap-to-focus module (never enters HitMap spatial cursor!). */
+data class ModuleRect(val modId: Int, val x: Int, val y: Int, val w: Int, val h: Int)
+
 /**
  * Decoupled display viewport looking into any [RackCase] at integer [zoomOutSteps] and pixel-snapped scroll.
  */
@@ -100,6 +103,7 @@ class RackViewport(
     var pendingJackId: Int = -1
     var activeRowIndex: Int = 0
     val hits = HitMap()
+    val moduleRects = ArrayList<ModuleRect>(32)
 
     val jackX = HashMap<Int, Int>(96)
     val jackY = HashMap<Int, Int>(96)
@@ -143,8 +147,10 @@ class RackSession(
     var pickerParamIdx: Int = -1
     var pickerOptions: List<String> = emptyList()
 
-    // L2 shortcut chord indicator & cursor jump-back breadcrumb
+    // L2 shortcut chord indicator, module arrival border flash & cursor jump-back breadcrumb
     var l2ModifierHeld: Boolean = false
+    var focusedModId: Int = -1
+    var focusedModFlashMs: Long = 0L
     private var prevFocusDisplay: Int = -1
     private var prevFocusCase: Int = -1
     private var prevFocusTargetId: Int = -1
@@ -428,12 +434,32 @@ class RackSession(
         val m = doc.moduleById(modId) ?: return
         if (mk.bindings.none { it.modId == modId && it.paramIdx == paramIdx }) {
             mk.bindings += MacroBinding(modId, paramIdx, 0f, 1f)
-            if (mk.name.startsWith("MACRO ")) {
-                mk.name = "${m.label.take(4)}·P${paramIdx + 1}"
-            }
+        }
+        // Relabel macro knob after the control it's assigned to (e.g. CUTOFF, DECAY, FOLD, RATE)!
+        if (mk.bindings.size == 1 || mk.name.startsWith("MACRO ")) {
+            mk.name = ParamFormat.paramControlName(m.kind, paramIdx)
         }
         macroLearnIdx = -1
-        setStatus("BOUND ${mk.name} → ${m.label} (${mk.bindings.size}×)", nowMs)
+        setStatus("BOUND M${macroIdx + 1} (${mk.name}) → ${m.label}", nowMs)
+    }
+
+    /** Returns the rack module ID currently focused in [vp], or -1 if focusing header/macro/none. */
+    fun focusedModIdForViewport(vp: RackViewport): Int {
+        val id = vp.focusTargetId
+        if (id <= 0) return -1
+        val mid = TargetId.modId(id)
+        return if (mid in 1 until 0xFE00) mid else -1
+    }
+
+    /** Triggers a crisp module border flash whenever focus crosses from one module into another. */
+    fun noteFocusChange(vp: RackViewport, nowMs: Long) {
+        val mid = focusedModIdForViewport(vp)
+        if (mid > 0 && mid != focusedModId) {
+            focusedModId = mid
+            focusedModFlashMs = nowMs
+        } else if (mid <= 0) {
+            focusedModId = -1
+        }
     }
 
     fun syncMicFromDoc() {
@@ -557,6 +583,7 @@ class RackSession(
 
     /** Returns `(title, paramIdx, options)` for any multi-choice (>2 option) module button, or null if simple toggle. */
     fun buttonChoicesFor(kind: ModuleKind, sub: Int): Triple<String, Int, List<String>>? = when (kind) {
+        ModuleKind.BUS_6       -> Triple("BUS·6 CHANNEL BANK", 0, listOf("BANK A (B1-B6)", "BANK B (B7-B12)", "BANK C (B13-B18)", "BANK D (B19-B24)"))
         ModuleKind.VCO_COMPLEX -> if (sub in 0..2) Triple("VCO·1 WAVEFORM", 2, listOf("SAW", "TRIANGLE", "PULSE")) else null
         ModuleKind.VCO_TZFM    -> if (sub in 0..2) Triple("VCO·2 WAVEFORM", 2, listOf("SINE", "SAW", "PULSE")) else null
         ModuleKind.VCF_SVF     -> if (sub in 0..2) Triple("VCF·1 FILTER MODE", 3, listOf("LOW-PASS", "BAND-PASS", "HIGH-PASS")) else null
@@ -642,6 +669,7 @@ class RackSession(
         vp.scrollX = targetScrollX
         vp.scrollY = targetScrollY
         vp.focusTargetId = primaryTargetForModule(m)
+        noteFocusChange(vp, nowMs)
         onHapticTick?.invoke(false)
         setStatus("FOCUS ${m.label}", nowMs, "${m.label} · ${m.kind.fullName}")
         return true
@@ -973,6 +1001,7 @@ class RackSession(
         val next = vp.hits.moveSpatial(prev, dx, dy)
         if (next > 0 && next != prev) {
             vp.focusTargetId = next
+            noteFocusChange(vp, nowMs)
             autoScrollToTarget(vp, next)
             describeTarget(next, nowMs)
         } else {
@@ -1094,7 +1123,7 @@ class RackSession(
     }
 
     fun menuItemCount(): Int = when (menuKind) {
-        MenuKind.ADD_MODULE -> modulesInMenuCategory().size + 2 // + ADD ROW, + ADD CASE
+        MenuKind.ADD_MODULE -> modulesInMenuCategory().size + 3 // + BUS·6, + ADD ROW, + ADD CASE
         MenuKind.PATCHES -> 1 + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + Presets + 4 Load + 4 Save
         MenuKind.MODULE_EDIT -> 6 + moduleEditTuneActions().size // Left, Right, Up Row, Down Row, Next Skiff, Delete + Auto-Tune!
         MenuKind.INFO -> 6 // Theme, Haptics, Notches, Master Mute, Undo, Redo
@@ -1131,7 +1160,27 @@ class RackSession(
                     dstVp.activeRowIndex = targetRow
                     menuKind = MenuKind.NONE
                     setStatus("ADDED ${inst.label} → S${targetCase + 1}·R${targetRow + 1}", nowMs)
-                } else if (index == mods.size) {
+                } else if (index == mods.size && c != null) {
+                    // Quick "+ BUS·6" shortcut available from any category in +MOD!
+                    pushUndoSnapshot()
+                    val targetRow = if (addTargetRowIndex >= c.rows.size) {
+                        c.rows += RackRow()
+                        c.rows.lastIndex
+                    } else {
+                        addTargetRowIndex.coerceAtLeast(0)
+                    }
+                    val inst = doc.addModuleToRow(ModuleKind.BUS_6, targetCase, targetRow)
+                    dsp.syncFullPatch(doc)
+                    val dstDisplay = if (dualDisplayActive) {
+                        viewports.indexOfFirst { it.caseIndex == targetCase && it.mode == ViewportMode.RACK }
+                            .takeIf { it >= 0 } ?: 0
+                    } else 0
+                    val dstVp = viewports[dstDisplay]
+                    if (!dualDisplayActive) dstVp.caseIndex = targetCase
+                    dstVp.activeRowIndex = targetRow
+                    menuKind = MenuKind.NONE
+                    setStatus("ADDED ${inst.label} → S${targetCase + 1}·R${targetRow + 1} (TAP BANK A-D)", nowMs)
+                } else if (index == mods.size + 1) {
                     pushUndoSnapshot()
                     if (c != null) {
                         c.rows += RackRow()
@@ -1140,7 +1189,7 @@ class RackSession(
                         menuKind = MenuKind.NONE
                         setStatus("ADDED ROW ${c.rows.size} TO ${c.name}", nowMs)
                     }
-                } else if (index == mods.size + 1) {
+                } else if (index == mods.size + 2) {
                     pushUndoSnapshot()
                     val id = doc.cases.size
                     doc.cases += RackCase(id, "SKIFF ${id + 1}")
@@ -1299,6 +1348,12 @@ class RackSession(
 
         if (hit <= 0) {
             vp.pendingJackId = -1
+            // Check drawn module faceplate rects (kept outside HitMap so D-pad cursor never lands on empty body!)
+            val bodyRect = vp.moduleRects.lastOrNull { lx in it.x until (it.x + it.w) && ly in it.y until (it.y + it.h) }
+            if (bodyRect != null) {
+                tapBodyModId = bodyRect.modId
+                tapBodyDisplay = activeDisplay
+            }
             dragPanActive = true
             dragPanStartX = lx
             dragPanStartY = ly
@@ -1311,18 +1366,6 @@ class RackSession(
         val modId = TargetId.modId(hit)
         val sub = TargetId.subIdx(hit)
 
-        // Tapping empty module faceplate pans if dragged, or snaps focus cursor straight to that module on tap!
-        if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_BODY && modId > 0) {
-            vp.pendingJackId = -1
-            tapBodyModId = modId
-            tapBodyDisplay = activeDisplay
-            dragPanActive = true
-            dragPanStartX = lx
-            dragPanStartY = ly
-            dragPanStartScrollX = vp.scrollX
-            dragPanStartScrollY = vp.scrollY
-            return
-        }
         // Quick-tapping module title snaps cursor to that module (long-press title or press A opens EDIT!)
         if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_TITLE && modId > 0) {
             focusModuleById(activeDisplay, modId, nowMs, recordBreadcrumb = true)
@@ -1336,6 +1379,7 @@ class RackSession(
         }
 
         vp.focusTargetId = hit
+        noteFocusChange(vp, nowMs)
         when (kind) {
             TargetId.KIND_DIAL -> {
                 // If in Macro Learn mode, tapping ANY rack dial immediately binds it!
@@ -1643,6 +1687,12 @@ class RackSession(
         }
         val m = doc.moduleById(modId) ?: return
         when (m.kind) {
+            ModuleKind.BUS_6 -> {
+                val next = ((doc.param(modId, 0).roundToInt() + 1) % 4).toFloat()
+                updateParam(modId, 0, next, nowMs)
+                val labels = arrayOf("BANK A (B1-B6)", "BANK B (B7-B12)", "BANK C (B13-B18)", "BANK D (B19-B24)")
+                setStatus("${m.label} ${labels[next.toInt()]}", nowMs)
+            }
             ModuleKind.VCO_COMPLEX -> {
                 updateParam(modId, 2, sub.toFloat(), nowMs)
                 setStatus("${m.label} WAVE: ${arrayOf("SAW", "TRI", "PLS")[sub.coerceIn(0, 2)]}", nowMs)

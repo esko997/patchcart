@@ -59,6 +59,33 @@ int main() {
         for (float s : buf) energy += s * s;
         if (std::sqrt(energy / buf.size()) < 0.2) return fail("BUS_6 summing silent");
         std::cout << "[PASS] BUS_6 zero-latency active summing\n";
+
+        // 2b. BUS_6 multi-bank isolation (Bank B = B7..B12 does NOT bleed into Bank A = B1..B6)
+        Engine eng2(SR);
+        int32_t oscA  = eng2.addModule(ModuleType::VCO_COMPLEX);
+        int32_t busA1 = eng2.addModule(ModuleType::BUS_6); // Bank A (0)
+        int32_t busB1 = eng2.addModule(ModuleType::BUS_6); // Bank B (1)
+        int32_t busB2 = eng2.addModule(ModuleType::BUS_6); // Bank B (1)
+        int32_t outL  = eng2.addModule(ModuleType::OUT_MASTER);
+        eng2.setParam(busA1, 0, 0.0f);
+        eng2.setParam(busB1, 0, 1.0f);
+        eng2.setParam(busB2, 0, 1.0f);
+        eng2.addCable(oscA, 2, busB1, 0); // send to Bank B ch 0 (B7)
+        eng2.addCable(busA1, 0, outL, 0); // receive from Bank A ch 0 (B1) -> must be SILENT!
+        eng2.commit();
+        std::vector<float> bufIso(1024 * 2, 0.0f);
+        eng2.render(bufIso.data(), 1024);
+        double leak = 0.0;
+        for (float s : bufIso) leak += s * s;
+        if (leak > 1e-6) return fail("BUS_6 Bank B leaked into Bank A");
+        // Now connect Bank B receiver (busB2) -> outL -> must carry signal!
+        eng2.addCable(busB2, 0, outL, 1);
+        eng2.commit();
+        eng2.render(bufIso.data(), 1024);
+        double bankBEnergy = 0.0;
+        for (float s : bufIso) bankBEnergy += s * s;
+        if (std::sqrt(bankBEnergy / bufIso.size()) < 0.2) return fail("BUS_6 Bank B signal silent");
+        std::cout << "[PASS] BUS_6 multi-bank isolation & routing (Banks A-D / 24 rails)\n";
     }
 
     // 3. Feedback loop fuzzer

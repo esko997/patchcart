@@ -222,20 +222,25 @@ internal object ModulePainters {
         rp.drawJack(px, vp, m.id, 1, true,  "GAT", x + 126, jy, Cart.lane(2))
     }
 
-    // ---- 5. BUS·6 ----
+    // ---- 5. BUS·6 (4 Selectable Banks: A=B1-B6, B=B7-B12, C=B13-B18, D=B19-B24) ----
     private fun drawBus(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int) {
-        val labels = arrayOf("B1", "B2", "B3", "B4", "B5", "B6")
+        val bank = rp.session.doc.param(m.id, 0).roundToInt().coerceIn(0, 3)
+        val bankTags = arrayOf("A:1-6", "B:7-12", "C:13-18", "D:19-24")
+        val bankAccents = intArrayOf(Cart.lane(6), Cart.lane(0), Cart.lane(2), Cart.lane(3))
+        rp.drawBtn(px, vp, m.id, 0, x + 5, y + 16, w - 10, 12, bankTags[bank], bank > 0, bankAccents[bank])
+
+        val baseCh = bank * 6 + 1
         val cols = intArrayOf(Cart.lane(1), Cart.lane(2), Cart.lane(4), Cart.lane(3), Cart.lane(6), Cart.lane(6))
-        val spacing = ((h - 24) / 6).coerceAtLeast(24)
+        val spacing = ((h - 36) / 6).coerceAtLeast(28)
         for (i in 0 until 6) {
-            val cy = y + 26 + i * spacing
-            val active = abs(rp.session.telemetry.busPeak[i]) > 0.05f
+            val cy = y + 42 + i * spacing
+            val active = abs(rp.session.telemetry.outPeak(m.id, i)) > 0.05f
             if (active) {
                 px.rect(x + 4, cy - 6, w - 8, 13, Cart.BAND)
-                px.rect(x + 4, cy - 6, 2, 13, Cart.lane(6))
+                px.rect(x + 4, cy - 6, 2, 13, bankAccents[bank])
             }
             rp.drawJack(px, vp, m.id, i, false, "", x + 13, cy, cols[i])
-            px.textCenter(labels[i], x + w / 2, cy - 3, if (active) Cart.BONE else Cart.FOG)
+            px.textCenter("B${baseCh + i}", x + w / 2, cy - 3, if (active) Cart.BONE else Cart.FOG)
             rp.drawJack(px, vp, m.id, i, true, "", x + w - 13, cy, cols[i])
         }
     }

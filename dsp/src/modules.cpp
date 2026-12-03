@@ -484,7 +484,9 @@ void Seq8::fillAuxTelemetry(float aux[4]) const noexcept {
 // (Engine resolves BUS_6 channels directly as zero-latency virtual summing rails!)
 // ============================================================================
 BusLink::BusLink(int32_t id)
-    : Module(id, ModuleType::BUS_6, /*in*/BUS_CHANNELS, /*out*/BUS_CHANNELS, /*params*/0) {}
+    : Module(id, ModuleType::BUS_6, /*in*/BUS_CHANNELS, /*out*/BUS_CHANNELS, /*params*/1) {
+    setParam(0, 0.0f); // Bank 0..3 (A:1-6, B:7-12, C:13-18, D:19-24)
+}
 
 void BusLink::process(const ProcessContext& ctx) noexcept {
     const int n = ctx.blockSize;

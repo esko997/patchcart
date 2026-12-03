@@ -33,7 +33,7 @@ enum class ModuleKind(
     ENV_FUNC(2,     "ENV·1",  "Dual Function / Slew",    ModuleCategory.ENV,    78,  2, 3, 2, 5),
     LFO_NOISE(3,    "LFO·1",  "Dual LFO + Noise / S&H",  ModuleCategory.MOD,    82,  4, 2, 4, 3),
     SEQ_8(4,        "SEQ·8",  "8-Step Sequencer",        ModuleCategory.SEQ,    148, 3, 2, 3, 18),
-    BUS_6(5,        "BUS·6",  "6-Ch Inter-Display Bus",  ModuleCategory.MOD,    58,  6, 6, 6, 0),
+    BUS_6(5,        "BUS·6",  "6-Ch Bus Link (Banks A-D)", ModuleCategory.MOD,  58, 6, 6, 6, 1),
     OUT_MASTER(6,   "OUT·M",  "Master Stereo Out",       ModuleCategory.PLAY,   72,  7, 2, 0, 1),
     VCA_MIX(7,      "VCA·2",  "Dual VCA + 4-Ch Mixer",   ModuleCategory.MOD,    90,  0, 6, 3, 5),
     DLY_BBD(8,      "DLY·1",  "Stereo BBD / Tape Delay", ModuleCategory.FX,     88,  5, 4, 2, 5),
@@ -255,7 +255,7 @@ data class PatchDocument(
             0f, 3f, 7f, 10f, 12f, 7f, 5f, 3f,
             1f, 1f, 0f, 1f, 1f, 0f, 1f, 1f,
         )
-        ModuleKind.BUS_6       -> mutableListOf()
+        ModuleKind.BUS_6       -> mutableListOf(0f) // Bank 0=A(1-6), 1=B(7-12), 2=C(13-18), 3=D(19-24)
         ModuleKind.OUT_MASTER  -> mutableListOf(0.76f)
         ModuleKind.VCA_MIX     -> mutableListOf(0.85f, 0.80f, 0.65f, 0.65f, 1.0f)
         ModuleKind.DLY_BBD     -> mutableListOf(0.36f, 0.45f, 0.34f, 0.65f, 0.35f)

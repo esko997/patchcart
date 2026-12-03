@@ -73,11 +73,18 @@ bool Engine::removeModule(int32_t moduleId) {
 }
 
 void Engine::setParam(int32_t moduleId, int paramIndex, float value) {
-    std::lock_guard<std::mutex> lock(ctrlMutex_);
-    auto it = modules_.find(moduleId);
-    if (it != modules_.end()) {
-        it->second->setParam(paramIndex, value);
+    bool needRecommit = false;
+    {
+        std::lock_guard<std::mutex> lock(ctrlMutex_);
+        auto it = modules_.find(moduleId);
+        if (it != modules_.end()) {
+            it->second->setParam(paramIndex, value);
+            if (it->second->type() == ModuleType::BUS_6 && paramIndex == 0) {
+                needRecommit = true;
+            }
+        }
     }
+    if (needRecommit) commit();
 }
 
 float Engine::getParam(int32_t moduleId, int paramIndex) const {
@@ -140,52 +147,60 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
     auto plan = std::make_shared<CompiledPlan>();
 
     // Separate non-BUS DSP modules from BUS_6 modules.
-    // BUS_6 channels (0..5) act as zero-latency virtual summing rails between any modules patched into them!
+    // BUS_6 banks (0..3) x 6 ports = 24 zero-latency virtual summing rails between any modules patched into them!
     std::vector<int32_t> dspIds;
-    std::unordered_map<int32_t, bool> isBusMod;
+    std::unordered_map<int32_t, int> busBankById;
     for (const auto& [id, mod] : modules_) {
         plan->keepAlive.push_back(mod);
         if (mod->type() == ModuleType::BUS_6) {
-            isBusMod[id] = true;
-            plan->busModuleIds.push_back(id);
+            const int bank = std::clamp(static_cast<int>(std::lround(mod->getParam(0))), 0, BUS_BANKS - 1);
+            busBankById[id] = bank;
+            plan->busModules.push_back({ id, bank });
         } else {
             dspIds.push_back(id);
         }
     }
     std::sort(dspIds.begin(), dspIds.end());
-    std::sort(plan->busModuleIds.begin(), plan->busModuleIds.end());
+    std::sort(plan->busModules.begin(), plan->busModules.end(),
+              [](const CompiledPlan::BusModuleEntry& a, const CompiledPlan::BusModuleEntry& b) {
+                  return a.moduleId < b.moduleId;
+              });
 
     // Collect effective direct edges:
     // 1) Normal module -> module cables
-    // 2) Virtual bus edges: any (src -> BUS_6.in[ch]) paired with any (BUS_6.out[ch] -> dst)
+    // 2) Virtual bus edges: any (src -> BUS_6[bank].in[port]) paired with any (BUS_6[bank].out[port] -> dst)
     struct ResolvedEdge {
         int32_t fromMod;
         int32_t fromPort;
         int32_t toMod;
         int32_t toPort;
-        int busChannel; // -1 if direct, 0..5 if via bus
+        int busChannel; // -1 if direct, 0..TOTAL_BUS_CHANNELS-1 if via bus
     };
     std::vector<ResolvedEdge> resolvedEdges;
-    std::vector<std::pair<int32_t, int32_t>> busSenders[BUS_CHANNELS];   // (fromMod, fromPort)
-    std::vector<std::pair<int32_t, int32_t>> busReceivers[BUS_CHANNELS]; // (toMod, toPort)
+    std::vector<std::pair<int32_t, int32_t>> busSenders[TOTAL_BUS_CHANNELS];   // (fromMod, fromPort)
+    std::vector<std::pair<int32_t, int32_t>> busReceivers[TOTAL_BUS_CHANNELS]; // (toMod, toPort)
 
     for (const auto& c : cables_) {
-        const bool fromBus = isBusMod.count(c.fromModule) > 0;
-        const bool toBus   = isBusMod.count(c.toModule) > 0;
+        const auto itFromBus = busBankById.find(c.fromModule);
+        const auto itToBus   = busBankById.find(c.toModule);
+        const bool fromBus = (itFromBus != busBankById.end());
+        const bool toBus   = (itToBus   != busBankById.end());
         if (!fromBus && !toBus) {
             resolvedEdges.push_back({ c.fromModule, c.fromPort, c.toModule, c.toPort, -1 });
         } else if (!fromBus && toBus) {
             if (c.toPort >= 0 && c.toPort < BUS_CHANNELS) {
-                busSenders[c.toPort].push_back({ c.fromModule, c.fromPort });
+                const int globalCh = itToBus->second * BUS_CHANNELS + c.toPort;
+                busSenders[globalCh].push_back({ c.fromModule, c.fromPort });
             }
         } else if (fromBus && !toBus) {
             if (c.fromPort >= 0 && c.fromPort < BUS_CHANNELS) {
-                busReceivers[c.fromPort].push_back({ c.toModule, c.toPort });
+                const int globalCh = itFromBus->second * BUS_CHANNELS + c.fromPort;
+                busReceivers[globalCh].push_back({ c.toModule, c.toPort });
             }
         }
     }
 
-    for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
+    for (int ch = 0; ch < TOTAL_BUS_CHANNELS; ++ch) {
         for (const auto& s : busSenders[ch]) {
             for (const auto& r : busReceivers[ch]) {
                 resolvedEdges.push_back({ s.first, s.second, r.first, r.second, ch });
@@ -261,9 +276,9 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
         plan->order.push_back(node);
     }
 
-    // Reserve BUS_CHANNELS telemetry/summing buffers at the end
+    // Reserve TOTAL_BUS_CHANNELS (24) telemetry/summing buffers at the end
     plan->busBufBase = nextBuf;
-    nextBuf += BUS_CHANNELS;
+    nextBuf += TOTAL_BUS_CHANNELS;
     plan->totalBuffers = nextBuf;
     plan->buffers.assign(static_cast<size_t>(nextBuf) * BLOCK_SIZE, 0.0f);
     plan->prevBuffers.assign(static_cast<size_t>(nextBuf) * BLOCK_SIZE, 0.0f);
@@ -293,7 +308,7 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
     }
     // Final group [order.size()] = bus channel accumulation for telemetry / bus LEDs
     plan->copyOffset.push_back(static_cast<int>(plan->preModuleCopies.size()));
-    for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
+    for (int ch = 0; ch < TOTAL_BUS_CHANNELS; ++ch) {
         for (const auto& s : busSenders[ch]) {
             const int srcOrd = orderIndex.at(s.first);
             const int srcBuf = plan->order[srcOrd].outBufIdx[s.second];
@@ -357,7 +372,7 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
     std::memset(outR, 0, sizeof(float) * BLOCK_SIZE);
     if (plan.totalBuffers > 0) {
         std::memset(plan.buffers.data() + static_cast<size_t>(plan.busBufBase) * BLOCK_SIZE,
-                    0, sizeof(float) * BUS_CHANNELS * BLOCK_SIZE);
+                    0, sizeof(float) * TOTAL_BUS_CHANNELS * BLOCK_SIZE);
     }
 
     const int nodeCount = static_cast<int>(plan.order.size());
@@ -462,14 +477,23 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
             tel.crtB[i]  = crtRingB_[(crtWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
         }
 
-        // Bus channel signed peaks
-        for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
+        // Bus channel signed peaks across all 24 rails (4 banks x 6)
+        float railPeak[TOTAL_BUS_CHANNELS]{};
+        for (int ch = 0; ch < TOTAL_BUS_CHANNELS; ++ch) {
             const float* b = curBase + static_cast<size_t>(plan.busBufBase + ch) * BLOCK_SIZE;
             float best = 0.0f;
             for (int s = 0; s < BLOCK_SIZE; ++s) {
                 if (std::fabs(b[s]) > std::fabs(best)) best = b[s];
             }
-            tel.busPeak[ch] = best;
+            railPeak[ch] = best;
+        }
+        for (int p = 0; p < BUS_CHANNELS; ++p) {
+            float best = 0.0f;
+            for (int bk = 0; bk < BUS_BANKS; ++bk) {
+                const float v = railPeak[bk * BUS_CHANNELS + p];
+                if (std::fabs(v) > std::fabs(best)) best = v;
+            }
+            tel.busPeak[p] = best;
         }
 
         int mCount = 0;
@@ -491,14 +515,15 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
             }
             node.mod->fillAuxTelemetry(mt.aux);
         }
-        // Mirror bus peaks onto every BUS_6 module entry so UI jack LEDs glow in sync across displays
-        for (int32_t busId : plan.busModuleIds) {
+        // Mirror each BUS_6 module's own bank peaks onto its 6 jack LEDs
+        for (const auto& entry : plan.busModules) {
             if (mCount >= MAX_MODULES) break;
             auto& mt = tel.modules[mCount++];
-            mt.moduleId = busId;
+            mt.moduleId = entry.moduleId;
+            const int base = entry.bank * BUS_CHANNELS;
             for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
-                mt.inPeak[ch]  = tel.busPeak[ch];
-                mt.outPeak[ch] = tel.busPeak[ch];
+                mt.inPeak[ch]  = railPeak[base + ch];
+                mt.outPeak[ch] = railPeak[base + ch];
             }
         }
         tel.moduleCount = mCount;

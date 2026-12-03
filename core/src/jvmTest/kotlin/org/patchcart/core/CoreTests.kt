@@ -429,4 +429,49 @@ class CoreTests {
         session.cycleZoom(0, 65L)
         assertEquals(0, session.viewports[0].zoomOutSteps)
     }
+
+    @Test
+    fun playtestV092MacroRelabelNoInvisibleCursorStopModuleFlashAndMultiBankBus() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // 1. Macro knob auto-relabels to the assigned control name (e.g. RELEASE, CUTOFF)
+        val env = session.doc.modules.first { it.kind == ModuleKind.ENV_ADSR }
+        session.doc.macros[0].bindings.clear()
+        session.doc.macros[0].name = "MACRO 1"
+        session.bindMacroToDial(0, env.id, 3, 10L) // ENV·2 param 3 = Release
+        assertEquals("RELEASE", session.doc.macros[0].name)
+
+        // 2. Moving cursor right from ADSR 'S' (param 2) lands directly on 'R' (param 3) with NO invisible stop!
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+        painter.draw(px, displayIndex = 0, nowMs = 20L)
+        px.end()
+        val sTid = TargetId.pack(TargetId.KIND_DIAL, env.id, 2)
+        val rTid = TargetId.pack(TargetId.KIND_DIAL, env.id, 3)
+        session.viewports[0].focusTargetId = sTid
+        session.onDpad(+1, 0, fine = false, nowMs = 25L)
+        assertEquals("D-pad Right from ADSR S must land directly on R with no invisible stop", rTid, session.viewports[0].focusTargetId)
+
+        // 3. Crossing from one module to another updates focusedModId & focusedModFlashMs for border arrival flash!
+        val vco = session.doc.modules.first { it.kind == ModuleKind.VCO_COMPLEX }
+        session.focusModuleById(0, vco.id, 100L)
+        assertEquals(vco.id, session.focusedModId)
+        assertEquals(100L, session.focusedModFlashMs)
+        session.focusModuleById(0, env.id, 200L)
+        assertEquals(env.id, session.focusedModId)
+        assertEquals(200L, session.focusedModFlashMs)
+
+        // 4. Adding more BUS·6 modules via +MOD and switching Bus Banks A-D (B1-B24)
+        val beforeBus = session.doc.modules.count { it.kind == ModuleKind.BUS_6 }
+        session.openMenu(MenuKind.ADD_MODULE, 210L)
+        val quickBusIdx = session.modulesInMenuCategory().size // + BUS·6 quick item
+        session.executeMenuItem(quickBusIdx, 215L)
+        assertEquals(beforeBus + 1, session.doc.modules.count { it.kind == ModuleKind.BUS_6 })
+        val newBus = session.doc.modules.last { it.kind == ModuleKind.BUS_6 }
+        assertTrue(session.openValuePickerForButton(newBus.id, 0, 220L))
+        assertEquals(4, session.pickerOptions.size)
+        session.executeMenuItem(2, 225L) // BANK C (B13-B18)
+        assertEquals(2f, session.doc.param(newBus.id, 0), 0.01f)
+    }
 }

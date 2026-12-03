@@ -30,6 +30,7 @@ class RackPainter(val session: RackSession) {
         vp.viewW = px.w
         vp.viewH = px.h
         vp.hits.clear()
+        vp.moduleRects.clear()
         vp.jackX.clear()
         vp.jackY.clear()
         vp.jackColor.clear()
@@ -258,8 +259,12 @@ class RackPainter(val session: RackSession) {
             val foc = isFocused(vp, tid)
             val held = foc && session.heldAdjust
             px.dial(cx, dialCy, dialR, mk.value, accent, foc, held, 0f)
-            px.textCenter(mk.name.take(7), cx, dialCy + dialR + 5, if (foc) Cart.GOLD else Cart.BONE)
-            val cntTxt = if (mk.bindings.isEmpty()) "UNBOUND" else "${mk.bindings.size}× BOUND"
+            px.textCenter(mk.name.take(8), cx, dialCy + dialR + 5, if (foc) Cart.GOLD else Cart.BONE)
+            val cntTxt = when (mk.bindings.size) {
+                0 -> "UNBOUND"
+                1 -> session.doc.moduleById(mk.bindings[0].modId)?.label ?: "1× BOUND"
+                else -> "${mk.bindings.size}× BOUND"
+            }
             px.textCenter(cntTxt, cx, dialCy + dialR + 14, if (mk.bindings.isEmpty()) Cart.FOG else accent)
             vp.hits.add(tid, TargetId.KIND_DIAL, cx - dialR - 6, dialCy - dialR - 6, (dialR + 6) * 2 + 1, (dialR + 6) * 2 + 16, cx, dialCy)
 
@@ -329,7 +334,7 @@ class RackPainter(val session: RackSession) {
                 val modVisible = rowVisible && x + mw >= -20 && x <= px.w + 20
                 if (modVisible) {
                     isLayoutOnly = false
-                    drawModuleShell(px, vp, mod.id, x, ry, mw, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.CV)
+                    drawModuleShell(px, vp, mod.id, x, ry, mw, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.CV, nowMs)
                     ModulePainters.drawBody(this, px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
                 } else if (needOffscreenJacks) {
                     // Record off-screen jack positions (zero pixels, zero hitboxes) so cables spanning off-screen never vanish!
@@ -362,22 +367,50 @@ class RackPainter(val session: RackSession) {
         px.resetClip()
     }
 
-    private fun drawModuleShell(px: Px, vp: RackViewport, modId: Int, x: Int, y: Int, w: Int, h: Int, title: String, accent: Int, isCvStyle: Boolean) {
+    private fun drawModuleShell(px: Px, vp: RackViewport, modId: Int, x: Int, y: Int, w: Int, h: Int, title: String, accent: Int, isCvStyle: Boolean, nowMs: Long) {
+        val isModFocused = session.menuKind == MenuKind.NONE &&
+            session.activeDisplay == vp.displayIndex &&
+            session.focusedModIdForViewport(vp) == modId
+        val flash = if (isModFocused && session.focusedModId == modId) {
+            (1f - (nowMs - session.focusedModFlashMs) / 360f).coerceIn(0f, 1f)
+        } else 0f
+
         val fill = if (isCvStyle) Cart.BAND else Cart.NIGHT
-        val edge = if (isCvStyle) Cart.FOG else Cart.SLATE
+        val baseEdge = if (isCvStyle) Cart.FOG else Cart.SLATE
+        val edge = if (isModFocused) Cart.mix(Cart.GOLD, Cart.WHITE, flash * 0.85f) else baseEdge
         px.frame(x, y, w, h, fill, edge)
-        // Low-priority body hit registered first so dials/buttons/jacks win on top; tapping empty faceplate snaps cursor here!
-        vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, modId, TargetId.HDR_MOD_BODY), TargetId.KIND_HEADER, x, y, w, h)
+        if (isModFocused) {
+            // Crisp active-module perimeter glow + bright 360ms arrival border flash so you never lose your cursor!
+            val glowCol = Cart.mix(Cart.GOLD, Cart.WHITE, flash)
+            px.rect(x, y, w, 1, glowCol)
+            px.rect(x, y + h - 1, w, 1, glowCol)
+            px.rect(x, y, 1, h, glowCol)
+            px.rect(x + w - 1, y, 1, h, glowCol)
+            if (flash > 0.12f) {
+                val innerCol = Cart.mix(accent, Cart.WHITE, flash * 0.7f)
+                px.rect(x + 2, y + 2, w - 4, 1, innerCol)
+                px.rect(x + 2, y + h - 3, w - 4, 1, innerCol)
+                px.rect(x + 2, y + 2, 1, h - 4, innerCol)
+                px.rect(x + w - 3, y + 2, 1, h - 4, innerCol)
+            }
+        }
+        // Record faceplate rect outside HitMap for touch tap-to-focus (never an invisible D-pad cursor stop!)
+        vp.moduleRects += ModuleRect(modId, x, y, w, h)
         // Corner mounting screws
-        px.rect(x + 3, y + 3, 2, 2, Cart.FOG)
-        px.rect(x + w - 5, y + 3, 2, 2, Cart.FOG)
-        px.rect(x + 3, y + h - 5, 2, 2, Cart.FOG)
-        px.rect(x + w - 5, y + h - 5, 2, 2, Cart.FOG)
-        // Title plate (tap focuses module; long-press or A opens EDIT)
-        px.rect(x + 7, y + 2, w - 14, 11, if (isCvStyle) Cart.DUSK else Cart.BAR)
-        px.rect(x + 7, y + 12, w - 14, 1, accent)
-        px.textCenter(title, x + w / 2, y + 4, accent)
-        vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, modId, TargetId.HDR_MOD_TITLE), TargetId.KIND_HEADER, x + 4, y, w - 8, 14)
+        val screwCol = if (isModFocused) Cart.GOLD else Cart.FOG
+        px.rect(x + 3, y + 3, 2, 2, screwCol)
+        px.rect(x + w - 5, y + 3, 2, 2, screwCol)
+        px.rect(x + 3, y + h - 5, 2, 2, screwCol)
+        px.rect(x + w - 5, y + h - 5, 2, 2, screwCol)
+        // Title plate (lights up gold when module owns cursor; tap focuses module; long-press or A opens EDIT)
+        val titleBg = if (isModFocused) Cart.mix(Cart.GOLD, Cart.WHITE, flash * 0.45f) else if (isCvStyle) Cart.DUSK else Cart.BAR
+        val titleFg = if (isModFocused) Cart.ON_ACCENT else accent
+        px.rect(x + 7, y + 2, w - 14, 11, titleBg)
+        px.rect(x + 7, y + 12, w - 14, 1, if (isModFocused) Cart.WHITE else accent)
+        px.textCenter(title, x + w / 2, y + 4, titleFg)
+        val titleTid = TargetId.pack(TargetId.KIND_HEADER, modId, TargetId.HDR_MOD_TITLE)
+        if (isFocused(vp, titleTid)) px.cursor(x + 6, y + 1, w - 12, 13, false)
+        vp.hits.add(titleTid, TargetId.KIND_HEADER, x + 4, y, w - 8, 14)
     }
 
     // ---- Shared control drawing helpers used by ModulePainters -------------
@@ -511,6 +544,7 @@ class RackPainter(val session: RackSession) {
             val mods = session.modulesInMenuCategory()
             val items = mutableListOf<Triple<String, String, Int>>()
             for (k in mods) items += Triple(k.title, k.fullName, k.accentColor())
+            items += Triple("+ BUS·6", "Add 6-Ch Bus Link (Banks A-D: B1-B24)", Cart.lane(6))
             items += Triple("+ ROW", "Add another 3U row to this skiff", Cart.lane(6))
             items += Triple("+ SKIFF", "Create a new Rack Case / Skiff", Cart.GOLD)
 

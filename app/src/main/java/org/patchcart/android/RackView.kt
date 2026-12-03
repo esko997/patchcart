@@ -28,6 +28,7 @@ class RackView(
     private val painter: RackPainter,
     private val displayIndex: Int,
     private val batteryProvider: () -> Int,
+    private val onTouchActiveChanged: ((Boolean) -> Unit)? = null,
 ) : View(context) {
 
     private val surface = AndroidCartSurface()
@@ -125,6 +126,10 @@ class RackView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val now = SystemClock.uptimeMillis()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> onTouchActiveChanged?.invoke(true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onTouchActiveChanged?.invoke(false)
+        }
         val count = event.pointerCount
 
         // 3-finger hold -> Touch Gestures cheat sheet

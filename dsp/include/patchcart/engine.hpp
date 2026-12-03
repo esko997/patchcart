@@ -54,10 +54,15 @@ struct CompiledPlan {
     std::vector<float> buffers;          // size = totalBuffers * BLOCK_SIZE (current block)
     std::vector<float> prevBuffers;      // size = totalBuffers * BLOCK_SIZE (previous block for feedback)
 
+    struct BusModuleEntry {
+        int32_t moduleId = -1;
+        int bank = 0; // 0..BUS_BANKS-1
+    };
+
     // Keep shared ownership of modules alive until plan is retired off the audio thread
     std::vector<std::shared_ptr<Module>> keepAlive;
-    // Also map BUS_6 module IDs so telemetry can mirror bus channel LEDs onto every BUS_6 unit
-    std::vector<int32_t> busModuleIds;
+    // Also map BUS_6 module IDs + banks so telemetry mirrors each bank's 6 channel LEDs accurately
+    std::vector<BusModuleEntry> busModules;
 };
 
 class Engine {
