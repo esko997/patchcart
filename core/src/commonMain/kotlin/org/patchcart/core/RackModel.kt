@@ -17,7 +17,7 @@ enum class ModuleCategory(val label: String) {
     CV("CV"),
 }
 
-/** All 76 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
+/** All 85 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
 @Serializable
 enum class ModuleKind(
     val nativeId: Int,
@@ -107,12 +107,22 @@ enum class ModuleKind(
     SEQ_MARK1(72,   "MARK·1", "Markov Melody Walker",    ModuleCategory.SEQ,    118, 5, 4, 3, 6),
     CLK_SWNG4(73,   "SWNG·4", "Master Groove Clock",     ModuleCategory.SEQ,    114, 3, 3, 4, 6),
     MOD_QUADL(74,   "QUAD·L", "Quad Phase-Locked LFO",   ModuleCategory.MOD,    114, 4, 3, 4, 6),
-    MOD_CURV8(75,   "CURV·8", "8-Stage Motion Curve",    ModuleCategory.MOD,    150, 5, 3, 2, 13);
+    MOD_CURV8(75,   "CURV·8", "8-Stage Motion Curve",    ModuleCategory.MOD,    150, 5, 3, 2, 13),
+    // Wave 7 — Dedicated S&H, VC Freq Divider, Analog/Bit Computer & VC FX / Modal / Chaos (76..84)
+    CV_SH2(76,      "SH·2",   "Dual Sample & Track Hold",ModuleCategory.CV,     94,  4, 4, 2, 4),
+    OSC_FDIV2(77,   "FDIV·2", "Dual VC Freq Divider",    ModuleCategory.OSC,    112, 0, 4, 4, 6),
+    CV_ALU8(78,     "ALU·8",  "Analog & 8-Bit Computer", ModuleCategory.CV,     124, 6, 4, 5, 5),
+    FX_RAIN8(79,    "RAIN·8", "8-Tap Pitch & Comb Delay",ModuleCategory.FX,     144, 5, 5, 2, 8),
+    FX_CLUD1(80,    "CLUD·1", "VC Shimmer Cloud Reverb", ModuleCategory.FX,     126, 6, 6, 2, 6),
+    FX_GRAN1(81,    "GRAN·1", "Live Granular Looper",    ModuleCategory.FX,     122, 1, 5, 2, 6),
+    VOX_RESO3(82,   "RESO·3", "Modal Physical Resonator",ModuleCategory.VOX,    122, 0, 4, 2, 6),
+    MOD_CHAO1(83,   "CHAO·1", "3D Attractor Chaos Mod",  ModuleCategory.MOD,    112, 2, 3, 4, 4),
+    FX_TAPE3(84,    "TAPE·3", "Ensemble Chorus + Tape",  ModuleCategory.FX,     118, 5, 4, 2, 6);
 
     fun accentColor(): Int = when (this) {
         OUT_MASTER, SW_MULT, JOY_AXIS -> Cart.GOLD
         REC_WAV, MIC_ENV, VCF_SK20 -> Cart.ERROR
-        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3 -> Cart.BONE
+        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3, CV_SH2, CV_ALU8 -> Cart.BONE
         else -> Cart.lane(accentLane)
     }
 }
@@ -123,7 +133,14 @@ data class ModuleInstance(
     val kind: ModuleKind,
     val params: MutableList<Float>,
     val label: String = kind.title,
-)
+    var folded: Boolean = false,
+) {
+    fun displayWidthPx(): Int = if (folded) FOLDED_WIDTH_PX else kind.widthPx
+
+    companion object {
+        const val FOLDED_WIDTH_PX = 28
+    }
+}
 
 @Serializable
 data class RackRow(
@@ -172,7 +189,12 @@ data class PatchDocument(
     var nextCableId: Int = 1,
     val macros: MutableList<MacroKnob> = defaultMacros(),
 ) {
-    fun moduleById(id: Int): ModuleInstance? = modules.firstOrNull { it.id == id }
+    /** Non-serialized scratch module used solely to render authentic 1:1 faceplates in +MOD / MODULE_GUIDE. */
+    @kotlinx.serialization.Transient
+    var previewModule: ModuleInstance? = null
+
+    fun moduleById(id: Int): ModuleInstance? =
+        if (previewModule?.id == id) previewModule else modules.firstOrNull { it.id == id }
 
     fun param(modId: Int, idx: Int): Float {
         val m = moduleById(modId) ?: return 0f
@@ -427,6 +449,15 @@ data class PatchDocument(
             0.35f, 0.65f, 1.0f, 0.0f, 8.0f,
             0.15f, 0.45f, 0.85f, 0.60f, 0.95f, 0.50f, 0.30f, 0.10f,
         )
+        ModuleKind.CV_SH2      -> mutableListOf(0.0f, 0.0f, 0.0f, 1.0f)
+        ModuleKind.OSC_FDIV2   -> mutableListOf(0.12f, 0.20f, 0.70f, 0.65f, 0.45f, 0.0f)
+        ModuleKind.CV_ALU8     -> mutableListOf(0.0f, 0.85f, 0.50f, 0.25f, 0.05f)
+        ModuleKind.FX_RAIN8    -> mutableListOf(0.42f, 0.48f, 0.50f, 0.50f, 0.45f, 1.0f, 4.0f, 0.0f)
+        ModuleKind.FX_CLUD1    -> mutableListOf(0.58f, 0.68f, 0.35f, 0.40f, 0.48f, 0.0f)
+        ModuleKind.FX_GRAN1    -> mutableListOf(0.25f, 0.45f, 0.58f, 0.50f, 0.55f, 0.0f)
+        ModuleKind.VOX_RESO3   -> mutableListOf(0.50f, 0.25f, 0.65f, 0.68f, 0.35f, 0.0f)
+        ModuleKind.MOD_CHAO1   -> mutableListOf(0.38f, 0.55f, 0.80f, 0.0f)
+        ModuleKind.FX_TAPE3    -> mutableListOf(0.36f, 0.58f, 0.28f, 0.42f, 0.55f, 1.0f)
     }
 
     companion object {
@@ -442,6 +473,8 @@ data class PatchDocument(
         val FACTORY_PRESETS: List<Pair<String, () -> PatchDocument>> = listOf(
             "STUDIO STARTER (UNPATCHED)" to ::studioStarterUnpatchedPatch,
             "ACID DRIFT" to ::defaultFenixPatch,
+            "SHIMMER RAIN LAB" to ::shimmerRainLabPatch,
+            "ANALOG BIT ENGINE" to ::analogBitEnginePatch,
             "POLYRHYTHM MATRIX" to ::polyrhythmMatrixPatch,
             "CARTESIAN HARMONY" to ::cartesianHarmonyPatch,
             "COMPU-POP JAM" to ::compuPopJamPatch,
@@ -1170,6 +1203,125 @@ data class PatchDocument(
             doc.macros[3].apply { name = "PLUK DMP"; value = 0.72f; bindings += MacroBinding(pluk, 1, 0.15f, 0.96f) }
             doc.macros[4].apply { name = "SPACE";    value = 0.45f; bindings += MacroBinding(rev,  2, 0.05f, 0.90f) }
             doc.macros[5].apply { name = "TEMPO";    value = 0.45f; bindings += MacroBinding(poly, 0, 0.12f, 0.88f) }
+            return doc
+        }
+
+        /** Wave 7 Preset A: Shimmer Rain Lab (RESO·3 + RAIN·8 + CLUD·1 + GRAN·1 + TAPE·3 + CHAO·1). */
+        fun shimmerRainLabPatch(): PatchDocument {
+            val doc = PatchDocument(name = "SHIMMER RAIN LAB")
+            doc.cases += RackCase(0, "SKIFF A · MODAL+CLOUD", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · MOD+CLOCK", mutableListOf(RackRow()))
+
+            // Row 0: RESO·3 -> RAIN·8 -> CLUD·1 -> OUT·M
+            val reso = doc.addModuleToRow(ModuleKind.VOX_RESO3,  0, 0, "RESO·3").id
+            val rain = doc.addModuleToRow(ModuleKind.FX_RAIN8,   0, 0, "RAIN·8").id
+            val clud = doc.addModuleToRow(ModuleKind.FX_CLUD1,   0, 0, "CLUD·1").id
+            val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0, "OUT·M").id
+
+            // Row 1: PLUK·1 -> GRAN·1 -> TAPE·3 + MIX·4 + BUS
+            val pluk = doc.addModuleToRow(ModuleKind.VOX_PLUK,   0, 1, "PLUK·1").id
+            val gran = doc.addModuleToRow(ModuleKind.FX_GRAN1,   0, 1, "GRAN·1").id
+            val tape = doc.addModuleToRow(ModuleKind.FX_TAPE3,   0, 1, "TAPE·3").id
+            val mix  = doc.addModuleToRow(ModuleKind.MIX_4,      0, 1, "MIX·4").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,      0, 1, "BUS↔B").id
+
+            // Skiff B: POLY·6 + TURG·1 + CHAO·1 + SH·2 + BUS
+            val poly = doc.addModuleToRow(ModuleKind.CLK_POLY6,  1, 0, "POLY·6").id
+            val turg = doc.addModuleToRow(ModuleKind.SEQ_TURG1,  1, 0, "TURG·1").id
+            val chao = doc.addModuleToRow(ModuleKind.MOD_CHAO1,  1, 0, "CHAO·1").id
+            val sh2  = doc.addModuleToRow(ModuleKind.CV_SH2,     1, 0, "SH·2").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,      1, 0, "BUS↔A").id
+
+            doc.setParam(rain, 2, 0.79f) // +7 st (perfect fifth shimmer feedback!)
+            doc.setParam(clud, 2, 0.45f) // lush +1 oct cloud shimmer
+            doc.setParam(gran, 3, 0.75f) // +6 st grain sparkles
+
+            wire(doc, poly, 0, turg, 0, 3)
+            wire(doc, poly, 1, sh2,  1, 4) // /2 triggers S&H A (noise)
+            wire(doc, turg, 0, busB, 0, 1) // Pitch -> B1
+            wire(doc, turg, 1, busB, 1, 2) // Gate -> B2
+            wire(doc, poly, 0, busB, 2, 3) // Clock -> B3
+            wire(doc, chao, 0, busB, 3, 2) // Chaos X -> B4
+            wire(doc, chao, 2, busB, 4, 6) // Chaos Z -> B5
+            wire(doc, poly, 3, busB, 5, 4) // /3 trig -> B6
+
+            wire(doc, busA, 1, reso, 0, 2); wire(doc, busA, 0, reso, 1, 1); wire(doc, busA, 3, reso, 2, 2)
+            wire(doc, busA, 0, pluk, 0, 1); wire(doc, busA, 5, pluk, 1, 4)
+
+            wire(doc, reso, 0, rain, 0, 0); wire(doc, reso, 1, rain, 1, 0); wire(doc, busA, 2, rain, 2, 3)
+            wire(doc, rain, 0, clud, 0, 5); wire(doc, rain, 1, clud, 1, 5); wire(doc, busA, 4, clud, 2, 6)
+            wire(doc, pluk, 0, gran, 0, 0); wire(doc, busA, 3, gran, 2, 2)
+            wire(doc, gran, 0, tape, 0, 1); wire(doc, gran, 1, tape, 1, 1)
+
+            wire(doc, clud, 0, mix, 0, 6); wire(doc, clud, 1, mix, 1, 6)
+            wire(doc, tape, 0, mix, 2, 5); wire(doc, tape, 1, mix, 3, 5)
+            wire(doc, mix,  0, outM, 0, 5); wire(doc, mix, 1, outM, 1, 5)
+
+            doc.macros[0].apply { name = "RAIN FB";  value = 0.48f; bindings += MacroBinding(rain, 1, 0.05f, 0.90f) }
+            doc.macros[1].apply { name = "SHIMMER";  value = 0.45f; bindings += MacroBinding(clud, 2, 0.0f, 0.85f) }
+            doc.macros[2].apply { name = "GRAN POS"; value = 0.25f; bindings += MacroBinding(gran, 0, 0.0f, 1.0f) }
+            doc.macros[3].apply { name = "RESO STR"; value = 0.25f; bindings += MacroBinding(reso, 1, 0.0f, 0.95f) }
+            doc.macros[4].apply { name = "TAPE WOB"; value = 0.28f; bindings += MacroBinding(tape, 2, 0.0f, 0.95f) }
+            doc.macros[5].apply { name = "TEMPO";    value = 0.45f; bindings += MacroBinding(poly, 0, 0.12f, 0.88f) }
+            return doc
+        }
+
+        /** Wave 7 Preset B: Analog Bit Engine (VCO·1 -> FDIV·2 + ALU·8 + SH·2 + CHAO·1 + RAIN·8 Comb!). */
+        fun analogBitEnginePatch(): PatchDocument {
+            val doc = PatchDocument(name = "ANALOG BIT ENGINE")
+            doc.cases += RackCase(0, "SKIFF A · BIT+SUB", mutableListOf(RackRow(), RackRow()))
+            doc.cases += RackCase(1, "SKIFF B · COMPUTER", mutableListOf(RackRow()))
+
+            val vco  = doc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 0, "VCO·1").id
+            val fdiv = doc.addModuleToRow(ModuleKind.OSC_FDIV2,   0, 0, "FDIV·2").id
+            val vcf  = doc.addModuleToRow(ModuleKind.VCF_DIO,     0, 0, "DIO·18").id
+            val rain = doc.addModuleToRow(ModuleKind.FX_RAIN8,    0, 0, "RAIN·8").id
+            val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER,  0, 0, "OUT·M").id
+
+            val grid = doc.addModuleToRow(ModuleKind.SEQ_GRID8,   0, 1, "GRID·8").id
+            val popk = doc.addModuleToRow(ModuleKind.DRM_POPK,    0, 1, "POP·K").id
+            val clng = doc.addModuleToRow(ModuleKind.DRM_CLNG,    0, 1, "CLNG·1").id
+            val busA = doc.addModuleToRow(ModuleKind.BUS_6,       0, 1, "BUS↔B").id
+
+            val sh2  = doc.addModuleToRow(ModuleKind.CV_SH2,      1, 0, "SH·2").id
+            val alu  = doc.addModuleToRow(ModuleKind.CV_ALU8,     1, 0, "ALU·8").id
+            val qnt  = doc.addModuleToRow(ModuleKind.A156_QUANT,  1, 0, "QNT·2").id
+            val chao = doc.addModuleToRow(ModuleKind.MOD_CHAO1,   1, 0, "CHAO·1").id
+            val busB = doc.addModuleToRow(ModuleKind.BUS_6,       1, 0, "BUS↔A").id
+
+            doc.setParam(rain, 7, 1.0f) // Comb Resonator mode!
+            doc.setParam(rain, 4, 0.38f)
+
+            // GRID·8 clocks computer on Skiff B
+            wire(doc, grid, 0, popk, 0, 3)
+            wire(doc, grid, 2, clng, 0, 7)
+            wire(doc, grid, 0, busA, 0, 3) // Clock -> B1
+            wire(doc, grid, 1, busA, 1, 2) // Accent -> B2
+
+            wire(doc, busB, 0, sh2, 1, 3)  // S&H A clock
+            wire(doc, chao, 0, sh2, 2, 2); wire(doc, busB, 1, sh2, 3, 2) // T&H B tracks Chaos X
+            wire(doc, sh2,  0, alu, 0, 4); wire(doc, chao, 1, alu, 1, 2); wire(doc, busB, 0, alu, 2, 3)
+            wire(doc, alu,  0, qnt, 0, 6); wire(doc, busB, 0, qnt, 1, 3)
+            wire(doc, qnt,  0, busB, 2, 1) // Quantized ALU melody -> B3
+            wire(doc, alu,  0, busB, 3, 6) // Raw Rungler CV -> B4 (modulates FDIV!)
+            wire(doc, chao, 2, busB, 4, 2) // Chaos Z -> B5 (filter sweep)
+
+            wire(doc, busA, 2, vco,  0, 1)
+            wire(doc, vco,  0, fdiv, 0, 0)
+            wire(doc, busA, 3, fdiv, 1, 6) // Rungler switches sub-octave ratios!
+            wire(doc, fdiv, 2, vcf,  0, 0)
+            wire(doc, busA, 4, vcf,  1, 2)
+            wire(doc, vcf,  0, rain, 0, 3)
+            wire(doc, popk, 0, outM, 0, 3); wire(doc, popk, 0, outM, 1, 3)
+            wire(doc, clng, 0, rain, 1, 7)
+            wire(doc, rain, 0, outM, 0, 5); wire(doc, rain, 1, outM, 1, 5)
+
+            doc.macros[0].apply { name = "DIV A";   value = 0.12f; bindings += MacroBinding(fdiv, 0, 0.0f, 0.8f) }
+            doc.macros[1].apply { name = "ALU BIT"; value = 0.85f; bindings += MacroBinding(alu,  1, 0.0f, 1.0f) }
+            doc.macros[2].apply { name = "DIO CUT"; value = 0.50f; bindings += MacroBinding(vcf,  0, 0.08f, 0.92f) }
+            doc.macros[3].apply { name = "COMB TM"; value = 0.42f; bindings += MacroBinding(rain, 0, 0.05f, 0.90f) }
+            doc.macros[4].apply { name = "CHAOS";   value = 0.55f; bindings += MacroBinding(chao, 1, 0.0f, 1.0f) }
+            doc.macros[5].apply { name = "TEMPO";   value = 0.45f; bindings += MacroBinding(grid, 17, 0.12f, 0.88f) }
             return doc
         }
     }

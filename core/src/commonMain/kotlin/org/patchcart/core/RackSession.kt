@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 
 enum class CableVisibility { FULL, DIM, HIDE }
 enum class ViewportMode { RACK, PERFORM, OVERVIEW }
-enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP }
+enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE }
 
 data class PerfPadBinding(
     val modId: Int,
@@ -53,6 +53,7 @@ object TargetId {
     const val HDR_CANCEL_BIND = 112
     const val HDR_MUTE = 113
     const val HDR_MOD_BODY = 114
+    const val HDR_MOD_UNFOLD = 115 // modId holds the folded module ID!
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Performance Switchboard virtual module IDs
@@ -60,12 +61,16 @@ object TargetId {
     const val MOD_MACRO_BIND = 0xFE01 // KIND_BTN, subIdx = 0..5 (bind), 10..15 (clear)
     const val MOD_PERF_PAD   = 0xFE02 // KIND_BTN, subIdx = 0..7
 
-    // Menu item overlay targets (modId = 0xFF00, subIdx = row index)
+    // Menu item overlay targets (modId = 0xFF00..0xFF07, subIdx = row/tab index)
     const val MOD_MENU_ITEM = 0xFF00
     const val MOD_MENU_CAT  = 0xFF01
     const val MOD_MENU_CLOSE = 0xFF02
     const val MOD_MENU_DEST_CASE = 0xFF03
     const val MOD_MENU_DEST_ROW  = 0xFF04
+    const val MOD_MENU_GUIDE_OPEN = 0xFF05
+    const val MOD_MENU_GUIDE_TAB  = 0xFF06
+    const val MOD_MENU_GUIDE_ITEM = 0xFF07
+    const val MOD_PREVIEW_SCRATCH = 0xFD00
 
     fun pack(kind: Int, modId: Int, subIdx: Int): Int =
         ((kind and 0x7) shl 28) or ((modId and 0xFFFF) shl 12) or (subIdx and 0xFFF)
@@ -141,6 +146,12 @@ class RackSession(
     var replaceTargetModId: Int = -1
     var addTargetCaseIndex: Int = 0
     var addTargetRowIndex: Int = 0
+
+    // Annotated Module Guide (Blueprint) modal state
+    var guideKind: ModuleKind = ModuleKind.VCO_COMPLEX
+    var guideTab: Int = 0 // 0=OVERVIEW, 1=CONTROLS, 2=JACKS
+    var guideReturnMenu: MenuKind = MenuKind.NONE
+    var guideItemCount: Int = 0
 
     // Multi-value picker state (Hold A or long-press on multi-choice buttons like QNT·2 Scale/Root!)
     var pickerTitle: String = ""
@@ -474,9 +485,30 @@ class RackSession(
         if (cb != null) cb(wantLive) else dsp.setMicEnabled(wantLive)
     }
 
+    fun openModuleGuide(kind: ModuleKind, returnTo: MenuKind, nowMs: Long) {
+        guideKind = kind
+        guideTab = 0
+        guideReturnMenu = returnTo
+        menuKind = MenuKind.MODULE_GUIDE
+        menuCursor = 0
+        setStatus("GUIDE: ${kind.title}", nowMs, "${kind.title} · ${kind.fullName}")
+    }
+
+    fun toggleFoldModule(modId: Int, nowMs: Long): Boolean {
+        val m = doc.moduleById(modId) ?: return false
+        pushUndoSnapshot()
+        m.folded = !m.folded
+        val vp = activeViewport()
+        vp.focusTargetId = primaryTargetForModule(m)
+        noteFocusChange(vp, nowMs)
+        setStatus(if (m.folded) "FOLDED ${m.label}" else "UNFOLDED ${m.label}", nowMs)
+        return true
+    }
+
     fun openMenu(kind: MenuKind, nowMs: Long) {
         helpOverlayHeld = false
         replaceTargetModId = -1
+        guideReturnMenu = MenuKind.NONE
         menuKind = if (menuKind == kind) MenuKind.NONE else kind
         menuCursor = 0
         if (menuKind == MenuKind.ADD_MODULE) {
@@ -563,26 +595,37 @@ class RackSession(
         if (menuKind != MenuKind.NONE) return false
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         val hit = vp.hits.at(lx, ly)
-        if (hit <= 0) return false
-        val kind = TargetId.kind(hit)
-        val modId = TargetId.modId(hit)
-        val sub = TargetId.subIdx(hit)
-        if (kind == TargetId.KIND_JACK_IN || kind == TargetId.KIND_JACK_OUT) {
-            cancelActiveTouchDrags()
-            vp.pendingJackId = -1
-            unplugJack(modId, sub, kind == TargetId.KIND_JACK_OUT, nowMs)
-            return true
+        if (hit > 0) {
+            val kind = TargetId.kind(hit)
+            val modId = TargetId.modId(hit)
+            val sub = TargetId.subIdx(hit)
+            if (kind == TargetId.KIND_JACK_IN || kind == TargetId.KIND_JACK_OUT) {
+                cancelActiveTouchDrags()
+                vp.pendingJackId = -1
+                unplugJack(modId, sub, kind == TargetId.KIND_JACK_OUT, nowMs)
+                return true
+            }
+            if (kind == TargetId.KIND_BTN && openValuePickerForButton(modId, sub, nowMs)) {
+                cancelActiveTouchDrags()
+                return true
+            }
+            if (kind == TargetId.KIND_HEADER && (sub == TargetId.HDR_MOD_TITLE || sub == TargetId.HDR_MOD_UNFOLD) && modId > 0) {
+                cancelActiveTouchDrags()
+                menuTargetModId = modId
+                menuKind = MenuKind.MODULE_EDIT
+                menuCursor = 0
+                setStatus("EDIT ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs)
+                return true
+            }
         }
-        if (kind == TargetId.KIND_BTN && openValuePickerForButton(modId, sub, nowMs)) {
+        // Right-click or long-press on any module's faceplate body also opens MODULE_EDIT (with blurb & Blueprint Guide!)
+        val bodyRect = vp.moduleRects.lastOrNull { lx in it.x until (it.x + it.w) && ly in it.y until (it.y + it.h) }
+        if (bodyRect != null && doc.moduleById(bodyRect.modId) != null) {
             cancelActiveTouchDrags()
-            return true
-        }
-        if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_TITLE && modId > 0) {
-            cancelActiveTouchDrags()
-            menuTargetModId = modId
+            menuTargetModId = bodyRect.modId
             menuKind = MenuKind.MODULE_EDIT
             menuCursor = 0
-            setStatus("EDIT ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs)
+            setStatus("EDIT ${doc.moduleById(bodyRect.modId)?.label ?: "MOD"}", nowMs)
             return true
         }
         return false
@@ -677,6 +720,18 @@ class RackSession(
                 else -> null
             }
             ModuleKind.MOD_CURV8   -> if (sub == 2) ValuePickerSpec("CURV·8 STAGES", 4, (1..8).map { "$it STAGES" }, valueOffset = 1) else null
+            // Wave 7 multi-value pickers
+            ModuleKind.OSC_FDIV2   -> ValuePickerSpec("FDIV·2 OUTPUT MODE", 5, listOf("AUDIO ±5V SQUARE", "CLOCK 0..+10V", "UNDERTONE SAW"))
+            ModuleKind.CV_ALU8     -> ValuePickerSpec("ALU·8 OPERATION", 0, listOf("RUNGLER SHIFT", "BITWISE XOR", "BITWISE AND", "ANALOG + BIT ADD", "ANALOG + BIT DIFF", "BIT-SHIFT ROTATE"))
+            ModuleKind.FX_RAIN8    -> when (sub) {
+                0 -> ValuePickerSpec("RAIN·8 TAP RHYTHM", 5, listOf("EVEN GRID", "EUCLIDEAN", "BOUNCING BALL", "ACCELERATE", "DECELERATE", "PING-PONG"))
+                1 -> ValuePickerSpec("RAIN·8 ACTIVE TAPS", 6, (2..8).map { "$it TAPS" })
+                2 -> ValuePickerSpec("RAIN·8 ENGINE MODE", 7, listOf("MULTI-TAP ECHO", "TUNED COMB RES", "FREEZE CLOUD"))
+                else -> null
+            }
+            ModuleKind.VOX_RESO3   -> ValuePickerSpec("RESO·3 MODEL", 5, listOf("MODAL BAR / BELL", "SYMPATHETIC STRINGS", "BOWED / PLUCK STRING"))
+            ModuleKind.MOD_CHAO1   -> ValuePickerSpec("CHAO·1 ATTRACTOR", 3, listOf("LORENZ BUTTERFLY", "ROSSLER SPIRAL", "HALVORSEN 3-FOLD"))
+            ModuleKind.FX_TAPE3    -> ValuePickerSpec("TAPE·3 STEREO MODE", 5, listOf("DIMENSION CHORUS", "3-PHASE ENSEMBLE", "VHS LO-FI TAPE"))
             else -> null
         }
     }
@@ -724,7 +779,7 @@ class RackSession(
                 var rx = 4
                 for (id in r.moduleIds) {
                     if (id == modId) { foundCase = ci; foundRow = ri; modX = rx; break }
-                    rx += (doc.moduleById(id)?.kind?.widthPx ?: 84) + RackPainter.MOD_GAP
+                    rx += (doc.moduleById(id)?.displayWidthPx() ?: 84) + RackPainter.MOD_GAP
                 }
                 if (foundCase >= 0) break
             }
@@ -738,7 +793,7 @@ class RackSession(
         }
         vp.activeRowIndex = foundRow
         // Smoothly center the module horizontally & vertically in viewport
-        val targetScrollX = (modX + m.kind.widthPx / 2 - vp.viewW / 2).coerceIn(0, vp.maxScrollX)
+        val targetScrollX = (modX + m.displayWidthPx() / 2 - vp.viewW / 2).coerceIn(0, vp.maxScrollX)
         val targetScrollY = (foundRow * (RackPainter.ROW_HEIGHT_3U + RackPainter.ROW_GAP)).coerceIn(0, vp.maxScrollY)
         vp.scrollX = targetScrollX
         vp.scrollY = targetScrollY
@@ -750,6 +805,7 @@ class RackSession(
     }
 
     private fun primaryTargetForModule(m: ModuleInstance): Int = when {
+        m.folded -> TargetId.pack(TargetId.KIND_HEADER, m.id, TargetId.HDR_MOD_UNFOLD)
         m.kind == ModuleKind.BUS_6 -> TargetId.pack(TargetId.KIND_JACK_IN, m.id, 0)
         m.kind == ModuleKind.SW_MULT -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
         m.kind == ModuleKind.A151_SWITCH -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
@@ -1069,6 +1125,11 @@ class RackSession(
                 menuCursor = 0
                 return
             }
+            if (menuKind == MenuKind.MODULE_GUIDE && dx != 0) {
+                guideTab = (guideTab + dx + 3) % 3
+                menuCursor = 0
+                return
+            }
             val count = menuItemCount()
             if (count > 0 && dy != 0) {
                 menuCursor = (menuCursor + dy + count) % count
@@ -1187,8 +1248,16 @@ class RackSession(
 
     fun onButtonB(nowMs: Long) {
         if (menuKind != MenuKind.NONE) {
+            if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
+                menuKind = guideReturnMenu
+                guideReturnMenu = MenuKind.NONE
+                menuCursor = 0
+                setStatus("BACK TO MENU", nowMs)
+                return
+            }
             menuKind = MenuKind.NONE
             replaceTargetModId = -1
+            guideReturnMenu = MenuKind.NONE
             setStatus("CLOSED MENU", nowMs)
             return
         }
@@ -1239,10 +1308,11 @@ class RackSession(
     fun menuItemCount(): Int = when (menuKind) {
         MenuKind.ADD_MODULE -> if (replaceTargetModId > 0) modulesInMenuCategory().size else modulesInMenuCategory().size + 3
         MenuKind.PATCHES -> 1 + PatchDocument.FACTORY_PRESETS.size + 8 // Blank + Presets + 4 Load + 4 Save
-        MenuKind.MODULE_EDIT -> 7 + moduleEditTuneActions().size // Left, Right, Up Row, Down Row, Next Skiff, Replace, Delete + Auto-Tune!
+        MenuKind.MODULE_EDIT -> 9 + moduleEditTuneActions().size // L, R, Up, Dn, Skiff, Replace, Guide, Fold, Delete + Auto-Tune!
         MenuKind.INFO -> 6 // Theme, Haptics, Notches, Master Mute, Undo, Redo
         MenuKind.VALUE_PICKER -> pickerOptions.size
         MenuKind.MODULE_JUMP -> allModulesForJump().size
+        MenuKind.MODULE_GUIDE -> guideItemCount
         MenuKind.HELP, MenuKind.NONE -> 0
     }
 
@@ -1389,6 +1459,17 @@ class RackSession(
                         }
                     }
                     index == 6 -> {
+                        if (m != null) {
+                            openModuleGuide(m.kind, returnTo = MenuKind.MODULE_EDIT, nowMs = nowMs)
+                        }
+                    }
+                    index == 7 -> {
+                        if (m != null) {
+                            toggleFoldModule(mid, nowMs)
+                            menuKind = MenuKind.NONE
+                        }
+                    }
+                    index == 8 -> {
                         pushUndoSnapshot()
                         if (doc.removeModuleById(mid)) {
                             dsp.syncFullPatch(doc)
@@ -1398,9 +1479,9 @@ class RackSession(
                             setStatus("DELETED $lbl", nowMs)
                         }
                     }
-                    index - 7 in tuneActions.indices && m != null -> {
-                        val act = tuneActions[index - 7]
-                        if (m.kind == ModuleKind.CXO_DUAL && index - 7 == 2) {
+                    index - 9 in tuneActions.indices && m != null -> {
+                        val act = tuneActions[index - 9]
+                        if (m.kind == ModuleKind.CXO_DUAL && index - 9 == 2) {
                             val ratios = floatArrayOf(0.5000f, 0.6170f, 0.7000f, 0.3000f)
                             val names = arrayOf("1:1 UNISON", "3:2 FIFTH", "2:1 +1 OCT", "1:2 -1 OCT")
                             val cur = doc.param(mid, 1)
@@ -1447,6 +1528,11 @@ class RackSession(
                     focusModuleById(dstDisplay, mod.id, nowMs, recordBreadcrumb = true)
                 }
             }
+            MenuKind.MODULE_GUIDE -> {
+                // Pressing A in MODULE_GUIDE cycles tab (OVERVIEW -> CONTROLS -> JACKS) for fast 1-hand reading!
+                guideTab = (guideTab + 1) % 3
+                menuCursor = 0
+            }
             MenuKind.HELP, MenuKind.NONE -> {}
         }
     }
@@ -1482,9 +1568,34 @@ class RackSession(
                 TargetId.MOD_MENU_CAT -> { menuCategory = sub; menuCursor = 0 }
                 TargetId.MOD_MENU_DEST_CASE -> { cycleAddTargetCase(+1, nowMs) }
                 TargetId.MOD_MENU_DEST_ROW -> { cycleAddTargetRow(+1, nowMs) }
-                TargetId.MOD_MENU_ITEM -> { menuCursor = sub; executeMenuItem(sub, nowMs) }
-                TargetId.MOD_MENU_CLOSE -> { menuKind = MenuKind.NONE; replaceTargetModId = -1 }
-                else -> { menuKind = MenuKind.NONE; replaceTargetModId = -1 }
+                TargetId.MOD_MENU_GUIDE_OPEN -> {
+                    val mods = modulesInMenuCategory()
+                    val k = mods.getOrNull(sub) ?: mods.getOrNull(menuCursor)
+                    if (k != null) openModuleGuide(k, returnTo = MenuKind.ADD_MODULE, nowMs = nowMs)
+                }
+                TargetId.MOD_MENU_GUIDE_TAB -> { guideTab = sub.coerceIn(0, 2); menuCursor = 0 }
+                TargetId.MOD_MENU_GUIDE_ITEM -> { menuCursor = sub }
+                TargetId.MOD_MENU_ITEM -> {
+                    if (menuKind == MenuKind.ADD_MODULE && menuCursor != sub && sub in modulesInMenuCategory().indices) {
+                        // First tap selects & previews the module's faceplate + blurb; second tap (or Add button) inserts it!
+                        menuCursor = sub
+                        val k = modulesInMenuCategory()[sub]
+                        setStatus("${k.title}: ${k.fullName} (TAP AGAIN TO ${if (replaceTargetModId > 0) "REPLACE" else "ADD"})", nowMs)
+                    } else {
+                        menuCursor = sub
+                        executeMenuItem(sub, nowMs)
+                    }
+                }
+                TargetId.MOD_MENU_CLOSE -> {
+                    if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
+                        menuKind = guideReturnMenu
+                        guideReturnMenu = MenuKind.NONE
+                    } else {
+                        menuKind = MenuKind.NONE
+                        replaceTargetModId = -1
+                    }
+                }
+                else -> { menuKind = MenuKind.NONE; replaceTargetModId = -1; guideReturnMenu = MenuKind.NONE }
             }
             return
         }
@@ -1512,7 +1623,12 @@ class RackSession(
         // Quick-tapping module title snaps cursor to that module (long-press title or press A opens EDIT!)
         if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_TITLE && modId > 0) {
             focusModuleById(activeDisplay, modId, nowMs, recordBreadcrumb = true)
-            setStatus("FOCUS ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs, "${doc.moduleById(modId)?.label ?: "MOD"} · Hold title to Edit")
+            setStatus("FOCUS ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs, "${doc.moduleById(modId)?.label ?: "MOD"} · Hold/Right-click to Edit & Guide")
+            return
+        }
+        // Tapping a folded module spine unfolds it cleanly!
+        if (kind == TargetId.KIND_HEADER && sub == TargetId.HDR_MOD_UNFOLD && modId > 0) {
+            toggleFoldModule(modId, nowMs)
             return
         }
 
@@ -1822,6 +1938,9 @@ class RackSession(
                 menuKind = MenuKind.MODULE_EDIT
                 menuCursor = 0
                 setStatus("EDIT ${doc.moduleById(modId)?.label ?: "MOD"}", nowMs)
+            }
+            sub == TargetId.HDR_MOD_UNFOLD && modId > 0 -> {
+                toggleFoldModule(modId, nowMs)
             }
             sub >= TargetId.HDR_TAB_BASE -> {
                 val ci = (sub - TargetId.HDR_TAB_BASE).coerceIn(0, doc.cases.lastIndex)
@@ -2272,6 +2391,22 @@ class RackSession(
                     updateParam(modId, 4, (if (cur >= 8) 1 else cur + 1).toFloat(), nowMs)
                 }
             }
+            ModuleKind.CV_SH2 -> {
+                val pIdx = if (sub == 0) 1 else 3
+                updateParam(modId, pIdx, if (doc.param(modId, pIdx) >= 0.5f) 0f else 1f, nowMs)
+            }
+            ModuleKind.OSC_FDIV2 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 3).toFloat(), nowMs)
+            ModuleKind.CV_ALU8 -> updateParam(modId, 0, ((doc.param(modId, 0).roundToInt() + 1) % 6).toFloat(), nowMs)
+            ModuleKind.FX_RAIN8 -> when (sub) {
+                0 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 6).toFloat(), nowMs)
+                1 -> updateParam(modId, 6, ((doc.param(modId, 6).roundToInt() + 1) % 7).toFloat(), nowMs)
+                2 -> updateParam(modId, 7, ((doc.param(modId, 7).roundToInt() + 1) % 3).toFloat(), nowMs)
+            }
+            ModuleKind.FX_CLUD1 -> updateParam(modId, 5, if (doc.param(modId, 5) >= 0.5f) 0f else 1f, nowMs)
+            ModuleKind.FX_GRAN1 -> updateParam(modId, 5, if (doc.param(modId, 5) >= 0.5f) 0f else 1f, nowMs)
+            ModuleKind.VOX_RESO3 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 3).toFloat(), nowMs)
+            ModuleKind.MOD_CHAO1 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % 3).toFloat(), nowMs)
+            ModuleKind.FX_TAPE3 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 3).toFloat(), nowMs)
             else -> {}
         }
     }
@@ -2360,7 +2495,8 @@ class RackSession(
                 sub == TargetId.HDR_ZOOM -> "ZOOM · Step integer pixel magnification"
                 sub == TargetId.HDR_INFO -> "INFO · Theme, Mute, Audio Engine & WAV takes"
                 sub == TargetId.HDR_HELP -> "HELP · Keybinds & touch gestures"
-                sub == TargetId.HDR_MOD_TITLE -> "${doc.moduleById(modId)?.label ?: "MOD"} · Press A to move or delete"
+                sub == TargetId.HDR_MOD_TITLE -> "${doc.moduleById(modId)?.label ?: "MOD"} · Press A to Edit, Fold, Replace or View Guide"
+                sub == TargetId.HDR_MOD_UNFOLD -> "${doc.moduleById(modId)?.label ?: "MOD"} (FOLDED) · Press A / Tap to Unfold"
                 else -> "HEADER ACTION"
             }
             setStatus(lbl.substringBefore(" · "), nowMs, lbl, lbl)

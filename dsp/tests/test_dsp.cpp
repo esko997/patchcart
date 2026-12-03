@@ -626,5 +626,110 @@ int main() {
                   << rms << ", gridStep=" << gridStep << ", progBar=" << progBar << "\n";
     }
 
+    // 13. Regression test: GRID·8 polymeter length change (12 -> 8) stays 100% locked to exact step & playhead!
+    {
+        Engine eng(SR);
+        int32_t grid = eng.addModule(ModuleType::SEQ_GRID8);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+        eng.setParam(grid, 17, 1.0f); // fast internal clock (240 BPM = 16 steps/sec)
+        eng.setParam(grid, 2, static_cast<float>(1u << 3)); // Lane 3: trigger ONLY on step 4 (bit 3)!
+        eng.setParam(grid, 11, 12.0f); // Start lane 3 at len=12 (like POLYRHYTHM MATRIX!)
+        eng.addCable(grid, 2, out, 0);
+        eng.commit();
+
+        // Advance past 16 steps so old code would have drifted 4 steps out of phase!
+        std::vector<float> buf(64000 * 2, 0.0f);
+        eng.render(buf.data(), 64000);
+
+        // Now change lane 3 length from 12 -> 8 live and verify telemetry bit matches exact fire step!
+        eng.setParam(grid, 11, 8.0f);
+        int firedStep = -1;
+        for (int blk = 0; blk < 900; ++blk) {
+            float b[64]{};
+            eng.render(b, 32);
+            const auto tel = eng.readTelemetry();
+            for (int m = 0; m < tel.moduleCount; ++m) {
+                if (tel.modules[m].moduleId == grid && tel.modules[m].outPeak[2] > 5.0f) {
+                    const int packed03 = static_cast<int>(std::lround(tel.modules[m].aux[2]));
+                    const int lane3Bit = (packed03 >> 8) & 0xF;
+                    if (firedStep < 0) firedStep = lane3Bit;
+                    if (lane3Bit != 3) {
+                        std::cerr << "GRID_8 lane 3 fired on reported bit " << lane3Bit << " instead of bit 3!\n";
+                        return fail("GRID_8 playhead/trigger phase mismatch");
+                    }
+                }
+            }
+        }
+        if (firedStep != 3) return fail("GRID_8 lane 3 did not fire on step 4 (bit 3) after 12->8 change");
+        std::cout << "[PASS] GRID·8 polymeter & live length change (12->8) exact playhead/trigger lock verified!\n";
+    }
+
+    // 14. Wave 7: Dedicated S&H, VC Freq Divider, Analog/Bit ALU & 6 VC FX / Modal / Chaos (76..84)
+    {
+        Engine eng(SR);
+        int32_t swng = eng.addModule(ModuleType::CLK_SWNG4);
+        int32_t vco  = eng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t sh2  = eng.addModule(ModuleType::CV_SH2);
+        int32_t fdiv = eng.addModule(ModuleType::OSC_FDIV2);
+        int32_t alu  = eng.addModule(ModuleType::CV_ALU8);
+        int32_t chao = eng.addModule(ModuleType::MOD_CHAO1);
+        int32_t reso = eng.addModule(ModuleType::VOX_RESO3);
+        int32_t rain = eng.addModule(ModuleType::FX_RAIN8);
+        int32_t clud = eng.addModule(ModuleType::FX_CLUD1);
+        int32_t gran = eng.addModule(ModuleType::FX_GRAN1);
+        int32_t tape = eng.addModule(ModuleType::FX_TAPE3);
+        int32_t mix  = eng.addModule(ModuleType::MIX_4);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        eng.setParam(swng, 0, 0.78f);
+        eng.setParam(rain, 2, 0.75f); // +6 st pitch shimmer feedback!
+        eng.setParam(clud, 2, 0.55f); // octave shimmer!
+
+        // SH·2 + ALU·8 + CHAO·1 modulation & pitch
+        eng.addCable(swng, 0, sh2,  1); // CLK -> SH·2 TRG A (normals to white noise)
+        eng.addCable(chao, 0, sh2,  2); // CHAO X -> SH·2 IN B
+        eng.addCable(swng, 1, sh2,  3); // SWNG -> SH·2 TRG B (T&H)
+        eng.addCable(sh2,  0, alu,  0); // SH A -> ALU IN A
+        eng.addCable(chao, 1, alu,  1); // CHAO Y -> ALU IN B
+        eng.addCable(swng, 0, alu,  2); // CLK -> ALU CLK
+
+        // FDIV·2 divides VCO audio + RESO·3 pinged by SWNG
+        eng.addCable(vco,  0, fdiv, 0);
+        eng.addCable(alu,  0, fdiv, 1); // ALU DAC modulates divider ratio!
+        eng.addCable(swng, 0, reso, 0); // Ping Modal Resonator!
+        eng.addCable(sh2,  0, reso, 1); // SH A -> RESO V/O
+
+        // FX chain: FDIV -> RAIN·8 -> CLUD·1, RESO -> GRAN·1 -> TAPE·3 -> MIX -> OUT
+        eng.addCable(fdiv, 2, rain, 0);
+        eng.addCable(swng, 0, rain, 2); // Clock sync RAIN·8
+        eng.addCable(rain, 0, clud, 0);
+        eng.addCable(rain, 1, clud, 1);
+        eng.addCable(chao, 2, clud, 2); // Chaos Z -> CLUD SIZE CV
+        eng.addCable(reso, 0, gran, 0);
+        eng.addCable(reso, 1, gran, 1);
+        eng.addCable(gran, 0, tape, 0);
+        eng.addCable(gran, 1, tape, 1);
+
+        eng.addCable(clud, 0, mix, 0);
+        eng.addCable(clud, 1, mix, 1);
+        eng.addCable(tape, 0, mix, 2);
+        eng.addCable(tape, 1, mix, 3);
+        eng.addCable(mix,  0, out, 0);
+        eng.addCable(mix,  1, out, 1);
+        eng.commit();
+
+        std::vector<float> buf(32000 * 2, 0.0f);
+        eng.render(buf.data(), 32000);
+        double energy = 0.0;
+        for (float s : buf) {
+            if (!std::isfinite(s)) return fail("Wave 7 9-module patch produced NaN/Inf");
+            energy += s * s;
+        }
+        const double rms = std::sqrt(energy / buf.size());
+        if (rms < 0.02) return fail("Wave 7 9-module patch silent");
+        std::cout << "[PASS] All 9 Wave 7 modules (76..84: SH·2, FDIV·2, ALU·8, RAIN·8, CLUD·1, GRAN·1, RESO·3, CHAO·1, TAPE·3) verified: RMS="
+                  << rms << "\n";
+    }
+
     return 0;
 }

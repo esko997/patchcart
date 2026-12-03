@@ -183,6 +183,8 @@ void SeqGrid8::reset(float sampleRate) noexcept {
     Module::reset(sampleRate);
     clkTrig_.reset(); rstTrig_.reset(); rotTrig_.reset();
     phase_ = 0.0f;
+    totalSteps_ = 0;
+    started_ = false;
     masterStep_ = 0;
     rotOffset_ = 0;
     std::memset(chStep_, 0, sizeof(chStep_));
@@ -200,7 +202,7 @@ void SeqGrid8::process(const ProcessContext& ctx) noexcept {
 
     for (int s = 0; s < n; ++s) {
         if (ctx.inputConnected[1] && rstTrig_.process(ctx.inputs[1][s])) {
-            masterStep_ = 0; rotOffset_ = 0; phase_ = 0.0f;
+            totalSteps_ = 0; started_ = false; masterStep_ = 0; rotOffset_ = 0; phase_ = 0.0f;
             std::memset(chStep_, 0, sizeof(chStep_));
         }
         if (ctx.inputConnected[2] && rotTrig_.process(ctx.inputs[2][s])) {
@@ -215,13 +217,15 @@ void SeqGrid8::process(const ProcessContext& ctx) noexcept {
         }
 
         if (advance) {
-            masterStep_ = (masterStep_ + 1) & 15;
+            if (!started_) { started_ = true; totalSteps_ = 0; }
+            else { totalSteps_++; }
+            masterStep_ = static_cast<int>(totalSteps_ & 15u);
             for (int ch = 0; ch < 8; ++ch) {
                 const int len = std::clamp(static_cast<int>(std::lround(getParam(9 + ch))), 1, 16);
-                chStep_[ch] = (chStep_[ch] + 1) % len;
+                const int bit = static_cast<int>((totalSteps_ + static_cast<uint32_t>(rotOffset_)) % static_cast<uint32_t>(len));
+                chStep_[ch] = bit;
                 if ((muteMask & (1u << ch)) != 0u) continue;
                 const uint32_t pat = static_cast<uint32_t>(std::max(0L, std::lround(getParam(ch))));
-                const int bit = (chStep_[ch] + rotOffset_) % len;
                 if ((pat & (1u << bit)) != 0u) {
                     trigCnt_[ch] = pulseSamps;
                 }

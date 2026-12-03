@@ -105,6 +105,16 @@ enum class ModuleType : int32_t {
     CLK_SWNG4   = 73, // SWNG·4 Master Groove Clock (Swing / Humanize / Triplet / Accent)
     MOD_QUADL   = 74, // QUAD·L Quad Phase-Locked LFO Bank
     MOD_CURV8   = 75, // CURV·8 8-Stage Drawable Motion / Automation Sequencer
+    // Wave 7 — Dedicated S&H, VC Freq Divider, Analog/Bit Computer, Multi-Tap/Cloud/Granular/Modal/Chaos/Tape FX (76..84)
+    CV_SH2      = 76, // SH·2 Dedicated Dual Sample & Hold / Track & Hold
+    OSC_FDIV2   = 77, // FDIV·2 Dual VC Frequency Divider & Undertone Generator
+    CV_ALU8     = 78, // ALU·8 Patchable Analog & 8-Bit Computer / Rungler ALU
+    FX_RAIN8    = 79, // RAIN·8 8-Tap Rhythmic Pitch & Comb Stereo Delay
+    FX_CLUD1    = 80, // CLUD·1 Fully VC-able Shimmer & Freeze Cloud Reverb
+    FX_GRAN1    = 81, // GRAN·1 Live Granular Micro-Looper & Texture Cloud
+    VOX_RESO3   = 82, // RESO·3 Sympathetic Triple Modal Physical Resonator
+    MOD_CHAO1   = 83, // CHAO·1 3D Strange Attractor Chaos Modulator (Lorenz/Rossler/Halvorsen)
+    FX_TAPE3    = 84, // TAPE·3 Stereo Ensemble Chorus & VHS Tape Wobble
 };
 
 struct CableSpec {

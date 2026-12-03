@@ -550,6 +550,84 @@ object ParamFormat {
                 in 5..12 -> "S${paramIdx - 4} $pct"
                 else -> pct
             }
+            ModuleKind.CV_SH2 -> when (paramIdx) {
+                0 -> "SLW A $pct"
+                1 -> if (v >= 0.5f) "A: T&H" else "A: S&H"
+                2 -> "SLW B $pct"
+                3 -> if (v >= 0.5f) "B: T&H" else "B: S&H"
+                else -> pct
+            }
+            ModuleKind.OSC_FDIV2 -> when (paramIdx) {
+                0 -> "DIV A /${1 + (v * 15f).roundToInt()}"
+                1 -> "DIV B /${1 + (v * 15f).roundToInt()}"
+                2 -> "MIX A $pct"
+                3 -> "MIX B $pct"
+                4 -> "DRY $pct"
+                5 -> arrayOf("AUDIO ±5V", "CLOCK 10V", "UNDERTONE")[v.roundToInt().coerceIn(0, 2)]
+                else -> pct
+            }
+            ModuleKind.CV_ALU8 -> when (paramIdx) {
+                0 -> "OP ${ALU8_OPS[v.roundToInt().coerceIn(0, 5)]}"
+                1 -> "${2 + (v * 6f).roundToInt()} BITS"
+                2 -> "THR ${signedTenths((v - 0.5f) * 10f)}V"
+                3 -> "CHAOS $pct"
+                4 -> "GLIDE $pct"
+                else -> pct
+            }
+            ModuleKind.FX_RAIN8 -> when (paramIdx) {
+                0 -> "TIME ${msStr(35.0 + v * v * 1450.0)}"
+                1 -> "FDBK $pct"
+                2 -> "PTCH ${signedInt(((v - 0.5f) * 24f).roundToInt())} ST"
+                3 -> "TILT ${signedPct((v - 0.5f) * 200f)}"
+                4 -> "MIX $pct"
+                5 -> "PAT ${RAIN8_PATS[v.roundToInt().coerceIn(0, 5)]}"
+                6 -> "${2 + v.roundToInt().coerceIn(0, 6)} TAPS"
+                7 -> RAIN8_MODES[v.roundToInt().coerceIn(0, 2)]
+                else -> pct
+            }
+            ModuleKind.FX_CLUD1 -> when (paramIdx) {
+                0 -> "SIZE $pct"
+                1 -> "DECAY $pct"
+                2 -> "SHIM $pct"
+                3 -> "DAMP $pct"
+                4 -> "MIX $pct"
+                5 -> if (v >= 0.5f) "FROZEN" else "LIVE"
+                else -> pct
+            }
+            ModuleKind.FX_GRAN1 -> when (paramIdx) {
+                0 -> "POS $pct"
+                1 -> "SIZE ${msStr(18.0 + v * v * 300.0)}"
+                2 -> "DENS ${(2f + v * 26f).roundToInt()} Hz"
+                3 -> "PTCH ${signedInt(((v - 0.5f) * 24f).roundToInt())} ST"
+                4 -> "MIX $pct"
+                5 -> if (v >= 0.5f) "FROZEN" else "LIVE"
+                else -> pct
+            }
+            ModuleKind.VOX_RESO3 -> when (paramIdx) {
+                0 -> "TUNE ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "STRC $pct"
+                2 -> "BRGT $pct"
+                3 -> "DAMP $pct"
+                4 -> "POS $pct"
+                5 -> RESO3_MODELS[v.roundToInt().coerceIn(0, 2)]
+                else -> pct
+            }
+            ModuleKind.MOD_CHAO1 -> when (paramIdx) {
+                0 -> "SPD ${hzStr(0.25 * 2.0.pow(v * 9.5))}"
+                1 -> "CHAOS $pct"
+                2 -> "SCALE $pct"
+                3 -> CHAO1_ATTS[v.roundToInt().coerceIn(0, 2)]
+                else -> pct
+            }
+            ModuleKind.FX_TAPE3 -> when (paramIdx) {
+                0 -> "RATE ${hzStr(0.22 + v * 2.8)}"
+                1 -> "DEPTH $pct"
+                2 -> "WOBL $pct"
+                3 -> "WARM $pct"
+                4 -> "MIX $pct"
+                5 -> TAPE3_MODES[v.roundToInt().coerceIn(0, 2)]
+                else -> pct
+            }
             else -> pct
         }
     }
@@ -562,6 +640,12 @@ object ParamFormat {
     val CHRD3_VOICINGS = arrayOf("CLOSE", "OPEN", "DROP2", "SUS", "POWER")
     val QUADL_MODES = arrayOf("FREE", "QUAD90", "PHASE", "DIVIDE")
     val QUADL_SHAPES = arrayOf("SINE", "TRI", "SAW", "SQR")
+    val ALU8_OPS = arrayOf("RUNGLER", "BIT XOR", "BIT AND", "ADD SUM", "SUB DIF", "BIT SHF")
+    val RAIN8_PATS = arrayOf("EVEN", "EUCLID", "BOUNCE", "ACCEL", "DECEL", "PINGPG")
+    val RAIN8_MODES = arrayOf("ECHO", "COMB", "FREEZE")
+    val RESO3_MODELS = arrayOf("MODAL BAR", "SYMPATH", "STRING")
+    val CHAO1_ATTS = arrayOf("LORENZ", "ROSSLER", "HALVORS")
+    val TAPE3_MODES = arrayOf("DIMENS", "ENSEMB", "VHS TAPE")
 
     fun jackName(kind: ModuleKind, portIdx: Int, isOut: Boolean): String = when (kind) {
         ModuleKind.VCO_COMPLEX -> if (isOut) arrayOf("OUT", "SUB", "SIN").getOrElse(portIdx) { "O$portIdx" }
@@ -709,6 +793,24 @@ object ParamFormat {
                                   else arrayOf("RATE CV", "SPRD CV", "RST").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.MOD_CURV8   -> if (isOut) arrayOf("CV OUT", "EOC").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("CLK IN", "RST", "SMTH CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CV_SH2      -> if (isOut) arrayOf("OUT A", "OUT B").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN A", "TRG A", "IN B", "TRG B").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.OSC_FDIV2   -> if (isOut) arrayOf("DIV A", "DIV B", "MIX", "XOR").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN A", "DIV A CV", "IN B", "DIV B CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CV_ALU8     -> if (isOut) arrayOf("DAC CV", "ALU OUT", "A > B", "BIT", "CARRY").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN A", "IN B", "CLK", "RST").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FX_RAIN8    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN L", "IN R", "CLK IN", "TIME CV", "FDBK CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FX_CLUD1    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN L", "IN R", "SIZE CV", "DEC CV", "SHIM CV", "FRZ GATE").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FX_GRAN1    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN L", "IN R", "POS CV", "PITCH CV", "FRZ GATE").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VOX_RESO3   -> if (isOut) arrayOf("ODD L", "EVEN R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("EXCITE", "V/OCT", "STRC CV", "BRGT CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MOD_CHAO1   -> if (isOut) arrayOf("X ±5V", "Y ±5V", "Z 0-5V", "LOBE TRG").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("SPD CV", "CHAOS CV", "RST").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FX_TAPE3    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN L", "IN R", "RATE CV", "WOBL CV").getOrElse(portIdx) { "I$portIdx" }
     }
 
     /** Returns (Full Parameter Name, concise help description) for discoverable footer readouts. */
@@ -1208,6 +1310,75 @@ object ParamFormat {
             3 -> "Polarity" to "0..+5V unipolar or ±5V bipolar CV"
             4 -> "Stage Length" to "active stages (1..8)"
             else -> "Stage ${paramIdx - 4} Level" to "automation curve height for step ${paramIdx - 4}"
+        }
+        ModuleKind.CV_SH2 -> when (paramIdx) {
+            0 -> "Slew A" to "portamento glide on Channel A held voltage"
+            1 -> "Mode A" to "Sample & Hold (edge) or Track & Hold (gate)"
+            2 -> "Slew B" to "portamento glide on Channel B held voltage"
+            else -> "Mode B" to "Sample & Hold (edge) or Track & Hold (gate)"
+        }
+        ModuleKind.OSC_FDIV2 -> when (paramIdx) {
+            0 -> "Divide Ratio A" to "integer frequency divider /1../16 (CV-able)"
+            1 -> "Divide Ratio B" to "second divider /1../16 (normals to IN A)"
+            2 -> "Mix A Level" to "sub-octave A level in summed MIX"
+            3 -> "Mix B Level" to "sub-octave B level in summed MIX"
+            4 -> "Dry Level" to "original input level blended into MIX"
+            else -> "Output Mode" to "±5V audio square, 0..10V clock, or undertone saw"
+        }
+        ModuleKind.CV_ALU8 -> when (paramIdx) {
+            0 -> "ALU Operation" to "Rungler shift, XOR, AND, ADD, DIFF, or Bit-Shift"
+            1 -> "Bit Resolution" to "active shift/ALU width (2 to 8 bits)"
+            2 -> "Logic Threshold" to "analog-to-digital comparator threshold (-5V..+5V)"
+            3 -> "Chaos Inject" to "probabilistic bit-flip injection in Rungler mode"
+            else -> "DAC Glide" to "smooths stepped 8-bit DAC output"
+        }
+        ModuleKind.FX_RAIN8 -> when (paramIdx) {
+            0 -> "Delay Span" to "total time across all 8 rhythmic taps (or CLK sync)"
+            1 -> "Feedback" to "regeneration through pitch shifter & tilt filter"
+            2 -> "Feedback Pitch" to "-12 to +12 semitone pitch shimmer in feedback loop"
+            3 -> "Tilt Filter" to "dark low-pass (left) ↔ bright high-pass (right)"
+            4 -> "Dry / Wet Mix" to "blend direct input with 8-tap stereo echoes"
+            5 -> "Tap Rhythm" to "Even, Euclid, Bounce, Accel, Decel, or Ping-Pong"
+            6 -> "Active Taps" to "number of rhythmic delay taps (2..8)"
+            else -> "Delay Engine" to "Echo delay, tuned Comb resonator, or infinite Freeze"
+        }
+        ModuleKind.FX_CLUD1 -> when (paramIdx) {
+            0 -> "Cloud Size" to "spatial tank length (VC-able via SZ.C)"
+            1 -> "Decay Time" to "reverb tail length up to near-infinite wash"
+            2 -> "Octave Shimmer" to "+1 octave pitch-shifted feedback sparkle (VC-able)"
+            3 -> "High Damping" to "softens bright overtones inside the reverb cloud"
+            4 -> "Dry / Wet Mix" to "blend dry signal with stereo shimmer cloud"
+            else -> "Infinite Freeze" to "freezes current reverb tail forever (also FRZ gate!)"
+        }
+        ModuleKind.FX_GRAN1 -> when (paramIdx) {
+            0 -> "Buffer Position" to "scrubs lookback point across 2-second capture loop"
+            1 -> "Grain Size" to "window length per grain (18 ms .. 320 ms)"
+            2 -> "Grain Density" to "rate of overlapping Hann-windowed grains"
+            3 -> "Grain Pitch" to "-12 to +12 semitone grain playback speed (VC-able)"
+            4 -> "Dry / Wet Mix" to "blend live input with granular cloud"
+            else -> "Freeze Buffer" to "locks the 2-second capture loop for scrubbing"
+        }
+        ModuleKind.VOX_RESO3 -> when (paramIdx) {
+            0 -> "Resonator Pitch" to "1V/oct fundamental note pitch (C4 = center)"
+            1 -> "Structure" to "morphs harmonic string ↔ marimba ↔ bell ↔ plate"
+            2 -> "Brightness" to "high-mode overtone shimmer & sustain"
+            3 -> "Damping" to "short wooden knock ↔ long singing chime"
+            4 -> "Strike Position" to "moves physical strike node across modes"
+            else -> "Resonator Model" to "Modal bar/bell, Sympathetic strings, or Bowed string"
+        }
+        ModuleKind.MOD_CHAO1 -> when (paramIdx) {
+            0 -> "Orbit Speed" to "glacial modulation drift up to audio-rate chaos"
+            1 -> "Chaos Depth" to "stable orbit ↔ wild strange-attractor bifurcation"
+            2 -> "Output Scale" to "attenuates X, Y, and Z voltage amplitude"
+            else -> "Attractor Law" to "Lorenz butterfly, Rössler spiral, or Halvorsen 3-fold"
+        }
+        ModuleKind.FX_TAPE3 -> when (paramIdx) {
+            0 -> "Ensemble Rate" to "speed of 3-phase chorus & tape wow LFOs"
+            1 -> "Chorus Depth" to "stereo widening & pitch shimmer intensity"
+            2 -> "Tape Wobble" to "analog wow & flutter pitch drift (VC-able)"
+            3 -> "Tape Warmth" to "soft magnetic saturation, HF rolloff & subtle hiss"
+            4 -> "Dry / Wet Mix" to "blend dry signal with stereo ensemble/tape"
+            else -> "Stereo Mode" to "Dimension chorus, 3-phase Ensemble, or VHS Tape"
         }
         else -> kind.title to kind.fullName
     }

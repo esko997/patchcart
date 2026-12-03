@@ -611,6 +611,15 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::CLK_SWNG4:   return std::make_unique<ClkSwing4>(id);
         case ModuleType::MOD_QUADL:   return std::make_unique<ModQuadLfo>(id);
         case ModuleType::MOD_CURV8:   return std::make_unique<ModCurv8>(id);
+        case ModuleType::CV_SH2:      return std::make_unique<CvSh2>(id);
+        case ModuleType::OSC_FDIV2:   return std::make_unique<OscFdiv2>(id);
+        case ModuleType::CV_ALU8:     return std::make_unique<CvAlu8>(id);
+        case ModuleType::FX_RAIN8:    return std::make_unique<FxRain8>(id);
+        case ModuleType::FX_CLUD1:    return std::make_unique<FxCloud1>(id);
+        case ModuleType::FX_GRAN1:    return std::make_unique<FxGran1>(id);
+        case ModuleType::VOX_RESO3:   return std::make_unique<VoxReso3>(id);
+        case ModuleType::MOD_CHAO1:   return std::make_unique<ModChaos1>(id);
+        case ModuleType::FX_TAPE3:    return std::make_unique<FxTape3>(id);
     }
     return nullptr;
 }

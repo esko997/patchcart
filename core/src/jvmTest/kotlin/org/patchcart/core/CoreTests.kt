@@ -158,13 +158,14 @@ class CoreTests {
     }
 
     @Test
-    fun all76ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
-        // 1. All 76 modules exist and contain zero third-party brand/artist trademarks
-        assertEquals(76, ModuleKind.entries.size)
+    fun all85ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
+        // 1. All 85 modules exist and contain zero third-party brand/artist trademarks
+        assertEquals(85, ModuleKind.entries.size)
         val banned = listOf(
             "DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD",
             "A-151", "A-155", "A-156", "A-170", "ROLAND", "KORG", "SIMMONS",
             "CR-78", "MINIPOPS", "TB-303", "TEMPI", "CIRCADIAN", "TURING", "RENE", "MAKE NOISE",
+            "RAINMAKER", "INTELLIJEL", "MUTABLE", "RINGS", "CLOUDS", "BENJOLIN",
         )
         for (k in ModuleKind.entries) {
             val hay = "${k.title} ${k.fullName}".uppercase()
@@ -223,8 +224,8 @@ class CoreTests {
         // One-tap EDIT menu auto-tune back to C4 (0V = C4, A4=440 STD)
         session.menuTargetModId = vco.id
         session.menuKind = MenuKind.MODULE_EDIT
-        assertEquals(9, session.menuItemCount()) // L, R, Up, Down, Skiff, Replace, Del + C4 + A440!
-        session.executeMenuItem(7, 60L) // TUNE -> C4!
+        assertEquals(11, session.menuItemCount()) // L, R, Up, Down, Skiff, Replace, Guide, Fold, Del + C4 + A440!
+        session.executeMenuItem(9, 60L) // TUNE -> C4!
         assertEquals(0.5000f, session.doc.param(vco.id, 0), 0.0005f)
         assertEquals(0.5000f, session.doc.param(vco.id, 1), 0.0005f)
 
@@ -485,9 +486,9 @@ class CoreTests {
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
 
-        // All 76 ModuleKinds exist & VOX / DRUM categories each contain 6 bespoke modules
-        assertEquals(76, ModuleKind.entries.size)
-        assertEquals(6, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
+        // All 85 ModuleKinds exist & VOX (7 incl. RESO·3) / DRUM (6) categories are populated
+        assertEquals(85, ModuleKind.entries.size)
+        assertEquals(7, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
         assertEquals(6, ModuleKind.entries.count { it.category == ModuleCategory.DRUM })
 
         // Render both Wave 5 factory presets (COMPU-POP JAM & ESOTERIC SYNDROME) cleanly!
@@ -596,5 +597,80 @@ class CoreTests {
         session.undo(80L)
         val restoredId = session.doc.cases[0].rows[1].moduleIds[acidSlot]
         assertEquals(ModuleKind.VOX_ACID, session.doc.moduleById(restoredId)?.kind)
+    }
+
+    @Test
+    fun wave7ModulesModuleFoldingSplitBrowserAndAnnotatedBlueprintGuideWorkEndToEnd() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // 1. Every single one of the 85 modules has a rich guide entry (summary + howToUse + patchTip)
+        for (k in ModuleKind.entries) {
+            val g = ModuleGuides.guideFor(k)
+            assertTrue("Missing guide summary for ${k.title}", g.summary.length > 20)
+            assertTrue("Missing howToUse for ${k.title}", g.howToUse.length > 15)
+            assertTrue("Missing patchTip for ${k.title}", g.patchTip.length > 15)
+        }
+
+        // 2. Render both Wave 7 factory presets (SHIMMER RAIN LAB & ANALOG BIT ENGINE) cleanly!
+        for (presetName in listOf("SHIMMER RAIN LAB", "ANALOG BIT ENGINE")) {
+            val idx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == presetName }
+            assertTrue("Preset $presetName must exist", idx >= 0)
+            session.loadFactoryPreset(idx, 10L)
+            px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+            painter.draw(px, displayIndex = 0, nowMs = 20L)
+            px.end()
+            px.begin(1280, 800, zoomOutSteps = 0, full = true, nowMs = 25L)
+            painter.draw(px, displayIndex = 1, nowMs = 25L)
+            px.end()
+        }
+
+        // 3. Test Wave 7 Value Pickers (RAIN·8 patterns/taps/modes, ALU·8 ops, RESO·3 models)
+        val rainIdx = PatchDocument.FACTORY_PRESETS.indexOfFirst { it.first == "SHIMMER RAIN LAB" }
+        session.loadFactoryPreset(rainIdx, 30L)
+        val rain = session.doc.modules.first { it.kind == ModuleKind.FX_RAIN8 }
+        assertTrue(session.openValuePickerForButton(rain.id, 0, 35L))
+        assertEquals(6, session.pickerOptions.size)
+        session.executeMenuItem(5, 40L) // PING-PONG
+        assertEquals(5f, session.doc.param(rain.id, 5), 0.01f)
+
+        // 4. Test Module Folding (collapses to 28px spine, keeps cables intact, persists in JSON, supports Undo!)
+        val origWidth = rain.displayWidthPx()
+        assertEquals(144, origWidth)
+        val rainCablesBefore = session.doc.cables.count { it.fromModule == rain.id || it.toModule == rain.id }
+        assertTrue(session.toggleFoldModule(rain.id, 50L))
+        assertTrue(rain.folded)
+        assertEquals(ModuleInstance.FOLDED_WIDTH_PX, rain.displayWidthPx())
+        assertEquals(rainCablesBefore, session.doc.cables.count { it.fromModule == rain.id || it.toModule == rain.id })
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 55L)
+        painter.draw(px, displayIndex = 0, nowMs = 55L)
+        px.end()
+        // All folded jack terminals must still be registered for cables!
+        assertTrue(session.viewports[0].jackX.containsKey(TargetId.pack(TargetId.KIND_JACK_OUT, rain.id, 0)))
+        session.undo(60L)
+        assertTrue(!session.doc.moduleById(rain.id)!!.folded)
+
+        // 5. Test Split-Pane +MOD browser (with live faceplate preview) + Annotated Blueprint MODULE_GUIDE (all 3 tabs!)
+        session.openMenu(MenuKind.ADD_MODULE, 70L)
+        px.begin(1920, 1080, zoomOutSteps = 1, full = true, nowMs = 75L)
+        painter.draw(px, displayIndex = 0, nowMs = 75L)
+        px.end()
+
+        session.openModuleGuide(ModuleKind.FX_RAIN8, returnTo = MenuKind.ADD_MODULE, nowMs = 80L)
+        for (tab in 0..2) {
+            session.guideTab = tab
+            px.begin(1920, 1080, zoomOutSteps = 1, full = true, nowMs = 85L + tab)
+            painter.draw(px, displayIndex = 0, nowMs = 85L + tab)
+            px.end()
+            // Also verify compact handheld layout renders cleanly without crash!
+            px.begin(960, 540, zoomOutSteps = 0, full = true, nowMs = 90L + tab)
+            painter.draw(px, displayIndex = 0, nowMs = 90L + tab)
+            px.end()
+        }
+        assertTrue("JACKS tab should list all 7 jacks of RAIN·8", session.guideItemCount == 7)
+        // Pressing B returns back to ADD_MODULE!
+        session.onButtonB(100L)
+        assertEquals(MenuKind.ADD_MODULE, session.menuKind)
     }
 }

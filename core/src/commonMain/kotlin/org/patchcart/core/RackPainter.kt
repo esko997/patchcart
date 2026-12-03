@@ -291,7 +291,7 @@ class RackPainter(val session: RackSession) {
             var rw = 0
             for (i in row.moduleIds.indices) {
                 val m = session.doc.moduleById(row.moduleIds[i]) ?: continue
-                rw += m.kind.widthPx + if (i > 0) MOD_GAP else 0
+                rw += m.displayWidthPx() + if (i > 0) MOD_GAP else 0
             }
             if (rw > maxRowW) maxRowW = rw
         }
@@ -324,15 +324,24 @@ class RackPainter(val session: RackSession) {
             var rw = 0
             for (i in row.moduleIds.indices) {
                 val m = session.doc.moduleById(row.moduleIds[i]) ?: continue
-                rw += m.kind.widthPx + if (i > 0) MOD_GAP else 0
+                rw += m.displayWidthPx() + if (i > 0) MOD_GAP else 0
             }
             var x = if (rw + 8 <= px.w && maxScrollX == 0) (px.w - rw) / 2 else 4 - vp.scrollX
 
             for (modId in row.moduleIds) {
                 val mod = session.doc.moduleById(modId) ?: continue
-                val mw = mod.kind.widthPx
+                val mw = mod.displayWidthPx()
                 val modVisible = rowVisible && x + mw >= -20 && x <= px.w + 20
-                if (modVisible) {
+                if (mod.folded) {
+                    if (modVisible) {
+                        isLayoutOnly = false
+                        drawFoldedModuleSpine(px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
+                    } else if (needOffscreenJacks) {
+                        isLayoutOnly = true
+                        registerFoldedJackTerminals(vp, mod, x, ry, mw, ROW_HEIGHT_3U)
+                        isLayoutOnly = false
+                    }
+                } else if (modVisible) {
                     isLayoutOnly = false
                     drawModuleShell(px, vp, mod.id, x, ry, mw, ROW_HEIGHT_3U, mod.label, mod.kind.accentColor(), mod.kind.category == ModuleCategory.CV, nowMs)
                     ModulePainters.drawBody(this, px, vp, mod, x, ry, mw, ROW_HEIGHT_3U, nowMs)
@@ -413,6 +422,78 @@ class RackPainter(val session: RackSession) {
         vp.hits.add(titleTid, TargetId.KIND_HEADER, x + 4, y, w - 8, 14)
     }
 
+    /** Registers top/bottom cable terminal coordinates for a folded module so all cables remain visible & intact! */
+    private fun registerFoldedJackTerminals(vp: RackViewport, mod: ModuleInstance, x: Int, y: Int, w: Int, h: Int) {
+        val cx = x + w / 2
+        val inY = y + 32
+        val outY = y + h - 22
+        val col = mod.kind.accentColor()
+        for (p in 0 until mod.kind.numInputs) {
+            val tid = TargetId.pack(TargetId.KIND_JACK_IN, mod.id, p)
+            vp.jackX[tid] = cx; vp.jackY[tid] = inY; vp.jackColor[tid] = col
+        }
+        for (p in 0 until mod.kind.numOutputs) {
+            val tid = TargetId.pack(TargetId.KIND_JACK_OUT, mod.id, p)
+            vp.jackX[tid] = cx; vp.jackY[tid] = outY; vp.jackColor[tid] = col
+        }
+    }
+
+    /** Draws a sleek 28px Eurorack spine strip for a folded/collapsed module (tap/A unfolds, right-click edits). */
+    private fun drawFoldedModuleSpine(px: Px, vp: RackViewport, mod: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
+        registerFoldedJackTerminals(vp, mod, x, y, w, h)
+        val accent = mod.kind.accentColor()
+        val isCvStyle = mod.kind.category == ModuleCategory.CV
+        val tid = TargetId.pack(TargetId.KIND_HEADER, mod.id, TargetId.HDR_MOD_UNFOLD)
+        val foc = isFocused(vp, tid) || (session.menuKind == MenuKind.NONE && session.activeDisplay == vp.displayIndex && session.focusedModIdForViewport(vp) == mod.id)
+        val flash = if (foc && session.focusedModId == mod.id) (1f - (nowMs - session.focusedModFlashMs) / 360f).coerceIn(0f, 1f) else 0f
+
+        val fill = if (isCvStyle) Cart.BAND else Cart.NIGHT
+        val edge = if (foc) Cart.mix(Cart.GOLD, Cart.WHITE, flash * 0.85f) else Cart.SLATE
+        px.frame(x, y, w, h, fill, edge)
+        px.rect(x + 2, y + 2, w - 4, 2, accent)
+        px.rect(x + 2, y + h - 4, w - 4, 2, accent)
+
+        // Expand [+] badge at top
+        px.rect(x + 4, y + 7, w - 8, 12, if (foc) Cart.GOLD else Cart.DEEP)
+        px.textCenter("+", x + w / 2, y + 9, if (foc) Cart.ON_ACCENT else Cart.GOLD)
+
+        // Cable count & top/bottom terminal dots
+        val nIn = session.doc.cables.count { it.toModule == mod.id }
+        val nOut = session.doc.cables.count { it.fromModule == mod.id }
+        if (nIn > 0) {
+            px.disc(x + w / 2, y + 32, 4, Cart.DEEP)
+            px.disc(x + w / 2, y + 32, 2, accent)
+        }
+        if (nOut > 0) {
+            px.disc(x + w / 2, y + h - 22, 4, Cart.DEEP)
+            px.disc(x + w / 2, y + h - 22, 2, Cart.GOLD)
+        }
+
+        // Live signal activity LED
+        var peak = 0f
+        for (p in 0 until minOf(mod.kind.numOutputs, 8)) {
+            val v = kotlin.math.abs(session.telemetry.outPeak(mod.id, p))
+            if (v > peak) peak = v
+        }
+        val ledCol = if (peak > 0.25f) Cart.GOLD else Cart.DEEP
+        px.rect(x + w / 2 - 2, y + 44, 4, 4, ledCol)
+
+        // Stacked vertical module label down the spine
+        val chars = mod.label.take(8)
+        val startY = y + 58
+        for (i in chars.indices) {
+            px.textCenter(chars[i].toString(), x + w / 2, startY + i * 11, if (foc) Cart.GOLD else accent)
+        }
+        val totalCables = nIn + nOut
+        if (totalCables > 0) {
+            px.textCenter("${totalCables}C", x + w / 2, y + h - 38, Cart.FOG)
+        }
+
+        vp.moduleRects += ModuleRect(mod.id, x, y, w, h)
+        if (isFocused(vp, tid)) px.cursor(x + 1, y + 1, w - 2, h - 2, false)
+        vp.hits.add(tid, TargetId.KIND_HEADER, x, y, w, h)
+    }
+
     // ---- Shared control drawing helpers used by ModulePainters -------------
 
     fun isFocused(vp: RackViewport, tid: Int): Boolean =
@@ -459,14 +540,57 @@ class RackPainter(val session: RackSession) {
         vp.hits.add(tid, TargetId.KIND_BTN, x, y, w, h)
     }
 
-    // ---- Modal Cartridge Menus (+MOD / PATCHES / MODULE EDIT) --------------
+    // ---- Modal Cartridge Menus (+MOD / PATCHES / MODULE EDIT / GUIDE) ------
+
+    private val previewVp = RackViewport(displayIndex = -1)
+
+    /**
+     * Renders [kind]'s authentic 1:1 Cartridge faceplate inside `[clipX, clipY, clipW, clipH]`
+     * using a non-serialized scratch module so `+MOD` and `MODULE_GUIDE` share zero duplicated art
+     * and measure exact live `(cx, cy)` positions of every knob, button, and jack!
+     */
+    private fun renderPreviewFaceplate(
+        px: Px,
+        kind: ModuleKind,
+        fx: Int,
+        fy: Int,
+        clipX: Int,
+        clipY: Int,
+        clipW: Int,
+        clipH: Int,
+    ) {
+        val scratch = ModuleInstance(TargetId.MOD_PREVIEW_SCRATCH, kind, session.doc.defaultParamsFor(kind), kind.title)
+        session.doc.previewModule = scratch
+        previewVp.hits.clear()
+        previewVp.moduleRects.clear()
+        previewVp.jackX.clear()
+        previewVp.jackY.clear()
+        previewVp.jackColor.clear()
+        px.setClip(clipX, clipY, clipW, clipH)
+        val mw = kind.widthPx
+        val isCv = kind.category == ModuleCategory.CV
+        val accent = kind.accentColor()
+        px.frame(fx, fy, mw, ROW_HEIGHT_3U, if (isCv) Cart.BAND else Cart.NIGHT, Cart.SLATE)
+        px.rect(fx + 3, fy + 3, 2, 2, Cart.FOG)
+        px.rect(fx + mw - 5, fy + 3, 2, 2, Cart.FOG)
+        px.rect(fx + 3, fy + ROW_HEIGHT_3U - 5, 2, 2, Cart.FOG)
+        px.rect(fx + mw - 5, fy + ROW_HEIGHT_3U - 5, 2, 2, Cart.FOG)
+        px.rect(fx + 7, fy + 2, mw - 14, 11, if (isCv) Cart.DUSK else Cart.BAR)
+        px.rect(fx + 7, fy + 12, mw - 14, 1, accent)
+        px.textCenter(kind.title, fx + mw / 2, fy + 4, accent)
+        isLayoutOnly = false
+        ModulePainters.drawBody(this, px, previewVp, scratch, fx, fy, mw, ROW_HEIGHT_3U, 0L)
+        px.resetClip()
+        session.doc.previewModule = null
+    }
 
     private fun drawMenuOverlay(px: Px, vp: RackViewport) {
         // Dim backdrop
-        px.rect(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER, Cart.withAlpha(Cart.INK, 190))
+        px.rect(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER, Cart.withAlpha(Cart.INK, 196))
 
-        val mw = (px.w - 36).coerceIn(240, 348)
-        val mh = (px.h - Cart.HEADER - Cart.FOOTER - 18).coerceIn(160, 224)
+        val wantWide = session.menuKind == MenuKind.ADD_MODULE || session.menuKind == MenuKind.MODULE_GUIDE
+        val mw = if (wantWide) (px.w - 16).coerceIn(250, 580) else (px.w - 32).coerceIn(248, 360)
+        val mh = if (wantWide) (px.h - Cart.HEADER - Cart.FOOTER - 10).coerceIn(170, 286) else (px.h - Cart.HEADER - Cart.FOOTER - 16).coerceIn(168, 244)
         val mx = (px.w - mw) / 2
         val my = Cart.HEADER + (px.h - Cart.HEADER - Cart.FOOTER - mh) / 2
 
@@ -482,6 +606,7 @@ class RackPainter(val session: RackSession) {
             }
             MenuKind.PATCHES -> "PATCHES & FACTORY PRESETS"
             MenuKind.MODULE_EDIT -> "EDIT MODULE: ${session.doc.moduleById(session.menuTargetModId)?.label ?: ""}"
+            MenuKind.MODULE_GUIDE -> "GUIDE: ${session.guideKind.title} · ${session.guideKind.fullName}"
             MenuKind.HELP -> if (session.gamepadConnected) "CONTROLS & KEYBINDS (L2+R2)" else "TOUCH GESTURES (3-FINGER HOLD)"
             MenuKind.INFO -> "AUDIO ENGINE & WAV TAKES"
             MenuKind.VALUE_PICKER -> session.pickerTitle
@@ -499,13 +624,17 @@ class RackPainter(val session: RackSession) {
         var y = my + 19
         if (session.menuKind == MenuKind.ADD_MODULE) {
             val isReplace = session.replaceTargetModId > 0
+            val splitPane = mw >= 380
+            val listX = mx + 6
+            val listW = if (splitPane) (mw * 46) / 100 else mw - 12
+
             if (!isReplace) {
                 // Destination Skiff -> Row picker strip (tappable pills; X = Skiff, Y = Row on controller)
                 val dstCaseIdx = session.addTargetCaseIndex.coerceIn(0, session.doc.cases.lastIndex.coerceAtLeast(0))
                 val dstCase = session.doc.cases.getOrNull(dstCaseIdx)
                 val rowTotal = dstCase?.rows?.size ?: 1
                 val dstRowIdx = session.addTargetRowIndex.coerceIn(0, rowTotal)
-                val caseLbl = "S${dstCaseIdx + 1}:${(dstCase?.name ?: "SKIFF").substringAfter("· ").take(12)} ▾"
+                val caseLbl = "S${dstCaseIdx + 1}:${(dstCase?.name ?: "SKIFF").substringAfter("· ").take(10)} ▾"
                 val rowLbl = if (dstRowIdx >= rowTotal) "+NEW ROW ${rowTotal + 1} ▾" else "ROW ${dstRowIdx + 1}/$rowTotal ▾"
 
                 var dx = mx + 6
@@ -556,23 +685,111 @@ class RackPainter(val session: RackSession) {
             val items = mutableListOf<Triple<String, String, Int>>()
             for (k in mods) items += Triple(k.title, k.fullName, k.accentColor())
             if (!isReplace) {
-                items += Triple("+ BUS·6", "Add 6-Ch Bus Link (Banks A-D: B1-B24)", Cart.lane(6))
-                items += Triple("+ ROW", "Add another 3U row to this skiff", Cart.lane(6))
-                items += Triple("+ SKIFF", "Create a new Rack Case / Skiff", Cart.GOLD)
+                items += Triple("+ BUS·6", "Add 6-Ch Bus Link (Banks A-D)", Cart.lane(6))
+                items += Triple("+ ROW", "Add another 3U row to skiff", Cart.lane(6))
+                items += Triple("+ SKIFF", "Create new Rack Case / Skiff", Cart.GOLD)
+            }
+
+            val selKind = mods.getOrNull(session.menuCursor)
+            val bodyTopY = y
+
+            // On narrow screens, draw a crisp 2-line blurb + [? GUIDE] strip above the list
+            if (!splitPane && selKind != null) {
+                val g = ModuleGuides.guideFor(selKind)
+                val lines = ModuleGuides.wrapText(g.summary, ((mw - 68) / CartFont.ADVANCE).coerceAtLeast(16)).take(2)
+                px.frame(mx + 6, y, mw - 12, 24, Cart.INK, Cart.SLATE)
+                for ((li, ln) in lines.withIndex()) px.text(ln, mx + 10, y + 3 + li * 9, Cart.BONE)
+                val gx = mx + mw - 54
+                px.rect(gx, y + 5, 44, 14, Cart.DEEP)
+                px.rect(gx, y + 18, 44, 1, Cart.GOLD)
+                px.textCenter("? GUIDE", gx + 22, y + 8, Cart.GOLD)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_OPEN, session.menuCursor), TargetId.KIND_BTN, gx, y + 3, 46, 18)
+                y += 27
             }
 
             val visible = ((my + mh - 6 - y) / 16).coerceAtLeast(4)
             val start = (session.menuCursor - visible / 2).coerceIn(0, (items.size - visible).coerceAtLeast(0))
+            val maxNameChars = ((listW - 58) / CartFont.ADVANCE).coerceAtLeast(8)
+            var ly = y
             for (idx in start until minOf(items.size, start + visible)) {
                 val item = items[idx]
                 val sel = idx == session.menuCursor
-                px.rect(mx + 6, y, mw - 12, 14, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 5, y - 1, mw - 10, 16, Cart.GOLD)
-                px.text(item.first, mx + 12, y + 3, item.third)
-                px.text(item.second, mx + 64, y + 3, if (sel) Cart.WHITE else Cart.BONE)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, mw - 12, 14)
-                y += 16
+                px.rect(listX, ly, listW, 14, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(listX - 1, ly - 1, listW + 2, 16, Cart.GOLD)
+                px.text(item.first, listX + 5, ly + 3, item.third)
+                val descTxt = if (item.second.length > maxNameChars) item.second.take(maxNameChars - 1) + "…" else item.second
+                px.text(descTxt, listX + 52, ly + 3, if (sel) Cart.WHITE else Cart.BONE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, listX, ly, listW, 14)
+                ly += 16
             }
+
+            // Right-hand live preview + blurb + Blueprint card on wide screens!
+            if (splitPane) {
+                val rx = listX + listW + 6
+                val rw = mx + mw - 6 - rx
+                val rh = my + mh - 6 - bodyTopY
+                px.frame(rx, bodyTopY, rw, rh, Cart.INK, Cart.SLATE)
+                if (selKind != null) {
+                    val g = ModuleGuides.guideFor(selKind)
+                    px.rect(rx + 2, bodyTopY + 2, rw - 4, 13, Cart.BAR)
+                    px.text(selKind.title, rx + 6, bodyTopY + 5, selKind.accentColor())
+                    px.textRight("${selKind.numInputs} IN · ${selKind.numOutputs} OUT", rx + rw - 6, bodyTopY + 5, Cart.FOG)
+
+                    val showArt = rw >= 210 && rh >= 140
+                    val textX = rx + 6
+                    val artW = if (showArt) selKind.widthPx.coerceAtMost(rw / 2) else 0
+                    val textW = if (showArt) (rw - artW - 14).coerceAtLeast(84) else rw - 12
+                    val maxC = (textW / CartFont.ADVANCE).coerceAtLeast(12)
+
+                    var ty = bodyTopY + 19
+                    px.text(selKind.fullName.take(maxC), textX, ty, Cart.GOLD); ty += 11
+                    for (ln in ModuleGuides.wrapText(g.summary, maxC).take(5)) {
+                        if (ty + 9 > bodyTopY + rh - 24) break
+                        px.text(ln, textX, ty, Cart.BONE); ty += 9
+                    }
+                    ty += 3
+                    if (ty + 18 <= bodyTopY + rh - 22) {
+                        px.text("PATCH TIP:", textX, ty, Cart.lane(0)); ty += 9
+                        for (ln in ModuleGuides.wrapText(g.patchTip, maxC).take(4)) {
+                            if (ty + 9 > bodyTopY + rh - 22) break
+                            px.text(ln, textX, ty, Cart.FOG); ty += 9
+                        }
+                    }
+
+                    // Live 1:1 authentic faceplate preview on the right half of the card!
+                    if (showArt) {
+                        val ax = rx + rw - artW - 4
+                        val ay = bodyTopY + 18
+                        val ah = (rh - 42).coerceAtLeast(60)
+                        px.frame(ax - 1, ay - 1, artW + 2, ah + 2, Cart.DEEP, Cart.BAND)
+                        val offsetX = ax + ((artW - selKind.widthPx) / 2).coerceAtMost(0)
+                        renderPreviewFaceplate(px, selKind, offsetX, ay, ax, ay, artW, ah)
+                    }
+
+                    // Action buttons at bottom of preview card: [? BLUEPRINT] + [+ ADD / ⇄ REPLACE]
+                    val by = bodyTopY + rh - 18
+                    val bw = (rw - 16) / 2
+                    px.frame(rx + 5, by, bw, 14, Cart.DEEP, Cart.lane(6))
+                    px.textCenter("? BLUEPRINT", rx + 5 + bw / 2, by + 3, Cart.lane(6))
+                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_OPEN, session.menuCursor), TargetId.KIND_BTN, rx + 5, by, bw, 14)
+
+                    val actLbl = if (isReplace) "⇄ REPLACE" else "+ ADD MOD"
+                    px.frame(rx + 10 + bw, by, bw, 14, Cart.GOLD, Cart.WHITE)
+                    px.textCenter(actLbl, rx + 10 + bw + bw / 2, by + 3, Cart.ON_ACCENT)
+                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, session.menuCursor), TargetId.KIND_BTN, rx + 10 + bw, by, bw, 14)
+                } else {
+                    val info = items.getOrNull(session.menuCursor)
+                    if (info != null) {
+                        px.text(info.first, rx + 8, bodyTopY + 10, info.third)
+                        var ty = bodyTopY + 24
+                        for (ln in ModuleGuides.wrapText(info.second, ((rw - 16) / CartFont.ADVANCE).coerceAtLeast(14))) {
+                            px.text(ln, rx + 8, ty, Cart.BONE); ty += 10
+                        }
+                    }
+                }
+            }
+        } else if (session.menuKind == MenuKind.MODULE_GUIDE) {
+            drawModuleGuideModal(px, vp, mx, my, mw, mh, y)
         } else if (session.menuKind == MenuKind.PATCHES) {
             val rows = mutableListOf<Pair<String, Int>>()
             rows += ("+ NEW BLANK PATCH" to Cart.GOLD)
@@ -596,6 +813,16 @@ class RackPainter(val session: RackSession) {
                 y += 14
             }
         } else if (session.menuKind == MenuKind.MODULE_EDIT) {
+            val editMod = session.doc.moduleById(session.menuTargetModId)
+            if (editMod != null) {
+                val g = ModuleGuides.guideFor(editMod.kind)
+                val maxC = ((mw - 26) / CartFont.ADVANCE).coerceAtLeast(18)
+                val blurb = ModuleGuides.wrapText(g.summary, maxC).take(2)
+                px.frame(mx + 8, y, mw - 16, 22, Cart.INK, Cart.SLATE)
+                for ((li, ln) in blurb.withIndex()) px.text(ln, mx + 12, y + 3 + li * 9, Cart.BONE)
+                y += 25
+            }
+            val foldLbl = if (editMod?.folded == true) "▾ UNFOLD MODULE (EXPAND PANEL)" else "▸ FOLD MODULE (COLLAPSE TO 28PX)"
             val actions = mutableListOf(
                 "← MOVE MODULE LEFT" to Cart.BONE,
                 "→ MOVE MODULE RIGHT" to Cart.BONE,
@@ -603,21 +830,23 @@ class RackPainter(val session: RackSession) {
                 "↓ MOVE DOWN A ROW (+NEW ROW)" to Cart.lane(6),
                 "⇄ MOVE TO NEXT SKIFF / RACK" to Cart.GOLD,
                 "⇄ REPLACE MODULE (KEEP CABLES)" to Cart.lane(0),
+                "? MODULE GUIDE (ANNOTATED BLUEPRINT)" to Cart.GOLD,
+                foldLbl to Cart.lane(5),
                 "× DELETE MODULE & CABLES" to Cart.ERROR,
             )
             for (t in session.moduleEditTuneActions()) {
                 actions += (t.label to Cart.lane(0))
             }
-            val visible = ((my + mh - 6 - y) / 15).coerceAtLeast(4)
+            val visible = ((my + mh - 6 - y) / 14).coerceAtLeast(4)
             val start = (session.menuCursor - visible / 2).coerceIn(0, (actions.size - visible).coerceAtLeast(0))
             for (idx in start until minOf(actions.size, start + visible)) {
                 val pair = actions[idx]
                 val sel = idx == session.menuCursor
-                px.rect(mx + 10, y, mw - 20, 14, if (sel) Cart.SLATE else Cart.NIGHT)
-                if (sel) px.corners(mx + 9, y - 1, mw - 18, 16, Cart.GOLD)
-                px.text(pair.first, mx + 16, y + 3, if (sel) Cart.WHITE else pair.second)
-                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 14)
-                y += 15
+                px.rect(mx + 10, y, mw - 20, 13, if (sel) Cart.SLATE else Cart.NIGHT)
+                if (sel) px.corners(mx + 9, y - 1, mw - 18, 15, Cart.GOLD)
+                px.text(pair.first, mx + 16, y + 2, if (sel) Cart.WHITE else pair.second)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 10, y, mw - 20, 13)
+                y += 14
             }
         } else if (session.menuKind == MenuKind.HELP) {
             val binds = if (session.gamepadConnected) arrayOf(
@@ -720,6 +949,168 @@ class RackPainter(val session: RackSession) {
         }
     }
 
+    /**
+     * Annotated Blueprint Modal (`MenuKind.MODULE_GUIDE`):
+     * Left side renders the module's real 1:1 Cartridge faceplate; right side shows either
+     * OVERVIEW (summary, usage, patch tip), CONTROLS (numbered callouts + gold leader line to live knob/button),
+     * or JACKS (numbered callouts + gold leader line to live jack). Adapts cleanly to narrow screens!
+     */
+    private fun drawModuleGuideModal(px: Px, vp: RackViewport, mx: Int, my: Int, mw: Int, mh: Int, topY: Int) {
+        val kind = session.guideKind
+        val g = ModuleGuides.guideFor(kind)
+        val tabNames = arrayOf("1.OVERVIEW", "2.CONTROLS", "3.JACKS")
+        var tx = mx + 8
+        for (ti in tabNames.indices) {
+            val tw = px.textWidth(tabNames[ti]) + 10
+            val on = ti == session.guideTab
+            px.rect(tx, topY, tw, 13, if (on) Cart.GOLD else Cart.DEEP)
+            px.text(tabNames[ti], tx + 5, topY + 3, if (on) Cart.ON_ACCENT else Cart.BONE)
+            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_TAB, ti), TargetId.KIND_BTN, tx, topY, tw, 13)
+            tx += tw + 4
+        }
+        px.textRight("${kind.numInputs} IN · ${kind.numOutputs} OUT · ${kind.category.label}", mx + mw - 8, topY + 3, Cart.FOG)
+
+        val bodyY = topY + 16
+        val bodyH = (my + mh - 6 - bodyY).coerceAtLeast(80)
+        val showArt = mw >= 360
+        val artBoxW = if (showArt) kind.widthPx.coerceIn(92, (mw * 42) / 100) + 8 else 0
+        val artBoxX = mx + 6
+        val infoX = if (showArt) artBoxX + artBoxW + 8 else mx + 8
+        val infoW = (mx + mw - 6 - infoX).coerceAtLeast(120)
+
+        // Render live 1:1 faceplate on the left (and capture live coordinates of every dial/btn/jack!)
+        val faceX = artBoxX + ((artBoxW - kind.widthPx) / 2).coerceAtLeast(2)
+        val faceY = bodyY + 2
+        if (showArt) {
+            px.frame(artBoxX, bodyY, artBoxW, bodyH, Cart.INK, Cart.SLATE)
+            renderPreviewFaceplate(px, kind, faceX, faceY, artBoxX + 1, bodyY + 1, artBoxW - 2, bodyH - 2)
+        } else {
+            // Still capture coordinates invisibly if needed
+            renderPreviewFaceplate(px, kind, mx + 8, bodyY, 0, 0, 0, 0)
+        }
+
+        if (session.guideTab == 0) {
+            session.guideItemCount = 0
+            px.frame(infoX, bodyY, infoW, bodyH, Cart.INK, Cart.SLATE)
+            val maxC = ((infoW - 12) / CartFont.ADVANCE).coerceAtLeast(14)
+            var cy = bodyY + 6
+            px.text("OVERVIEW", infoX + 6, cy, Cart.GOLD); cy += 10
+            for (ln in ModuleGuides.wrapText(g.summary, maxC)) {
+                if (cy + 9 > bodyY + bodyH - 6) break
+                px.text(ln, infoX + 6, cy, Cart.WHITE); cy += 9
+            }
+            cy += 5
+            if (cy + 18 <= bodyY + bodyH - 6) {
+                px.text("HOW TO USE", infoX + 6, cy, Cart.lane(6)); cy += 10
+                for (ln in ModuleGuides.wrapText(g.howToUse, maxC)) {
+                    if (cy + 9 > bodyY + bodyH - 6) break
+                    px.text(ln, infoX + 6, cy, Cart.BONE); cy += 9
+                }
+            }
+            cy += 5
+            if (cy + 18 <= bodyY + bodyH - 6) {
+                px.text("PATCH IDEA", infoX + 6, cy, Cart.lane(0)); cy += 10
+                for (ln in ModuleGuides.wrapText(g.patchTip, maxC)) {
+                    if (cy + 9 > bodyY + bodyH - 6) break
+                    px.text(ln, infoX + 6, cy, Cart.FOG); cy += 9
+                }
+            }
+            return
+        }
+
+        // Build numbered callout list for CONTROLS (tab 1) or JACKS (tab 2) with exact live (px, py) on faceplate!
+        data class Callout(val title: String, val desc: String, val pinX: Int, val pinY: Int, val color: Int)
+        val callouts = mutableListOf<Callout>()
+        if (session.guideTab == 1) {
+            // Deduplicate repeated step/pad param descriptions (e.g. 16 cells on CART·4 -> concise summary)
+            val seenTitles = HashSet<String>()
+            for (pIdx in 0 until kind.numParams) {
+                val (pName, pDesc) = ParamFormat.paramMeta(kind, pIdx)
+                val groupKey = pName.replace(Regex("\\d+"), "#")
+                if (kind.numParams > 12 && !seenTitles.add(groupKey)) continue
+                val dialTid = TargetId.pack(TargetId.KIND_DIAL, TargetId.MOD_PREVIEW_SCRATCH, pIdx)
+                var pxPin = previewVp.hits.cxOf(dialTid)
+                var pyPin = previewVp.hits.cyOf(dialTid)
+                if (pxPin == 0 && pyPin == 0) {
+                    // Fallback: look for matching button or step bar
+                    val btnTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_PREVIEW_SCRATCH, pIdx)
+                    pxPin = previewVp.hits.cxOf(btnTid); pyPin = previewVp.hits.cyOf(btnTid)
+                }
+                callouts += Callout(pName, pDesc, pxPin, pyPin, kind.accentColor())
+            }
+        } else {
+            for (p in 0 until kind.numInputs) {
+                val tid = TargetId.pack(TargetId.KIND_JACK_IN, TargetId.MOD_PREVIEW_SCRATCH, p)
+                val shortLbl = ParamFormat.jackName(kind, p, isOut = false)
+                val (fullName, desc) = ParamFormat.jackMeta(kind, p, isOut = false)
+                callouts += Callout("IN $shortLbl · $fullName", desc, previewVp.jackX[tid] ?: 0, previewVp.jackY[tid] ?: 0, Cart.lane(6))
+            }
+            for (p in 0 until kind.numOutputs) {
+                val tid = TargetId.pack(TargetId.KIND_JACK_OUT, TargetId.MOD_PREVIEW_SCRATCH, p)
+                val shortLbl = ParamFormat.jackName(kind, p, isOut = true)
+                val (fullName, desc) = ParamFormat.jackMeta(kind, p, isOut = true)
+                callouts += Callout("OUT $shortLbl · $fullName", desc, previewVp.jackX[tid] ?: 0, previewVp.jackY[tid] ?: 0, Cart.GOLD)
+            }
+        }
+
+        session.guideItemCount = callouts.size
+        if (callouts.isEmpty()) return
+        val activeIdx = session.menuCursor.coerceIn(0, callouts.lastIndex)
+        session.menuCursor = activeIdx
+
+        px.frame(infoX, bodyY, infoW, bodyH, Cart.INK, Cart.SLATE)
+        val rowH = 22
+        val visible = ((bodyH - 8) / rowH).coerceAtLeast(3)
+        val start = (activeIdx - visible / 2).coerceIn(0, (callouts.size - visible).coerceAtLeast(0))
+        val maxTitleC = ((infoW - 26) / CartFont.ADVANCE).coerceAtLeast(12)
+        val maxDescC = ((infoW - 14) / CartFont.ADVANCE).coerceAtLeast(14)
+
+        var activeRowY = bodyY + 12
+        var ry = bodyY + 4
+        for (idx in start until minOf(callouts.size, start + visible)) {
+            val c = callouts[idx]
+            val sel = idx == activeIdx
+            if (sel) activeRowY = ry + rowH / 2
+            px.rect(infoX + 3, ry, infoW - 6, rowH - 2, if (sel) Cart.SLATE else Cart.NIGHT)
+            if (sel) px.corners(infoX + 2, ry - 1, infoW - 4, rowH, Cart.GOLD)
+            // Number badge
+            px.rect(infoX + 5, ry + 2, 14, 9, if (sel) Cart.GOLD else Cart.DEEP)
+            px.textCenter("${idx + 1}", infoX + 12, ry + 3, if (sel) Cart.ON_ACCENT else c.color)
+            val tStr = if (c.title.length > maxTitleC) c.title.take(maxTitleC - 1) + "…" else c.title
+            px.text(tStr, infoX + 22, ry + 3, if (sel) Cart.WHITE else c.color)
+            val dStr = if (c.desc.length > maxDescC) c.desc.take(maxDescC - 1) + "…" else c.desc
+            px.text(dStr, infoX + 7, ry + 12, if (sel) Cart.BONE else Cart.FOG)
+            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_ITEM, idx), TargetId.KIND_BTN, infoX + 3, ry, infoW - 6, rowH - 2)
+            ry += rowH
+        }
+
+        // Draw numbered callout pins directly on the faceplate + bright GOLD orthogonal leader line for active item!
+        if (showArt) {
+            for (idx in callouts.indices) {
+                val c = callouts[idx]
+                if (c.pinX <= artBoxX || c.pinY <= bodyY || c.pinY >= bodyY + bodyH - 4) continue
+                val sel = idx == activeIdx
+                val bx = c.pinX.coerceIn(artBoxX + 7, artBoxX + artBoxW - 7)
+                val by = c.pinY.coerceIn(bodyY + 7, bodyY + bodyH - 7)
+                if (sel) {
+                    // Crisp elbow leader line from live control/jack pin right across to its breakdown row!
+                    val elbowX = artBoxX + artBoxW + 4
+                    px.line(bx, by, elbowX, by, Cart.GOLD, 2)
+                    px.line(elbowX, by, elbowX, activeRowY, Cart.GOLD, 2)
+                    px.line(elbowX, activeRowY, infoX + 2, activeRowY, Cart.GOLD, 2)
+                    px.disc(bx, by, 6, Cart.INK)
+                    px.disc(bx, by, 5, Cart.GOLD)
+                    px.textCenter("${idx + 1}", bx, by - 3, Cart.ON_ACCENT)
+                } else {
+                    px.disc(bx, by, 5, Cart.INK)
+                    px.ring(bx, by, 4, c.color)
+                    px.textCenter("${idx + 1}", bx, by - 3, Cart.WHITE)
+                }
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_ITEM, idx), TargetId.KIND_BTN, bx - 7, by - 7, 15, 15)
+            }
+        }
+    }
+
     private fun drawCables(px: Px, vp: RackViewport, nowMs: Long) {
         val alpha = when (session.cableVisibility) {
             CableVisibility.FULL -> 235
@@ -766,6 +1157,7 @@ class RackPainter(val session: RackSession) {
         if (session.gamepadConnected) {
             val hints = when {
                 session.menuKind == MenuKind.HELP -> arrayOf("B" to "CLOSE")
+                session.menuKind == MenuKind.MODULE_GUIDE -> arrayOf("←→" to "TAB", "↑↓" to "INSPECT", "A" to "NEXT TAB", "B" to "BACK")
                 session.menuKind == MenuKind.ADD_MODULE && session.replaceTargetModId > 0 -> arrayOf("A" to "REPLACE", "←→" to "CAT", "B" to "CANCEL")
                 session.menuKind == MenuKind.ADD_MODULE -> arrayOf("A" to "ADD", "X" to "SKIFF", "Y" to "ROW", "←→" to "CAT", "B" to "CLOSE")
                 session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")

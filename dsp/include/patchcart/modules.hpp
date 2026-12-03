@@ -992,10 +992,16 @@ public:
     void fillAuxTelemetry(float aux[4]) const noexcept override {
         aux[0] = static_cast<float>(masterStep_);
         aux[1] = static_cast<float>(rotOffset_);
+        aux[2] = static_cast<float>((chStep_[0] & 15) | ((chStep_[1] & 15) << 4) |
+                                    ((chStep_[2] & 15) << 8) | ((chStep_[3] & 15) << 12));
+        aux[3] = static_cast<float>((chStep_[4] & 15) | ((chStep_[5] & 15) << 4) |
+                                    ((chStep_[6] & 15) << 8) | ((chStep_[7] & 15) << 12));
     }
 private:
     SchmittTrigger clkTrig_, rstTrig_, rotTrig_;
     float phase_ = 0.0f;
+    uint32_t totalSteps_ = 0;
+    bool started_ = false;
     int masterStep_ = 0;
     int chStep_[8]{};
     int trigCnt_[8]{};
@@ -1157,6 +1163,200 @@ private:
     bool doneOneShot_ = false;
     float outVal_ = 0.0f;
     int eocCnt_ = 0;
+};
+
+// ============================================================================
+// Wave 7 — Dedicated S&H, VC Freq Divider, Analog/Bit Computer & VC FX (76..84)
+// ============================================================================
+
+// 76. SH·2 — Dedicated Dual Sample & Hold / Track & Hold
+class CvSh2 final : public Module {
+public:
+    explicit CvSh2(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = out_[0];
+        aux[1] = out_[1];
+        aux[2] = flash_[0];
+        aux[3] = flash_[1];
+    }
+private:
+    SchmittTrigger trig_[2];
+    float held_[2]{};
+    float out_[2]{};
+    float flash_[2]{};
+    uint32_t rng_ = 0x54200002u;
+};
+
+// 77. FDIV·2 — Dual VC Frequency Divider & Undertone Generator
+class OscFdiv2 final : public Module {
+public:
+    explicit OscFdiv2(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(effDiv_[0]);
+        aux[1] = static_cast<float>(effDiv_[1]);
+    }
+private:
+    bool prevHigh_[2]{};
+    int count_[2]{};
+    int effDiv_[2]{ 2, 3 };
+    bool flip_[2]{};
+    float sawPhase_[2]{};
+    int sampsSinceEdge_[2]{};
+    float estPeriod_[2]{ 200.0f, 200.0f };
+};
+
+// 78. ALU·8 — Patchable Analog & 8-Bit Computer / Rungler ALU
+class CvAlu8 final : public Module {
+public:
+    explicit CvAlu8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(reg_ & 0xFFu);
+        aux[1] = dacSlew_;
+    }
+private:
+    SchmittTrigger clkTrig_, rstTrig_;
+    uint8_t reg_ = 0x5Au;
+    float dacTarget_ = 0.0f;
+    float dacSlew_ = 0.0f;
+    float aluOut_ = 0.0f;
+    int carryCnt_ = 0;
+    uint32_t rng_ = 0xA1080008u;
+};
+
+// 79. RAIN·8 — 8-Tap Rhythmic Pitch & Comb Stereo Delay
+class FxRain8 final : public Module {
+public:
+    explicit FxRain8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = env_;
+        aux[1] = static_cast<float>(activeTaps_);
+    }
+private:
+    static constexpr int BUF_LEN = 131072; // 2.73s @ 48 kHz
+    static constexpr int BUF_MASK = BUF_LEN - 1;
+    std::vector<float> bufL_, bufR_;
+    int writeIdx_ = 0;
+    float pitchPh_ = 0.0f;
+    float lpL_ = 0.0f, lpR_ = 0.0f;
+    float hpL_ = 0.0f, hpR_ = 0.0f;
+    float combL_ = 0.0f, combR_ = 0.0f;
+    float env_ = 0.0f;
+    int activeTaps_ = 6;
+    SchmittTrigger clkTrig_;
+    int sampsSinceClk_ = 0;
+    float clkPeriod_ = 24000.0f;
+    bool clkLocked_ = false;
+    ParamSmoother timeSm_, fdbkSm_, mixSm_;
+};
+
+// 80. CLUD·1 — Fully VC-able Shimmer & Freeze Cloud Reverb
+class FxCloud1 final : public Module {
+public:
+    explicit FxCloud1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    static constexpr int LINE_LEN = 8192;
+    static constexpr int LINE_MASK = LINE_LEN - 1;
+    std::vector<float> lines_[4];
+    std::vector<float> shimBuf_;
+    int wIdx_[4]{};
+    int shimW_ = 0;
+    float shimPh_ = 0.0f;
+    float lp_[4]{};
+    float modPh_ = 0.0f;
+    ParamSmoother sizeSm_, decSm_, mixSm_;
+};
+
+// 81. GRAN·1 — Live Granular Micro-Looper & Texture Cloud
+class FxGran1 final : public Module {
+public:
+    explicit FxGran1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(writeIdx_) / static_cast<float>(CAP_LEN);
+        aux[1] = static_cast<float>(activeGrains_);
+    }
+private:
+    static constexpr int CAP_LEN = 96000; // 2.0s @ 48 kHz
+    struct Grain {
+        bool active = false;
+        float readPos = 0.0f;
+        float speed = 1.0f;
+        float phase = 0.0f;
+        float phaseInc = 0.001f;
+        float panL = 0.7f, panR = 0.7f;
+    };
+    std::vector<float> capL_, capR_;
+    int writeIdx_ = 0;
+    Grain grains_[8];
+    float spawnAcc_ = 0.0f;
+    int activeGrains_ = 0;
+    uint32_t rng_ = 0x6AA10001u;
+    ParamSmoother mixSm_;
+};
+
+// 82. RESO·3 — Sympathetic Triple Modal Physical Resonator
+class VoxReso3 final : public Module {
+public:
+    explicit VoxReso3(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    static constexpr int NUM_MODES = 8;
+    float ic1_[NUM_MODES]{};
+    float ic2_[NUM_MODES]{};
+    SchmittTrigger pingTrig_;
+    float pingEnv_ = 0.0f;
+    uint32_t rng_ = 0xAE500003u;
+    ParamSmoother tuneSm_, structSm_;
+};
+
+// 83. CHAO·1 — 3D Strange Attractor Chaos Modulator
+class ModChaos1 final : public Module {
+public:
+    explicit ModChaos1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = xNorm_;
+        aux[1] = yNorm_;
+        aux[2] = zNorm_;
+    }
+private:
+    SchmittTrigger rstTrig_;
+    float cx_ = 0.1f, cy_ = 0.0f, cz_ = 0.0f;
+    float xNorm_ = 0.0f, yNorm_ = 0.0f, zNorm_ = 0.0f;
+    bool prevSign_ = false;
+    int trigCnt_ = 0;
+};
+
+// 84. TAPE·3 — Stereo Ensemble Chorus & VHS Tape Wobble
+class FxTape3 final : public Module {
+public:
+    explicit FxTape3(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    static constexpr int BUF_LEN = 4096;
+    static constexpr int BUF_MASK = BUF_LEN - 1;
+    std::vector<float> bufL_, bufR_;
+    int wIdx_ = 0;
+    float ensPh_[3]{};
+    float wowPh_ = 0.0f;
+    float flutPh_ = 0.0f;
+    float lpL_ = 0.0f, lpR_ = 0.0f;
+    uint32_t rng_ = 0x7A9E0003u;
+    ParamSmoother mixSm_;
 };
 
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);

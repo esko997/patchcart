@@ -28,7 +28,7 @@ internal object ModulePaintersV6 {
             ModuleKind.CLK_SWNG4 -> drawClkSwng4(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.MOD_QUADL -> drawModQuadL(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.MOD_CURV8 -> drawModCurv8(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> ModulePaintersV7.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 
@@ -112,6 +112,8 @@ internal object ModulePaintersV6 {
         val page = if (rp.session.doc.param(m.id, 19) >= 0.5f) 1 else 0
         val muteMask = rp.session.doc.param(m.id, 8).roundToInt().coerceAtLeast(0)
         val curStep = rp.session.telemetry.auxVal(m.id, 0).roundToInt().coerceIn(0, 15)
+        val packed03 = rp.session.telemetry.auxVal(m.id, 2).roundToInt()
+        val packed47 = rp.session.telemetry.auxVal(m.id, 3).roundToInt()
 
         // Top controls + compact BPM dial
         rp.drawBtn(px, vp, m.id, 0, x + 6,   y + 16, 26, 12, if (running) "RUN" else "STP", running, acc)
@@ -138,11 +140,12 @@ internal object ModulePaintersV6 {
             rp.drawBtn(px, vp, m.id, 20 + ch, x + 6, ry, 18, 11, if (muted) "M" else "${ch + 1}", !muted, chCol)
 
             // 8 step pads for active page (sub = 100 + ch * 8 + col)
+            val chActiveBit = if (ch < 4) (packed03 ushr (ch * 4)) and 0xF else (packed47 ushr ((ch - 4) * 4)) and 0xF
             for (col in 0 until 8) {
                 val bitIdx = page * 8 + col
                 val on = (pat and (1 shl bitIdx)) != 0
                 val inLen = bitIdx < chLen
-                val isPlayhead = (curStep % chLen) == bitIdx
+                val isPlayhead = chActiveBit == bitIdx
                 val cx = gx0 + col * cellStep
                 val tid = TargetId.pack(TargetId.KIND_BTN, m.id, 100 + ch * 8 + col)
                 val foc = rp.isFocused(vp, tid)
