@@ -877,7 +877,7 @@ class CoreTests {
         // 1. CONF menu Rack Align cycles CENTER -> LEFT -> RIGHT -> CENTER and persists!
         assertEquals(RackAlign.CENTER, session.rackAlign)
         session.openMenu(MenuKind.INFO, 10L)
-        assertEquals(13, session.menuItemCount())
+        assertEquals(14, session.menuItemCount())
         session.executeMenuItem(1, 12L) // RACK ALIGN -> LEFT
         assertEquals(RackAlign.LEFT, session.rackAlign)
         assertEquals("LEFT", MemoryPatchStorage.loadStringPref("rack_align", "CENTER"))
@@ -1196,7 +1196,7 @@ class CoreTests {
         assertTrue(!session.dialFineActive)
 
         session.openMenu(MenuKind.INFO, 60L)
-        assertEquals(13, session.menuItemCount())
+        assertEquals(14, session.menuItemCount())
         session.executeMenuItem(4, 62L) // KNOB LOUPE ON -> TOUCH
         assertEquals(KnobLoupeMode.TOUCH, session.knobLoupeMode)
         assertEquals("TOUCH", MemoryPatchStorage.loadStringPref("knob_loupe", "ON"))
