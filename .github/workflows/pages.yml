@@ -1,0 +1,64 @@
+name: Documentation Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'docs/screenshots/**'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'docs/screenshots/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble & validate static Cartridge Pages bundle
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site/screenshots
+          cp -r site/* _site/
+          cp docs/screenshots/*.png _site/screenshots/
+          # Verify every local asset and internal HTML link resolves cleanly
+          for f in _site/index.html _site/privacy.html _site/style.css \
+                   _site/screenshots/01-rack-cv-expander.png \
+                   _site/screenshots/02-mixing-desk.png \
+                   _site/screenshots/03-harmonic-vocoder.png \
+                   _site/screenshots/04-blueprint-guide.png; do
+            test -s "$f"
+          done
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

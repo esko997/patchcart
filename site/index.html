@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PatchCart — 100-Module Pixel-Art Modular Synthesizer</title>
+  <meta name="description" content="100-module GPL-3.0 pixel-art modular synthesizer for Android and Linux x86_64.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="index.html">
+        <svg width="20" height="20" viewBox="0 0 108 108" aria-hidden="true">
+          <rect x="14" y="14" width="80" height="80" fill="#2C2F5E" stroke="#4B5192" stroke-width="6"/>
+          <rect x="20" y="30" width="68" height="4" fill="#5FE0B7"/>
+          <rect x="28" y="42" width="18" height="18" fill="#0F0F1B"/>
+          <rect x="36" y="42" width="4" height="10" fill="#FFC53D"/>
+          <rect x="62" y="42" width="18" height="18" fill="#0F0F1B"/>
+          <rect x="70" y="50" width="10" height="4" fill="#F2EFDC"/>
+          <circle cx="34" cy="74" r="7" fill="#5FE0B7"/>
+          <circle cx="54" cy="74" r="7" fill="#5AB6FF"/>
+          <circle cx="74" cy="74" r="7" fill="#FF6FA8"/>
+          <path d="M34 74 Q54 96 74 74" fill="none" stroke="#FFC53D" stroke-width="6" stroke-linecap="round"/>
+        </svg>
+        PATCHCART v1.0.0
+      </a>
+      <nav class="nav">
+        <a href="#start">Quick Start</a>
+        <a href="#controls">Controls</a>
+        <a href="#features">Features</a>
+        <a href="#modules">100 Modules</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="https://github.com/esko997/patchcart">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-top">
+        <div>
+          <h1>PATCHCART</h1>
+          <p>A 100-module pixel-art Eurorack synthesizer for Android (phones, tablets, foldables, dual-screen handhelds) and Linux <code>x86_64</code> AppImage. Pure C++20 DSP, audio-rate modulation everywhere, zero cloud.</p>
+        </div>
+      </div>
+      <div class="badges">
+        <span class="badge gold">100 Brand-Clean Modules</span>
+        <span class="badge mint">100% Offline · No Internet Permission</span>
+        <span class="badge">GPL-3.0-or-later</span>
+        <span class="badge">Made with AI</span>
+      </div>
+      <div class="cta-row">
+        <a class="btn primary" href="https://github.com/esko997/patchcart/releases/latest">Download v1.0.0 (Android APK &amp; Linux AppImage)</a>
+        <a class="btn" href="https://github.com/esko997/patchcart">Source Code on GitHub</a>
+      </div>
+    </section>
+
+    <section class="grid-2" aria-label="Screenshots">
+      <figure>
+        <img src="screenshots/01-rack-cv-expander.png" alt="PatchCart rack with CV Expander Wing">
+        <figcaption>Rack + Bolted-On CV Expander Wing with per-jack bipolar attenuverters.</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/02-mixing-desk.png" alt="PatchCart 16-Channel Mixing Desk">
+        <figcaption>Dedicated 16-channel Mixing Desk (<code>DESK</code> / <kbd>F4</kbd>) with EQ, comp, Aux A/B, and 24-bit WAV recorder.</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/03-harmonic-vocoder.png" alt="PatchCart Harmonic Vocoder Lab">
+        <figcaption><code>HARM·8</code> interactive drawbars, <code>VOC·8</code> 8-band vocoder, and <code>FLNG·1</code>.</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/04-blueprint-guide.png" alt="PatchCart Annotated Blueprint Guide">
+        <figcaption>Built-in Annotated Blueprint Guide (<kbd>G</kbd>) with callout lines to every control and jack.</figcaption>
+      </figure>
+    </section>
+
+    <h2 id="start">Quick Start</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>First 60 Seconds</h3>
+        <ul>
+          <li>First launch opens the <strong>Welcome Card</strong>: pick <strong>Play a Live Patch</strong> (<code>STUDIO DESK JAM</code>), run the <strong>5-Step First Patch Guide</strong>, or start unpatched.</li>
+          <li>All audio speaks Eurorack voltages: <code>±5V</code> audio, <code>1V/oct</code> pitch, audio-rate modulation on every cable.</li>
+          <li>Sessions autosave automatically on pause/exit and restore next launch.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Patches, Prebuilt Systems &amp; Export</h3>
+        <ul>
+          <li>Open <code>PATCH</code> for 3 tabs: <strong>PRESETS (5)</strong> live jams, <strong>SYSTEMS (5)</strong> unpatched starting rigs + Blank Skiff, and <strong>MY SAVES</strong>.</li>
+          <li><strong>Share / Import:</strong> Export or import <code>.patchcart.json</code> from <code>MY SAVES</code>.</li>
+          <li><strong>24-bit WAV Recording:</strong> Arm <code>REC·1</code> or <code>DESK</code> Master Rec. Export to <code>Music/PatchCart/</code> on Android (in <code>CONF</code>), or find takes in <code>~/.local/share/PatchCart/takes/</code> on Linux.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2 id="controls">Controls</h2>
+    <div class="grid-3">
+      <div class="card">
+        <h3>Phone &amp; Tablet Touch</h3>
+        <ul>
+          <li><strong>Knobs:</strong> Drag up/down; slide finger sideways for <code>FINE</code> (2× Magnified Knob Loupe docks opposite your finger); double-tap resets.</li>
+          <li><strong>Cables:</strong> Drag jack-to-jack (hold near screen edge to auto-pan), OR tap source jack → pan anywhere → tap target. Long-press a jack to unplug.</li>
+          <li><strong><code>PAN</code> (bottom-left):</strong> Locks all controls so you can swipe anywhere safely without bumping knobs (keeps pending cables alive!).</li>
+          <li><strong><code>LCK</code> (top bar):</strong> Locks module positions so title-bar drags pan instead of moving modules.</li>
+          <li><strong><code>EDIT</code> &amp; Zoom:</strong> 2-finger stationary hold opens <code>EDIT</code>; 2-finger drag pans; pinch steps integer zoom; 3-finger hold peeks gestures.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Gamepad &amp; Dual-Screen Handhelds</h3>
+        <ul>
+          <li><kbd>D-Pad</kbd> snap cursor · <kbd>Hold B</kbd>+<kbd>D-Pad</kbd> jump modules.</li>
+          <li><kbd>Hold A</kbd>+<kbd>L-Stick</kbd> rotary knob turn (<kbd>L2</kbd> fine) · <kbd>Hold A</kbd> on mode buttons opens Value Picker.</li>
+          <li><kbd>A</kbd> plug/toggle · <kbd>B</kbd> cancel/unplug · <kbd>X</kbd> cable visibility · <kbd>Y</kbd> zoom.</li>
+          <li><kbd>Select</kbd> cycle <code>RACK</code>/<code>MACR</code>/<code>DESK</code> · <kbd>R3</kbd> switch screen/skiff · <kbd>Start</kbd> Patches · <kbd>R2</kbd> <code>+MOD</code>.</li>
+          <li><kbd>L2</kbd>+<kbd>B</kbd> Edit · <kbd>L2</kbd>+<kbd>↑</kbd> Mute · <kbd>L2</kbd>+<kbd>↓</kbd> Finder · <kbd>L2</kbd>+<kbd>→</kbd>/<kbd>←</kbd> Follow Cable / Back · <kbd>L2</kbd>+<kbd>X</kbd>/<kbd>Y</kbd> Undo/Redo.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Desktop Mouse &amp; Keyboard</h3>
+        <ul>
+          <li><strong>Left-drag:</strong> Knobs (<kbd>Shift</kbd> fine, double-click reset), cables, title bars to reorder.</li>
+          <li><strong>Right-click:</strong> Unplug jack, open Value Picker on mode buttons, or open <code>EDIT</code> on any module.</li>
+          <li><strong>Pan &amp; Zoom:</strong> Middle-drag or <kbd>Space</kbd>+drag to pan · Wheel scroll · <kbd>Ctrl</kbd>+Wheel integer zoom.</li>
+          <li><strong>Keys:</strong> <kbd>A</kbd> +MOD · <kbd>O</kbd> Patches · <kbd>E</kbd> Edit · <kbd>G</kbd> Blueprint Guide · <kbd>F</kbd> Finder · <kbd>F2</kbd> MACR · <kbd>F3</kbd> Split View · <kbd>F4</kbd> Desk · <kbd>M</kbd> Mute · <kbd>C</kbd> Cables · <kbd>Z</kbd> Zoom.</li>
+        </ul>
+      </div>
+    </div>
+
+    <h2 id="features">Core Features</h2>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Bolted-On CV Expander Wings</h3>
+        <p>Open <code>EDIT</code> → <strong>Expand CV Wing</strong> on any module to bolt on modulation jacks + bipolar attenuverters (<code>-100%</code> to <code>+100%</code>) for every un-CV'd knob. Collapsing the wing keeps all patched CV cables active on a compact edge badge.</p>
+      </div>
+      <div class="card">
+        <h3>Studio Wide Mode &amp; Folding</h3>
+        <p>In <code>EDIT</code>, <strong>Fold</strong> any utility to a <code>28 px</code> spine (cables stay live), or toggle <strong>Wide Studio Mode</strong> on 8 flagship modules (<code>GRID·8</code>, <code>RAIN·8</code>, <code>JOY·1</code>, <code>BRK·8</code>, <code>HARM·8</code>, <code>VOC·8</code>, <code>CURV·8</code>, <code>SCOP·2</code>) for giant touch pads, direct pattern/kit bars, and fat drawbars.</p>
+      </div>
+      <div class="card">
+        <h3>16-Channel Mixing Desk &amp; <code>DSK·4</code></h3>
+        <p>Mix in-rack with <code>MIX·4</code>/<code>OUT·M</code>, or drop <code>DSK·4</code> bridges into your rack to feed up to 16 console strips + shared stereo Aux A/B FX loops in <code>DESK</code> (<kbd>F4</kbd>) with 3-band EQ, comp, Stereo-Link, Master Bus Glue, and WAV recording.</p>
+      </div>
+      <div class="card">
+        <h3><code>MACR</code> Deck, <code>BUS·6</code> &amp; Split View</h3>
+        <p><code>MACR</code> (<kbd>F2</kbd>) gives 6 bindable invertible macros + 8 live pads. <code>BUS·6</code> links rows and displays with 4×6 zero-latency rails. Tablets &amp; unfolded foldables automatically open Rack + <code>MACR</code>/<code>DESK</code> <strong>Split View</strong> (configurable in <code>CONF</code>).</p>
+      </div>
+      <div class="card">
+        <h3>Browser Tags &amp; Blueprint Guides</h3>
+        <p>Filter <code>+MOD</code> / <code>REPLACE</code> by text or cross-category tags (<code>CLOCK</code>, <code>CHORD</code>, <code>PITCH</code>, <code>CHAOS</code>, <code>LOGIC</code>, <code>STEREO</code>, <code>WEST</code>, <code>MIX</code>). Open <strong>Module Guide</strong> (<kbd>G</kbd>) on any module for a 1:1 annotated control &amp; jack diagram.</p>
+      </div>
+      <div class="card">
+        <h3><code>CONF</code> Settings</h3>
+        <p>Customize Cartridge Theme (<code>CARTRIDGE</code> / <code>DARK</code> / <code>LIGHT</code>), Rack Alignment, Touch Bar, Split View, Knob Loupe, Haptic Strength, Jack Click SFX (excluded from WAV takes), and Magnetic Pitch Notches.</p>
+      </div>
+    </div>
+
+    <h2 id="modules">100-Module Roster</h2>
+    <table>
+      <tr><th>VOX (7)</th><td><code>PLUK·1</code> · <code>ACID·3</code> · <code>BELL·2</code> · <code>DRON·3</code> · <code>FORM·1</code> · <code>CHIP·4</code> · <code>RESO·3</code></td></tr>
+      <tr><th>DRUM (7)</th><td><code>POP·K</code> · <code>MTL·78</code> · <code>MINI·P</code> · <code>ZAP·1</code> · <code>CLNG·1</code> · <code>BONG·2</code> · <code>BRK·8</code></td></tr>
+      <tr><th>OSC (9)</th><td><code>VCO·1</code> · <code>VCO·2</code> · <code>CXO·1</code> · <code>ALIS·1</code> · <code>FDIV·2</code> · <code>WAVE·1</code> · <code>HARM·8</code> · <code>PD·1</code> · <code>PHAS·2</code></td></tr>
+      <tr><th>FILT (8)</th><td><code>VCF·1</code> · <code>VCF·2</code> · <code>LPG·2</code> · <code>FFB·4</code> · <code>JUN·6</code> · <code>SK·20</code> · <code>SEM·12</code> · <code>DIO·18</code></td></tr>
+      <tr><th>ENV (6)</th><td><code>ENV·1</code> · <code>ENV·2</code> · <code>QAD·4</code> · <code>SLOP·2</code> · <code>FUNC·4</code> · <code>MSEG·1</code></td></tr>
+      <tr><th>MOD (10)</th><td><code>LFO·1</code> · <code>VCA·2</code> · <code>NOIS·1</code> · <code>PLL·1</code> · <code>WOBL·1</code> · <code>QUAD·L</code> · <code>CURV·8</code> · <code>CHAO·1</code> · <code>VCA·4</code> · <code>OCTA·8</code></td></tr>
+      <tr><th>FX (14)</th><td><code>DLY·1</code> · <code>FOLD·1</code> · <code>REV·1</code> · <code>PHS·1</code> · <code>COMB·1</code> · <code>CRSH·1</code> · <code>RAIN·8</code> · <code>CLUD·1</code> · <code>GRAN·1</code> · <code>TAPE·3</code> · <code>DYN·2</code> · <code>VOC·8</code> · <code>DRIV·1</code> · <code>FLNG·1</code></td></tr>
+      <tr><th>SEQ (11)</th><td><code>SEQ·8</code> · <code>CLK·D</code> · <code>EUCL·4</code> · <code>BRST·1</code> · <code>DUAL·8</code> · <code>GRID·8</code> · <code>CART·4</code> · <code>TURG·1</code> · <code>POLY·6</code> · <code>MARK·1</code> · <code>SWNG·4</code></td></tr>
+      <tr><th>CV (18)</th><td><code>UTIL·1</code> · <code>SW·4</code> · <code>QNT·2</code> · <code>SLW·2</code> · <code>ADD·P</code> · <code>SM·4</code> · <code>LFSR·1</code> · <code>COMP·1</code> · <code>POL·2</code> · <code>XFAD·2</code> · <code>BOOL·4</code> · <code>MTX·3</code> · <code>SHFT·4</code> · <code>PROG·4</code> · <code>CHRD·3</code> · <code>SH·2</code> · <code>ALU·8</code> · <code>TOOL·6</code></td></tr>
+      <tr><th>PLAY (10)</th><td><code>BUS·6</code> · <code>OUT·M</code> · <code>KEYS·1</code> · <code>REC·1</code> · <code>SCOP·2</code> · <code>MIC·1</code> · <code>MIX·4</code> · <code>JOY·1</code> · <code>TUN·1</code> · <code>DSK·4</code></td></tr>
+    </table>
+
+    <div class="note">
+      <strong>Made with AI:</strong> PatchCart is designed and directed by a human musician/developer and built extensively with AI coding assistants. All source code is open under GPL-3.0-or-later.
+    </div>
+  </main>
+
+  <footer>
+    <span>PatchCart v1.0.0 · GPL-3.0-or-later</span>
+    <span>
+      <a href="privacy.html">Privacy Policy</a> ·
+      <a href="https://github.com/esko997/patchcart">GitHub</a> ·
+      <a href="https://github.com/esko997/cartridge-ui">cartridge-ui</a>
+    </span>
+  </footer>
+</body>
+</html>
