@@ -105,7 +105,7 @@ object CvExpanderRegistry {
         ModuleKind.DRM_BONG    -> listOf(s(1, "LO.D", 2), s(2, "VACT", 0), s(3, "FM", 0), s(4, "WOOD", 0), s(5, "DEC", 2))
 
         // Wave 6 Sequencers & Mod
-        ModuleKind.SEQ_DUAL8   -> listOf(s(0, "BPM", 3))
+        ModuleKind.SEQ_DUAL8   -> listOf(s(0, "BPM", 3), s(31, "GTW", 2))
         ModuleKind.SEQ_GRID8   -> listOf(s(17, "BPM", 2))
         ModuleKind.SEQ_CART4   -> listOf(s(18, "GLD", 6))
         ModuleKind.SEQ_TURG1   -> listOf(s(2, "SCAL", 4), s(4, "GATE", 4))

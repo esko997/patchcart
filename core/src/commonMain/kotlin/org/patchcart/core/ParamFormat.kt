@@ -456,12 +456,18 @@ object ParamFormat {
             ModuleKind.SEQ_DUAL8 -> when (paramIdx) {
                 0 -> "${(40f + v * 200f).roundToInt()} BPM"
                 1 -> if (v >= 0.5f) "RUN" else "STOP"
-                2 -> "LEN ${v.roundToInt().coerceIn(1, 8)}"
-                3 -> "DIR ${arrayOf("FWD", "REV", "PEND", "RND")[v.roundToInt().coerceIn(0, 3)]}"
+                2 -> "LAST ${v.roundToInt().coerceIn(1, 8)}"
+                3 -> "DIR ${arrayOf("FWD", "REV", "PEND", "RND", "CV ADDR")[v.roundToInt().coerceIn(0, 4)]}"
                 4 -> "GLIDE $pct"
                 in 5..12 -> "A${paramIdx - 4} ${noteName((v * 24f).roundToInt())}"
                 in 13..20 -> "B${paramIdx - 12} ${((v * 50f).roundToInt() / 10.0)}V"
                 in 21..28 -> "S${paramIdx - 20} ${arrayOf("OFF", "TR1", "TR2")[v.roundToInt().coerceIn(0, 2)]}"
+                29 -> "FIRST ${v.roundToInt().coerceIn(1, 8)}"
+                30 -> "RNG ${arrayOf("1V", "2V", "4V", "QNT 2V")[v.roundToInt().coerceIn(0, 3)]}"
+                31 -> "GATE $pct"
+                32 -> if (v >= 0.5f) "SKIP OFF" else "PLAY OFF"
+                33 -> "STEP +1"
+                34 -> "RESET"
                 else -> pct
             }
             ModuleKind.SEQ_GRID8 -> when (paramIdx) {
@@ -1047,8 +1053,8 @@ object ParamFormat {
                                   else arrayOf("TRIG", "V/OCT", "METAL CV", "CHAOS CV").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.DRM_BONG    -> if (isOut) arrayOf("MIX", "LO OUT", "HI OUT").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("LO TRIG", "HI TRIG", "LO V/O", "HI V/O").getOrElse(portIdx) { "I$portIdx" }
-        ModuleKind.SEQ_DUAL8   -> if (isOut) arrayOf("CV A", "CV B", "TRIG 1", "TRIG 2").getOrElse(portIdx) { "O$portIdx" }
-                                  else arrayOf("CLK IN", "RST", "REV", "GLD CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SEQ_DUAL8   -> if (isOut) arrayOf("CV A", "CV B", "TRIG 1", "TRIG 2", "TRIG 1+2", "EOS").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK IN", "RST", "REV", "GLD CV", "ADDR CV", "FIRST CV", "LAST CV").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.SEQ_GRID8   -> if (isOut) "TRG ${portIdx + 1}"
                                   else arrayOf("CLK IN", "RST", "ROT").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.SEQ_CART4   -> if (isOut) arrayOf("V/OCT", "GATE", "XY CV").getOrElse(portIdx) { "O$portIdx" }
@@ -1560,13 +1566,19 @@ object ParamFormat {
         }
         ModuleKind.SEQ_DUAL8 -> when (paramIdx) {
             0 -> "Internal Tempo" to "clock speed when CLK IN is unpatched"
-            1 -> "Run / Stop" to "starts or pauses internal step clock"
-            2 -> "Pattern Length" to "active loop steps (1..8)"
-            3 -> "Direction" to "forward, reverse, pendulum, or random"
+            1 -> "Start / Stop" to "starts or pauses internal step clock"
+            2 -> "Last Step" to "end step of active loop bracket (1..8)"
+            3 -> "Playhead Mode" to "FWD, REV, PENDULUM, RANDOM, or direct CV ADDRESS"
             4 -> "Portamento Glide" to "smooths transitions on CV A & CV B"
-            in 5..12 -> "Row A Pitch" to "0..2V pitch CV for step ${paramIdx - 4}"
-            in 13..20 -> "Row B Mod CV" to "0..5V accent/filter CV for step ${paramIdx - 12}"
-            else -> "3-Way Trigger Switch" to "routes step to OFF, TRIG 1, or TRIG 2"
+            in 5..12 -> "Row A Step ${paramIdx - 4}" to "Row A voltage knob (1V / 2V / 4V / QNT 2V range)"
+            in 13..20 -> "Row B Step ${paramIdx - 12}" to "Row B 0..5V mod/accent CV knob"
+            in 21..28 -> "3-Way Trigger Switch" to "up = TRIG 1, center = OFF/SKIP, down = TRIG 2"
+            29 -> "First Step" to "start step of active loop bracket (1..8)"
+            30 -> "Row A Voltage Range" to "1V, 2V, 4V, or quantized 2V chromatic snap"
+            31 -> "Gate Width" to "trigger pulse length from 8 ms up to legato gate"
+            32 -> "Skip Off Steps" to "when ON, steps switched to center OFF are skipped"
+            33 -> "Manual Step" to "advances playhead one step forward immediately"
+            else -> "Manual Reset" to "resets playhead back to FIRST step immediately"
         }
         ModuleKind.SEQ_GRID8 -> when (paramIdx) {
             in 0..7 -> "Channel ${paramIdx + 1} Steps" to "16-step trigger pattern bitmask"

@@ -98,7 +98,7 @@ enum class ModuleKind(
     DRM_CLNG(63,    "CLNG·1", "Industrial FM Clang",     ModuleCategory.DRUM,   114, 7, 4, 2, 6),
     DRM_BONG(64,    "BONG·2", "West Coast LPG Bongo",    ModuleCategory.DRUM,   118, 0, 4, 3, 6),
     // Wave 6 — Sequencers, Compositional Harmony, Polymetric Clocks & Modulation (65..75)
-    SEQ_DUAL8(65,   "DUAL·8", "Dual 8-Step CV + Trig",   ModuleCategory.SEQ,    178, 3, 4, 4, 29),
+    SEQ_DUAL8(65,   "LANE·8", "8-Step Dual Lane Seq",    ModuleCategory.SEQ,    198, 3, 7, 6, 35),
     SEQ_GRID8(66,   "GRID·8", "8-Ch Polyrhythm Matrix",  ModuleCategory.SEQ,    198, 2, 3, 8, 20),
     SEQ_CART4(67,   "CART·4", "4×4 Cartesian X/Y Seq",   ModuleCategory.SEQ,    146, 6, 4, 3, 19),
     SEQ_TURG1(68,   "TURG·1", "Probabilistic Loop Seq",  ModuleCategory.SEQ,    118, 4, 4, 3, 6),
@@ -155,6 +155,7 @@ enum class ModuleKind(
 
     /** Optional "Studio Wide Mode" width for curated complex/visual modules (`0` = compact-only). */
     fun wideWidthPx(): Int = when (this) {
+        SEQ_DUAL8 -> 336
         SEQ_GRID8 -> 348
         FX_RAIN8  -> 264
         JOY_AXIS  -> 236
@@ -652,6 +653,7 @@ data class PatchDocument(
             0.0f, 0.25f, 0.50f, 0.35f, 0.65f, 0.50f, 0.80f, 0.40f,
             0.85f, 0.30f, 0.60f, 0.25f, 0.90f, 0.40f, 0.70f, 0.50f,
             1.0f, 2.0f, 1.0f, 0.0f, 1.0f, 2.0f, 1.0f, 2.0f,
+            1.0f, 1.0f, 0.22f, 0.0f, 0.0f, 0.0f, // 29..34: FIRST, RANGE A (2V), GATE W, SKIP OFF, MAN STEP, MAN RST
         )
         ModuleKind.SEQ_GRID8   -> mutableListOf(
             0x1111.toFloat(), 0x1010.toFloat(), 0xAAAA.toFloat(), 0x4484.toFloat(),
@@ -1428,7 +1430,7 @@ data class PatchDocument(
             val busA = doc.addModuleToRow(ModuleKind.BUS_6,      0, 0, "BUS↔B").id
 
             // Skiff A Row 1: DUAL·8 + CURV·8 + ACID·3 + MIX·4 + OUT·M
-            val dual = doc.addModuleToRow(ModuleKind.SEQ_DUAL8,  0, 1, "DUAL·8").id
+            val dual = doc.addModuleToRow(ModuleKind.SEQ_DUAL8,  0, 1, "LANE·8").id
             val curv = doc.addModuleToRow(ModuleKind.MOD_CURV8,  0, 1, "CURV·8").id
             val acid = doc.addModuleToRow(ModuleKind.VOX_ACID,   0, 1, "ACID·3").id
             val mix  = doc.addModuleToRow(ModuleKind.MIX_4,      0, 1, "MIX·4").id
@@ -1697,7 +1699,7 @@ data class PatchDocument(
 
             // Row 1: GRID·8 + DUAL·8 + FUNC·4 + DYN·2 (sidechain!) + BUS
             val grid = doc.addModuleToRow(ModuleKind.SEQ_GRID8, 0, 1, "GRID·8").id
-            val dual = doc.addModuleToRow(ModuleKind.SEQ_DUAL8, 0, 1, "DUAL·8").id
+            val dual = doc.addModuleToRow(ModuleKind.SEQ_DUAL8, 0, 1, "LANE·8").id
             val func = doc.addModuleToRow(ModuleKind.ENV_FUNC4, 0, 1, "FUNC·4").id
             val dyn  = doc.addModuleToRow(ModuleKind.FX_DYN2,   0, 1, "DYN·2").id
             val busA = doc.addModuleToRow(ModuleKind.BUS_6,     0, 1, "BUS↔B").id
@@ -1930,7 +1932,7 @@ data class PatchDocument(
             doc.addModuleToRow(ModuleKind.DLY_BBD,     0, 1, "BBD·DLY")
 
             // Row 2: Sequencer, Clock/Logic, Comparator, Utilities, 3x3 Matrix, Scope, Desk Bridge & Master Out
-            doc.addModuleToRow(ModuleKind.SEQ_DUAL8,   0, 2, "DUAL·8")
+            doc.addModuleToRow(ModuleKind.SEQ_DUAL8,   0, 2, "LANE·8")
             doc.addModuleToRow(ModuleKind.CLK_LOGIC,   0, 2, "CLK·LOG")
             doc.addModuleToRow(ModuleKind.COMP_RECT,   0, 2, "COMP·1")
             doc.addModuleToRow(ModuleKind.CV_TOOL6,    0, 2, "TOOL·6")

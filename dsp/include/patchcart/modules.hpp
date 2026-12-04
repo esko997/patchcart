@@ -966,20 +966,31 @@ private:
 // Wave 6 — Sequencers, Compositional Harmony, Polymetric Clocks & Modulation (65..75)
 // ============================================================================
 
-// 65. DUAL·8 — Dual-Row 8-Step CV + 3-Way Trigger Switch Sequencer (A-155 inspired)
+// 65. LANE·8 (SEQ_DUAL8) — 8-Step Dual Lane Sequencer (A-155 / A-155-2 + A-154 inspired)
 class SeqDual8 final : public Module {
 public:
     explicit SeqDual8(int32_t id);
     void reset(float sampleRate) noexcept override;
     void process(const ProcessContext& ctx) noexcept override;
-    void fillAuxTelemetry(float aux[4]) const noexcept override { aux[0] = static_cast<float>(step_); }
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(step_);
+        aux[1] = static_cast<float>(effFirst_);
+        aux[2] = static_cast<float>(effLast_);
+        aux[3] = (trig1Cnt_ > 0 || trig2Cnt_ > 0) ? 1.0f : 0.0f;
+    }
 private:
     SchmittTrigger clkTrig_, rstTrig_;
     float phase_ = 0.0f;
+    int samplesSinceClk_ = 12000;
+    int estStepSamples_ = 12000;
     int step_ = 0;
+    int effFirst_ = 0;
+    int effLast_ = 7;
     int pendDir_ = 1;
     float cvASlew_ = 0.0f, cvBSlew_ = 0.0f;
-    int trig1Cnt_ = 0, trig2Cnt_ = 0;
+    int trig1Cnt_ = 0, trig2Cnt_ = 0, eosCnt_ = 0;
+    float prevManStep_ = 0.0f;
+    float prevManRst_ = 0.0f;
     uint32_t rng_ = 0xA1550008u;
 };
 

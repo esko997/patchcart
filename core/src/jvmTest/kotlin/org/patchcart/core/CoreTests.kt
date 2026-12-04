@@ -1654,6 +1654,7 @@ class CoreTests {
     @Test
     fun v100rc6StudioWideModeZeroBleedAndInteractiveControlsWorkAcrossAll8FlagshipModules() {
         val wideKinds = listOf(
+            ModuleKind.SEQ_DUAL8,
             ModuleKind.SEQ_GRID8,
             ModuleKind.FX_RAIN8,
             ModuleKind.JOY_AXIS,
@@ -1666,7 +1667,7 @@ class CoreTests {
             ModuleKind.SEQ_DICE1,
             ModuleKind.FX_LOOP4,
         )
-        assertEquals(11, ModuleKind.entries.count { it.supportsWideMode() })
+        assertEquals(12, ModuleKind.entries.count { it.supportsWideMode() })
 
         // 1. Pixel-exact 0 horizontal bleed audit across ALL 8 Studio Wide Mode modules!
         val surf = CaptureSurface()
@@ -1927,6 +1928,40 @@ class CoreTests {
         assertEquals(TargetId.KIND_DIAL, turgCtrl[4].targetKind)
         assertEquals(4, turgCtrl[4].subIdx)
 
+        // 3. LANE·8 (consolidated SEQ_DUAL8) Studio Wide Mode rotary knobs (A1..A8, B1..B8) + A-154 buttons work cleanly!
+        val laneDoc = PatchDocument(name = "LANE8_TEST").apply {
+            cases += RackCase(0, "L8", mutableListOf(RackRow()))
+        }
+        val lane = laneDoc.addModuleToRow(ModuleKind.SEQ_DUAL8, 0, 0)
+        assertEquals("LANE·8", lane.kind.title)
+        val laneSess = RackSession(NullDspBridge, MemoryPatchStorage, laneDoc)
+        laneSess.toggleWideModule(lane.id, 10L)
+        assertTrue(lane.isWideActive())
+        assertEquals(336, lane.baseWidthPx())
+        val lanePainter = RackPainter(laneSess)
+        px.end()
+        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+        lanePainter.draw(px, displayIndex = 0, nowMs = 20L)
+        // All 16 physical rotary knobs (A1..A8 = params 5..12, B1..B8 = params 13..20) + 8× 3-way toggles (sub 10..17) exist in HitMap!
+        for (p in 5..20) {
+            val tid = TargetId.pack(TargetId.KIND_DIAL, lane.id, p)
+            assertTrue("LANE·8 Wide rotary dial param $p must exist", laneSess.viewports[0].hits.cxOf(tid) > 0)
+        }
+        for (sub in listOf(0, 1, 2, 3, 4, 5, 6, 7, 10, 17)) {
+            val tid = TargetId.pack(TargetId.KIND_BTN, lane.id, sub)
+            assertTrue("LANE·8 Wide button sub=$sub must exist", laneSess.viewports[0].hits.cxOf(tid) > 0)
+        }
+        // Tap FIRST (sub=3 -> 2), RANGE A (sub=4 -> 2=4V), SKIP (sub=5 -> 1)
+        for (sub in listOf(3, 4, 5)) {
+            val tid = TargetId.pack(TargetId.KIND_BTN, lane.id, sub)
+            val tx = laneSess.viewports[0].hits.cxOf(tid)
+            val ty = laneSess.viewports[0].hits.cyOf(tid)
+            laneSess.onTouchDown(0, tx, ty, tx.toFloat(), ty.toFloat(), 30L, isTouch = false)
+            laneSess.onTouchUp(0, tx, ty, 31L)
+        }
+        assertEquals(2f, laneSess.doc.param(lane.id, 29), 0.01f) // FIRST = 2
+        assertEquals(2f, laneSess.doc.param(lane.id, 30), 0.01f) // RANGE A = 4V
+        assertEquals(1f, laneSess.doc.param(lane.id, 32), 0.01f) // SKIP OFF = ON
         px.end()
     }
 }

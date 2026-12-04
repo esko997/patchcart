@@ -339,9 +339,9 @@ object ModuleGuides {
             "Patch a clocked S&H into LVO and HVO for endlessly talking, expressive hand-drum conversations.",
         )
         ModuleKind.SEQ_DUAL8 -> ModuleGuideEntry(
-            "Dual-row 8-step CV sequencer with Row A pitch, Row B mod/accent CV, and 8 three-way trigger switches (OFF/TR1/TR2).",
-            "Drag across Row A or B bars to draw melodies/curves; tap switches below to route each step to TR1, TR2, or mute.",
-            "Patch CVA -> ACID·3 V/O, CVB -> CUT CV, TR1 -> GATE, and TR2 -> ACCENT for instant dynamic acid grooves!",
+            "Classic dual-row 8-step analog lane sequencer with Row A/B knobs, 8 three-way toggle switches (▲1 / — / ▼2), live FIRST/LAST loop brackets, 1V/2V/4V/QNT range, Gate Width, Skip Off, and direct CV ADDRESS.",
+            "Open WIDE Studio Mode (336 px) for all 16 physical rotary knobs (A1–A8, B1–B8) + 8 three-way toggle switches! Flip F/L brackets on the fly, tap STEP/RST, or set mode to CV and scrub steps with an LFO into ADR.",
+            "Patch CVA -> ACID·3 V/O, CVB -> CUT CV, TR1 -> GATE, TR2 -> ACCENT, and T12 -> drum clock for classic hypnotic acid basslines!",
         )
         ModuleKind.SEQ_GRID8 -> ModuleGuideEntry(
             "8-channel × 16-step polyrhythmic trigger matrix with live mutes, independent polymeter lengths (1–16), and Rotate/Fill.",
@@ -627,7 +627,12 @@ object ModuleGuides {
                 0 -> p(1)
                 1 -> p(2)
                 2 -> p(3)
-                else -> ControlCalloutMeta("Step 1–8 Trig Switch", "routes each step to Trig 1, Trig 2, or Off", "dual8_sw")
+                3 -> p(29)
+                4 -> p(30)
+                5 -> p(32)
+                6 -> p(33)
+                7 -> p(34)
+                else -> ControlCalloutMeta("3-Way Toggle Switches", "up = TRIG 1, center = OFF/SKIP, down = TRIG 2", "dual8_sw")
             }
             ModuleKind.SEQ_GRID8   -> when (sub) {
                 0 -> p(18)

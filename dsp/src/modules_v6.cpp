@@ -86,15 +86,15 @@ inline int degreeToSemi(int degree, int scaleIdx) noexcept {
 } // namespace
 
 // ============================================================================
-// 65. DUAL·8 — Dual-Row 8-Step CV + 3-Way Trigger Switch Sequencer (A-155 inspired)
+// 65. LANE·8 (SEQ_DUAL8) — 8-Step Dual Lane Sequencer (A-155 / A-155-2 + A-154)
 // ============================================================================
 SeqDual8::SeqDual8(int32_t id)
-    : Module(id, ModuleType::SEQ_DUAL8, /*in*/4, /*out*/4, /*params*/29) {
-    setParam(0, 0.45f); // BPM (~120)
+    : Module(id, ModuleType::SEQ_DUAL8, /*in*/7, /*out*/6, /*params*/35) {
+    setParam(0, 0.45f); // BPM (~130)
     setParam(1, 1.0f);  // RUN
-    setParam(2, 8.0f);  // LEN (1..8)
-    setParam(3, 0.0f);  // DIR (0=FWD, 1=REV, 2=PEND, 3=RND)
-    setParam(4, 0.08f); // GLIDE
+    setParam(2, 8.0f);  // LAST step (1..8, backward-compatible with legacy LEN)
+    setParam(3, 0.0f);  // DIR (0=FWD, 1=REV, 2=PEND, 3=RND, 4=CV ADDR)
+    setParam(4, 0.08f); // GLIDE (Row A slew)
     static constexpr float DEF_A[8] = { 0.0f, 0.25f, 0.50f, 0.35f, 0.65f, 0.50f, 0.80f, 0.40f };
     static constexpr float DEF_B[8] = { 0.85f, 0.30f, 0.60f, 0.25f, 0.90f, 0.40f, 0.70f, 0.50f };
     static constexpr float DEF_SW[8] = { 1.0f, 2.0f, 1.0f, 0.0f, 1.0f, 2.0f, 1.0f, 2.0f }; // 0=OFF, 1=TR1, 2=TR2
@@ -103,6 +103,12 @@ SeqDual8::SeqDual8(int32_t id)
         setParam(13 + i, DEF_B[i]);
         setParam(21 + i, DEF_SW[i]);
     }
+    setParam(29, 1.0f);  // FIRST step (1..8, A-154 loop start bracket)
+    setParam(30, 1.0f);  // RANGE A (0=1V, 1=2V default, 2=4V, 3=QNT 2V)
+    setParam(31, 0.22f); // GATE W (short trig -> legato gate)
+    setParam(32, 0.0f);  // SKIP OFF (0=PLAY OFF, 1=SKIP OFF steps)
+    setParam(33, 0.0f);  // MAN STEP momentary
+    setParam(34, 0.0f);  // MAN RST momentary
     reset(48000.0f);
 }
 
@@ -110,10 +116,16 @@ void SeqDual8::reset(float sampleRate) noexcept {
     Module::reset(sampleRate);
     clkTrig_.reset(); rstTrig_.reset();
     phase_ = 0.0f;
+    samplesSinceClk_ = static_cast<int>(sampleRate * 0.125f);
+    estStepSamples_  = static_cast<int>(sampleRate * 0.125f);
     step_ = 0;
+    effFirst_ = 0;
+    effLast_ = 7;
     pendDir_ = 1;
     cvASlew_ = cvBSlew_ = 0.0f;
-    trig1Cnt_ = trig2Cnt_ = 0;
+    trig1Cnt_ = trig2Cnt_ = eosCnt_ = 0;
+    prevManStep_ = getParam(33);
+    prevManRst_ = getParam(34);
 }
 
 void SeqDual8::process(const ProcessContext& ctx) noexcept {
@@ -121,56 +133,140 @@ void SeqDual8::process(const ProcessContext& ctx) noexcept {
     const float sr = ctx.sampleRate;
     const float bpm = 40.0f + std::clamp(getParam(0), 0.0f, 1.0f) * 200.0f;
     const bool running = getParam(1) >= 0.5f;
-    const int len = std::clamp(static_cast<int>(std::lround(getParam(2))), 1, 8);
-    const int baseDir = std::clamp(static_cast<int>(std::lround(getParam(3))), 0, 3);
-    const float glideP = std::clamp(getParam(4), 0.0f, 1.0f);
+    const int baseLast  = std::clamp(static_cast<int>(std::lround(getParam(2))), 1, 8) - 1;
+    const int baseDir   = std::clamp(static_cast<int>(std::lround(getParam(3))), 0, 4);
+    const float glideP  = std::clamp(getParam(4), 0.0f, 1.0f);
+    const int baseFirst = std::clamp(static_cast<int>(std::lround(getParam(29))), 1, 8) - 1;
+    const int rangeA    = std::clamp(static_cast<int>(std::lround(getParam(30))), 0, 3);
+    const float gateW   = std::clamp(getParam(31), 0.05f, 0.95f);
+    const bool skipOff  = getParam(32) >= 0.5f;
+    const float manStepP = getParam(33);
+    const float manRstP  = getParam(34);
+
+    bool manualStep = false;
+    if (std::fabs(manStepP - prevManStep_) > 0.25f) {
+        prevManStep_ = manStepP;
+        manualStep = true;
+    }
+    bool manualReset = false;
+    if (std::fabs(manRstP - prevManRst_) > 0.25f) {
+        prevManRst_ = manRstP;
+        manualReset = true;
+    }
+
     const float stepHz = (bpm / 60.0f) * 4.0f; // 16th-note internal clock
-    const int pulseSamps = std::max(1, static_cast<int>(0.010f * sr));
+    const int minPulseSamps = std::max(1, static_cast<int>(0.008f * sr));
 
     for (int s = 0; s < n; ++s) {
-        if (ctx.inputConnected[1] && rstTrig_.process(ctx.inputs[1][s])) {
-            step_ = 0; phase_ = 0.0f; pendDir_ = 1;
-        }
-        bool advance = false;
-        if (ctx.inputConnected[0]) {
-            if (clkTrig_.process(ctx.inputs[0][s])) advance = true;
-        } else if (running) {
-            phase_ += stepHz * ctx.invSampleRate;
-            if (phase_ >= 1.0f) { phase_ -= 1.0f; advance = true; }
+        samplesSinceClk_ = std::min(samplesSinceClk_ + 1, static_cast<int>(sr * 2.0f));
+
+        // Live FIRST / LAST loop brackets (A-154 style, with optional CV modulation)
+        int first = baseFirst + (ctx.inputConnected[5] ? static_cast<int>(std::lround(ctx.inputs[5][s] * 1.4f)) : 0);
+        int last  = baseLast  + (ctx.inputConnected[6] ? static_cast<int>(std::lround(ctx.inputs[6][s] * 1.4f)) : 0);
+        first = std::clamp(first, 0, 7);
+        last  = std::clamp(last,  0, 7);
+        if (first > last) std::swap(first, last);
+        effFirst_ = first;
+        effLast_  = last;
+        const int span = last - first + 1;
+
+        if (manualReset || (ctx.inputConnected[1] && rstTrig_.process(ctx.inputs[1][s]))) {
+            manualReset = false;
+            step_ = first;
+            phase_ = 0.0f;
+            pendDir_ = 1;
         }
 
-        if (advance) {
-            const int dir = (ctx.inputConnected[2] && ctx.inputs[2][s] >= GATE_RISE_V) ? 1 : baseDir;
-            if (dir == 0) {
-                step_ = (step_ + 1) % len;
-            } else if (dir == 1) {
-                step_ = (step_ - 1 + len) % len;
-            } else if (dir == 2) {
-                step_ += pendDir_;
-                if (step_ >= len - 1) { step_ = len - 1; pendDir_ = -1; }
-                else if (step_ <= 0)  { step_ = 0; pendDir_ = 1; }
-            } else {
-                step_ = static_cast<int>(nextU32(rng_) % static_cast<uint32_t>(len));
+        bool advance = manualStep;
+        manualStep = false;
+        if (ctx.inputConnected[0]) {
+            if (clkTrig_.process(ctx.inputs[0][s])) {
+                advance = true;
+                estStepSamples_ = std::clamp(samplesSinceClk_, 480, static_cast<int>(sr * 1.5f));
+                samplesSinceClk_ = 0;
             }
+        } else if (running) {
+            phase_ += stepHz * ctx.invSampleRate;
+            if (phase_ >= 1.0f) {
+                phase_ -= 1.0f;
+                advance = true;
+                estStepSamples_ = std::max(480, static_cast<int>(sr / stepHz));
+                samplesSinceClk_ = 0;
+            }
+        }
+
+        const int prevStep = step_;
+        if (baseDir == 4) {
+            // A-154 CV ADDRESS mode: 0..5V directly selects active stage within FIRST..LAST!
+            const float addrV = ctx.inputConnected[4] ? ctx.inputs[4][s] : 0.0f;
+            const float norm = std::clamp(addrV * 0.2f, 0.0f, 0.999f);
+            step_ = first + static_cast<int>(std::floor(norm * static_cast<float>(span)));
+            if (step_ != prevStep) advance = true;
+        } else if (advance) {
+            const int dir = (ctx.inputConnected[2] && ctx.inputs[2][s] >= GATE_RISE_V) ? 1 : baseDir;
+            for (int tries = 0; tries < span; ++tries) {
+                if (span <= 1) {
+                    step_ = first;
+                    eosCnt_ = minPulseSamps;
+                } else if (dir == 0) { // FWD
+                    if (step_ < first || step_ >= last) { step_ = first; eosCnt_ = minPulseSamps; }
+                    else step_++;
+                } else if (dir == 1) { // REV
+                    if (step_ <= first || step_ > last) { step_ = last; eosCnt_ = minPulseSamps; }
+                    else step_--;
+                } else if (dir == 2) { // PENDULUM
+                    step_ += pendDir_;
+                    if (step_ >= last) { step_ = last; pendDir_ = -1; }
+                    else if (step_ <= first) { step_ = first; pendDir_ = 1; eosCnt_ = minPulseSamps; }
+                } else { // RND
+                    step_ = first + static_cast<int>(nextU32(rng_) % static_cast<uint32_t>(span));
+                    if (step_ == first) eosCnt_ = minPulseSamps;
+                }
+                if (!skipOff || std::lround(getParam(21 + step_)) != 0) break;
+            }
+            // Optional ADDR CV offset in non-ADDR modes
+            if (ctx.inputConnected[4]) {
+                const int off = static_cast<int>(std::lround(ctx.inputs[4][s] * 1.4f));
+                step_ = first + (((step_ - first + off) % span) + span) % span;
+            }
+        }
+
+        step_ = std::clamp(step_, 0, 7);
+        if (advance) {
+            const int gateSamps = std::max(minPulseSamps, static_cast<int>(static_cast<float>(estStepSamples_) * gateW));
             const int sw = std::clamp(static_cast<int>(std::lround(getParam(21 + step_))), 0, 2);
-            if (sw == 1) trig1Cnt_ = pulseSamps;
-            else if (sw == 2) trig2Cnt_ = pulseSamps;
+            if (sw == 1) trig1Cnt_ = gateSamps;
+            else if (sw == 2) trig2Cnt_ = gateSamps;
         }
 
         const float gAmt = std::clamp(glideP + (ctx.inputConnected[3] ? ctx.inputs[3][s] * 0.08f : 0.0f), 0.0f, 1.0f);
         const float slew = (gAmt < 0.01f) ? 1.0f : (1.0f - std::exp(-1.0f / ((0.002f + gAmt * gAmt * 0.16f) * sr)));
-        // Row A: 0..2V pitch range (24 semitones); Row B: 0..5V mod/accent CV
-        const float targetA = std::clamp(getParam(5 + step_), 0.0f, 1.0f) * 2.0f;
+
+        // Row A: authentic A-155 1V / 2V / 4V range switch (or quantized 2V chromatic!)
+        const float rawA = std::clamp(getParam(5 + step_), 0.0f, 1.0f);
+        const float targetA = (rangeA == 0) ? (rawA * 1.0f)
+                            : (rangeA == 1) ? (rawA * 2.0f)
+                            : (rangeA == 2) ? (rawA * 4.0f)
+                            : (std::round(rawA * 24.0f) / 12.0f);
         const float targetB = std::clamp(getParam(13 + step_), 0.0f, 1.0f) * 5.0f;
         cvASlew_ += slew * (targetA - cvASlew_);
         cvBSlew_ += slew * (targetB - cvBSlew_);
 
-        const float t1 = (trig1Cnt_ > 0) ? (--trig1Cnt_, GATE_HIGH_V) : 0.0f;
-        const float t2 = (trig2Cnt_ > 0) ? (--trig2Cnt_, GATE_HIGH_V) : 0.0f;
+        const bool h1 = (trig1Cnt_ > 0);
+        if (trig1Cnt_ > 0) trig1Cnt_--;
+        const bool h2 = (trig2Cnt_ > 0);
+        if (trig2Cnt_ > 0) trig2Cnt_--;
+        const bool hEos = (eosCnt_ > 0);
+        if (eosCnt_ > 0) eosCnt_--;
+
+        const float t1 = h1 ? GATE_HIGH_V : 0.0f;
+        const float t2 = h2 ? GATE_HIGH_V : 0.0f;
         if (ctx.outputs[0]) ctx.outputs[0][s] = sanitizeVolt(cvASlew_);
         if (ctx.outputs[1]) ctx.outputs[1][s] = sanitizeVolt(cvBSlew_);
         if (ctx.outputs[2]) ctx.outputs[2][s] = t1;
         if (ctx.outputs[3]) ctx.outputs[3][s] = t2;
+        if (ctx.outputs[4]) ctx.outputs[4][s] = (h1 || h2) ? GATE_HIGH_V : 0.0f;
+        if (ctx.outputs[5]) ctx.outputs[5][s] = hEos ? GATE_HIGH_V : 0.0f;
     }
 }
 

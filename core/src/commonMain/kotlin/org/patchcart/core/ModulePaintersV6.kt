@@ -32,44 +32,147 @@ internal object ModulePaintersV6 {
         }
     }
 
-    // ---- 65. DUAL·8 — Dual-Row 8-Step CV + 3-Way Trigger Switch Sequencer ----
+    // ---- 65. LANE·8 (SEQ_DUAL8) — 8-Step Dual Lane Sequencer (A-155 / A-155-2 + A-154) ----
+    private fun drawToggle3Way(
+        rp: RackPainter, px: Px, vp: RackViewport,
+        modId: Int, subIdx: Int, x: Int, y: Int, w: Int, h: Int,
+        state: Int, active: Boolean,
+    ) {
+        val tid = TargetId.pack(TargetId.KIND_BTN, modId, subIdx)
+        val foc = rp.isFocused(vp, tid)
+        val col = when (state) {
+            1 -> Cart.lane(2) // UP: TRIG 1
+            2 -> Cart.GOLD    // DN: TRIG 2
+            else -> Cart.FOG  // MID: OFF / SKIP
+        }
+        px.frame(x, y, w, h, Cart.INK, if (foc) Cart.GOLD else if (state > 0 && active) col else Cart.SLATE)
+        // Authentic vertical 3-position chrome hardware toggle slot + knob
+        val slotX = x + 3
+        val slotW = 5
+        val slotY = y + 3
+        val slotH = (h - 6).coerceAtLeast(9)
+        px.rect(slotX, slotY, slotW, slotH, Cart.DEEP)
+        val knobY = when (state) {
+            1 -> slotY               // UP = TRIG 1
+            2 -> slotY + slotH - 4   // DOWN = TRIG 2
+            else -> slotY + (slotH - 4) / 2 // CENTER = OFF
+        }
+        px.rect(slotX - 1, knobY, slotW + 2, 4, if (state > 0 && active) col else Cart.BONE)
+        val lbl = when (state) { 1 -> "1"; 2 -> "2"; else -> "-" }
+        px.text(lbl, x + 11, y + (h - 7) / 2, if (state > 0 && active) col else Cart.FOG)
+        if (foc) px.corners(x - 1, y - 1, w + 2, h + 2, Cart.GOLD)
+        if (!rp.isLayoutOnly) vp.hits.add(tid, TargetId.KIND_BTN, x, y, w, h)
+    }
+
     private fun drawSeqDual8(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
+        val doc = rp.session.doc
         val acc = Cart.lane(3)
-        val running = rp.session.doc.param(m.id, 1) >= 0.5f
-        val len = rp.session.doc.param(m.id, 2).roundToInt().coerceIn(1, 8)
-        val dir = rp.session.doc.param(m.id, 3).roundToInt().coerceIn(0, 3)
-        val dirNames = arrayOf("FWD", "REV", "PND", "RND")
+        val running = doc.param(m.id, 1) >= 0.5f
+        val last  = doc.param(m.id, 2).roundToInt().coerceIn(1, 8)
+        val dir   = doc.param(m.id, 3).roundToInt().coerceIn(0, 4)
+        val first = doc.param(m.id, 29).roundToInt().coerceIn(1, 8)
+        val rngA  = doc.param(m.id, 30).roundToInt().coerceIn(0, 3)
+        val skp   = doc.param(m.id, 32) >= 0.5f
+        val dirNames = arrayOf("FWD", "REV", "PND", "RND", "CV")
+        val rngNames = arrayOf("1V", "2V", "4V", "QNT")
         val curStep = rp.session.telemetry.auxVal(m.id, 0).roundToInt().coerceIn(0, 7)
+        val lo = minOf(first, last) - 1
+        val hi = maxOf(first, last) - 1
 
-        // Top controls + BPM/GLIDE dials
-        rp.drawBtn(px, vp, m.id, 0, x + 6,  y + 16, 36, 12, if (running) "RUN" else "STP", running, acc)
-        rp.drawBtn(px, vp, m.id, 1, x + 44, y + 16, 32, 12, "L:$len", true, Cart.GOLD)
-        rp.drawBtn(px, vp, m.id, 2, x + 78, y + 16, 34, 12, dirNames[dir], true, Cart.lane(6))
-        rp.drawDial(px, vp, m.id, 0, "BPM", x + 130, y + 32, 7, acc, nowMs)
-        rp.drawDial(px, vp, m.id, 4, "GLD", x + 160, y + 32, 7, Cart.lane(1), nowMs)
+        if (m.isWideActive()) {
+            // Studio Wide Mode (336 px): Full A-155 + A-154 Hardware Deck (16 real rotary knobs + 8 LEDs + 8× 3-way toggles!)
+            rp.drawBtn(px, vp, m.id, 0, x + 6,   y + 16, 36, 14, if (running) "►RUN" else "■STP", running, acc)
+            rp.drawBtn(px, vp, m.id, 6, x + 44,  y + 16, 28, 14, "STEP", false, Cart.BONE)
+            rp.drawBtn(px, vp, m.id, 7, x + 74,  y + 16, 24, 14, "RST",  false, Cart.ERROR)
+            rp.drawBtn(px, vp, m.id, 3, x + 102, y + 16, 26, 14, "F:$first", true, Cart.GOLD)
+            rp.drawBtn(px, vp, m.id, 1, x + 130, y + 16, 26, 14, "L:$last",  true, Cart.GOLD)
+            rp.drawBtn(px, vp, m.id, 2, x + 158, y + 16, 32, 14, dirNames[dir], true, Cart.lane(6))
+            rp.drawBtn(px, vp, m.id, 4, x + 192, y + 16, 28, 14, rngNames[rngA], true, Cart.lane(1))
+            rp.drawBtn(px, vp, m.id, 5, x + 222, y + 16, 26, 14, "SKP", skp, Cart.lane(2))
 
-        // Row labels
-        px.text("ROW A: PITCH", x + 8, y + 34, Cart.lane(1))
-        px.text("B:MOD", x + 82, y + 34, Cart.lane(5))
+            px.text("ROW A: ${rngNames[rngA]}  ·  ROW B: 5V  ·  3-WAY SW: ▲1 / — / ▼2", x + 8, y + 36, Cart.FOG)
+            rp.drawDial(px, vp, m.id, 0,  "BPM", x + 266, y + 27, 6, acc, nowMs)
+            rp.drawDial(px, vp, m.id, 4,  "GLD", x + 294, y + 27, 6, Cart.lane(1), nowMs)
+            rp.drawDial(px, vp, m.id, 31, "GTW", x + 320, y + 27, 6, Cart.GOLD, nowMs)
 
-        val colW = 19
+            val colW = 39
+            val startX = x + (w - colW * 8) / 2 // x + 12 .. x + 324
+            for (i in 0 until 8) {
+                val colX = startX + i * colW
+                val cx = colX + colW / 2
+                val active = i in lo..hi
+                val playing = i == curStep
+                px.frame(colX + 1, y + 50, colW - 2, 118, Cart.INK, if (playing) Cart.GOLD else if (active) Cart.SLATE else Cart.BAND)
+                // Step LED lamp + step number
+                px.disc(cx - 5, y + 58, 3, if (playing) Cart.GOLD else if (active) Cart.DEEP else Cart.INK)
+                if (playing) px.rect(cx - 6, y + 57, 2, 2, Cart.WHITE)
+                px.text("${i + 1}", cx + 2, y + 55, if (playing) Cart.GOLD else if (active) Cart.BONE else Cart.FOG)
+
+                // Row A & Row B real rotary knobs!
+                rp.drawDial(px, vp, m.id, 5 + i,  "A${i + 1}", cx, y + 79,  7, if (active) Cart.lane(1) else Cart.SLATE, nowMs)
+                rp.drawDial(px, vp, m.id, 13 + i, "B${i + 1}", cx, y + 115, 7, if (active) Cart.lane(5) else Cart.SLATE, nowMs)
+
+                // 3-Way Hardware Toggle Switch (sub 10..17)
+                val sw = doc.param(m.id, 21 + i).roundToInt().coerceIn(0, 2)
+                drawToggle3Way(rp, px, vp, m.id, 10 + i, colX + 5, y + 144, colW - 10, 20, sw, active)
+            }
+
+            // Jack bay: 7 IN left + 6 OUT right
+            val jy = y + h - 30
+            rp.drawJack(px, vp, m.id, 0, false, "CLK", x + 18,  jy, acc)
+            rp.drawJack(px, vp, m.id, 1, false, "RST", x + 41,  jy, Cart.FOG)
+            rp.drawJack(px, vp, m.id, 2, false, "REV", x + 64,  jy, Cart.lane(6))
+            rp.drawJack(px, vp, m.id, 3, false, "GLD", x + 87,  jy, Cart.lane(4))
+            rp.drawJack(px, vp, m.id, 4, false, "ADR", x + 110, jy, Cart.GOLD)
+            rp.drawJack(px, vp, m.id, 5, false, "FST", x + 133, jy, Cart.BONE)
+            rp.drawJack(px, vp, m.id, 6, false, "LST", x + 156, jy, Cart.BONE)
+            px.rect(x + 170, jy - 12, 1, 24, Cart.SLATE)
+            rp.drawJack(px, vp, m.id, 0, true,  "CVA", x + 186, jy, Cart.lane(1))
+            rp.drawJack(px, vp, m.id, 1, true,  "CVB", x + 212, jy, Cart.lane(5))
+            rp.drawJack(px, vp, m.id, 2, true,  "TR1", x + 238, jy, Cart.lane(2))
+            rp.drawJack(px, vp, m.id, 3, true,  "TR2", x + 264, jy, Cart.GOLD)
+            rp.drawJack(px, vp, m.id, 4, true,  "T12", x + 290, jy, Cart.WHITE)
+            rp.drawJack(px, vp, m.id, 5, true,  "EOS", x + 316, jy, Cart.lane(4))
+            return
+        }
+
+        // Compact Mode (198 px): A-155-2 Compact Controller + Dual Lane Bars + 3-Way Hardware Toggles!
+        rp.drawBtn(px, vp, m.id, 0, x + 6,   y + 16, 28, 12, if (running) "RUN" else "STP", running, acc)
+        rp.drawBtn(px, vp, m.id, 6, x + 36,  y + 16, 18, 12, "ST", false, Cart.BONE)
+        rp.drawBtn(px, vp, m.id, 7, x + 56,  y + 16, 18, 12, "RS", false, Cart.ERROR)
+        rp.drawBtn(px, vp, m.id, 3, x + 76,  y + 16, 22, 12, "F$first", true, Cart.GOLD)
+        rp.drawBtn(px, vp, m.id, 1, x + 100, y + 16, 22, 12, "L$last",  true, Cart.GOLD)
+
+        rp.drawBtn(px, vp, m.id, 2, x + 6,  y + 30, 36, 12, dirNames[dir], true, Cart.lane(6))
+        rp.drawBtn(px, vp, m.id, 4, x + 44, y + 30, 36, 12, rngNames[rngA], true, Cart.lane(1))
+        rp.drawBtn(px, vp, m.id, 5, x + 82, y + 30, 28, 12, "SKP", skp, Cart.lane(2))
+
+        rp.drawDial(px, vp, m.id, 0,  "BPM", x + 136, y + 26, 5, acc, nowMs)
+        rp.drawDial(px, vp, m.id, 4,  "GLD", x + 160, y + 26, 5, Cart.lane(1), nowMs)
+        rp.drawDial(px, vp, m.id, 31, "GTW", x + 183, y + 26, 5, Cart.GOLD, nowMs)
+
+        val colW = 21
         val colGap = 2
-        val gridX = x + 6
-        val rowAY = y + 54
-        val rowAH = 30
-        val rowBY = y + 88
+        val gridX = x + 8
+        val rowAY = y + 52
+        val rowAH = 28
+        val rowBY = y + 83
         val rowBH = 28
-        val swY = y + 120
+        val swY = y + 114
 
         for (i in 0 until 8) {
             val sx = gridX + i * (colW + colGap)
-            val active = i < len
+            val active = i in lo..hi
             val playing = i == curStep
 
-            // Row A Pitch CV bar (KIND_SEQ_STEP, sub = 0..7)
+            // Step LED indicator bar above each column
+            px.rect(sx + 4, y + 46, colW - 8, 4, if (playing) Cart.GOLD else if (active) Cart.SLATE else Cart.DEEP)
+            if (playing) px.rect(sx + 7, y + 47, colW - 14, 2, Cart.WHITE)
+
+            // Row A CV bar (KIND_SEQ_STEP, sub = 0..7)
             val tidA = TargetId.pack(TargetId.KIND_SEQ_STEP, m.id, i)
             val focA = rp.isFocused(vp, tidA)
-            val valA = rp.session.doc.param(m.id, 5 + i).coerceIn(0f, 1f)
+            val valA = doc.param(m.id, 5 + i).coerceIn(0f, 1f)
             px.frame(sx, rowAY, colW, rowAH, if (playing) Cart.SLATE else Cart.INK, if (focA) Cart.GOLD else if (playing) Cart.WHITE else Cart.SLATE)
             val fillA = (valA * (rowAH - 4)).roundToInt().coerceAtLeast(2)
             px.rect(sx + 2, rowAY + rowAH - 2 - fillA, colW - 4, fillA, if (!active) Cart.DEEP else if (playing) Cart.GOLD else Cart.lane(1))
@@ -79,30 +182,34 @@ internal object ModulePaintersV6 {
             // Row B Mod CV bar (KIND_SEQ_STEP, sub = 8..15)
             val tidB = TargetId.pack(TargetId.KIND_SEQ_STEP, m.id, 8 + i)
             val focB = rp.isFocused(vp, tidB)
-            val valB = rp.session.doc.param(m.id, 13 + i).coerceIn(0f, 1f)
+            val valB = doc.param(m.id, 13 + i).coerceIn(0f, 1f)
             px.frame(sx, rowBY, colW, rowBH, if (playing) Cart.SLATE else Cart.INK, if (focB) Cart.GOLD else if (playing) Cart.WHITE else Cart.SLATE)
             val fillB = (valB * (rowBH - 4)).roundToInt().coerceAtLeast(2)
             px.rect(sx + 2, rowBY + rowBH - 2 - fillB, colW - 4, fillB, if (!active) Cart.DEEP else if (playing) Cart.GOLD else Cart.lane(5))
             if (focB) px.cursor(sx - 1, rowBY - 1, colW + 2, rowBH + 2, rp.session.heldAdjust)
             if (!rp.isLayoutOnly) vp.hits.add(tidB, TargetId.KIND_SEQ_STEP, sx, rowBY, colW, rowBH)
 
-            // 3-Way Trigger Switch (0=OFF, 1=TR1, 2=TR2)
-            val sw = rp.session.doc.param(m.id, 21 + i).roundToInt().coerceIn(0, 2)
-            val swLbl = when (sw) { 1 -> "1"; 2 -> "2"; else -> "·" }
-            val swCol = when (sw) { 1 -> Cart.lane(2); 2 -> Cart.GOLD; else -> Cart.FOG }
-            rp.drawBtn(px, vp, m.id, 10 + i, sx, swY, colW, 13, swLbl, sw > 0 && active, swCol)
+            // 3-Way Hardware Toggle Switch (0=OFF, 1=TR1, 2=TR2)
+            val sw = doc.param(m.id, 21 + i).roundToInt().coerceIn(0, 2)
+            drawToggle3Way(rp, px, vp, m.id, 10 + i, sx, swY, colW, 19, sw, active)
         }
 
-        // Jacks
-        val jy1 = y + h - 50; val jy2 = y + h - 22
-        rp.drawJack(px, vp, m.id, 0, false, "CLK", x + 24,  jy1, acc)
-        rp.drawJack(px, vp, m.id, 1, false, "RST", x + 66,  jy1, Cart.FOG)
-        rp.drawJack(px, vp, m.id, 2, false, "REV", x + 108, jy1, Cart.lane(6))
-        rp.drawJack(px, vp, m.id, 3, false, "GLD", x + 150, jy1, Cart.lane(4))
-        rp.drawJack(px, vp, m.id, 0, true,  "CVA", x + 24,  jy2, Cart.lane(1))
-        rp.drawJack(px, vp, m.id, 1, true,  "CVB", x + 66,  jy2, Cart.lane(5))
-        rp.drawJack(px, vp, m.id, 2, true,  "TR1", x + 108, jy2, Cart.lane(2))
-        rp.drawJack(px, vp, m.id, 3, true,  "TR2", x + 150, jy2, Cart.GOLD)
+        // 7 IN (top row) + 6 OUT (bottom row)
+        val jy1 = y + h - 54; val jy2 = y + h - 22
+        rp.drawJack(px, vp, m.id, 0, false, "CLK", x + 17,  jy1, acc)
+        rp.drawJack(px, vp, m.id, 1, false, "RST", x + 44,  jy1, Cart.FOG)
+        rp.drawJack(px, vp, m.id, 2, false, "REV", x + 71,  jy1, Cart.lane(6))
+        rp.drawJack(px, vp, m.id, 3, false, "GLD", x + 98,  jy1, Cart.lane(4))
+        rp.drawJack(px, vp, m.id, 4, false, "ADR", x + 125, jy1, Cart.GOLD)
+        rp.drawJack(px, vp, m.id, 5, false, "FST", x + 152, jy1, Cart.BONE)
+        rp.drawJack(px, vp, m.id, 6, false, "LST", x + 179, jy1, Cart.BONE)
+
+        rp.drawJack(px, vp, m.id, 0, true,  "CVA", x + 21,  jy2, Cart.lane(1))
+        rp.drawJack(px, vp, m.id, 1, true,  "CVB", x + 52,  jy2, Cart.lane(5))
+        rp.drawJack(px, vp, m.id, 2, true,  "TR1", x + 83,  jy2, Cart.lane(2))
+        rp.drawJack(px, vp, m.id, 3, true,  "TR2", x + 114, jy2, Cart.GOLD)
+        rp.drawJack(px, vp, m.id, 4, true,  "T12", x + 145, jy2, Cart.WHITE)
+        rp.drawJack(px, vp, m.id, 5, true,  "EOS", x + 176, jy2, Cart.lane(4))
     }
 
     // ---- 66. GRID·8 — 8-Channel x 16-Step Polyrhythmic Trigger Matrix ----

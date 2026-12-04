@@ -1269,9 +1269,11 @@ class RackSession(
             ModuleKind.DRM_ZAP     -> ValuePickerSpec("ZAP·1 SWEEP CURVE", 5, listOf("EXPONENTIAL", "LINEAR", "DISCO BOUNCE"))
             // Wave 6 multi-value pickers
             ModuleKind.SEQ_DUAL8   -> when (sub) {
-                1 -> ValuePickerSpec("DUAL·8 LENGTH", 2, (1..8).map { "$it STEPS" }, valueOffset = 1)
-                2 -> ValuePickerSpec("DUAL·8 DIRECTION", 3, listOf("FORWARD", "REVERSE", "PENDULUM", "RANDOM"))
-                in 10..17 -> ValuePickerSpec("DUAL·8 STEP ${sub - 9} TRIG", 21 + (sub - 10), listOf("OFF", "TRIG 1", "TRIG 2"))
+                1 -> ValuePickerSpec("LANE·8 LAST STEP", 2, (1..8).map { "LAST: STEP $it" }, valueOffset = 1)
+                2 -> ValuePickerSpec("LANE·8 PLAYHEAD MODE", 3, listOf("FORWARD", "REVERSE", "PENDULUM", "RANDOM", "CV ADDRESS"))
+                3 -> ValuePickerSpec("LANE·8 FIRST STEP", 29, (1..8).map { "FIRST: STEP $it" }, valueOffset = 1)
+                4 -> ValuePickerSpec("LANE·8 ROW A RANGE", 30, listOf("1V (1 OCTAVE)", "2V (2 OCTAVES)", "4V (4 OCTAVES)", "QNT 2V (CHROMATIC)"))
+                in 10..17 -> ValuePickerSpec("LANE·8 STEP ${sub - 9} SWITCH", 21 + (sub - 10), listOf("— OFF / SKIP", "▲ TRIG 1", "▼ TRIG 2"))
                 else -> null
             }
             ModuleKind.SEQ_GRID8   -> when {
@@ -3704,7 +3706,22 @@ class RackSession(
                     val next = if (cur >= 8) 1 else cur + 1
                     updateParam(modId, 2, next.toFloat(), nowMs)
                 }
-                2 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % 4).toFloat(), nowMs)
+                2 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % 5).toFloat(), nowMs)
+                3 -> {
+                    val cur = doc.param(modId, 29).roundToInt().coerceIn(1, 8)
+                    val next = if (cur >= 8) 1 else cur + 1
+                    updateParam(modId, 29, next.toFloat(), nowMs)
+                }
+                4 -> updateParam(modId, 30, ((doc.param(modId, 30).roundToInt() + 1) % 4).toFloat(), nowMs)
+                5 -> updateParam(modId, 32, if (doc.param(modId, 32) >= 0.5f) 0f else 1f, nowMs)
+                6 -> {
+                    updateParam(modId, 33, if (doc.param(modId, 33) >= 0.5f) 0f else 1f, nowMs)
+                    setStatus("${m.label} STEP +1", nowMs)
+                }
+                7 -> {
+                    updateParam(modId, 34, if (doc.param(modId, 34) >= 0.5f) 0f else 1f, nowMs)
+                    setStatus("${m.label} RESET TO FIRST", nowMs)
+                }
                 in 10..17 -> {
                     val pIdx = 21 + (sub - 10)
                     updateParam(modId, pIdx, ((doc.param(modId, pIdx).roundToInt() + 1) % 3).toFloat(), nowMs)
