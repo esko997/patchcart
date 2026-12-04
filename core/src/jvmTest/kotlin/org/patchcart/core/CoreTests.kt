@@ -1582,5 +1582,17 @@ class CoreTests {
         session.onTouchDown(0, 200, railY, 200f, railY.toFloat(), 622L, isTouch = true)
         session.onTouchUp(0, 200, railY, 624L)
         assertEquals("Stationary tap on empty space cancels pendingJackId", -1, session.viewports[0].pendingJackId)
+
+        // Header stability: CPU% jumping from 1-digit to 2-digit must NEVER shift header chips!
+        val helpTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_HELP)
+        val muteTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_MUTE)
+        session.telemetry.cpuLoadPct = 4f
+        drawPhone(640L)
+        val helpX1 = session.viewports[0].hits.cxOf(helpTid)
+        val muteX1 = session.viewports[0].hits.cxOf(muteTid)
+        session.telemetry.cpuLoadPct = 42f
+        drawPhone(650L)
+        assertEquals("Header ? chip must not shift when CPU% changes digits", helpX1, session.viewports[0].hits.cxOf(helpTid))
+        assertEquals("Header MUTE chip must not shift when CPU% changes digits", muteX1, session.viewports[0].hits.cxOf(muteTid))
     }
 }

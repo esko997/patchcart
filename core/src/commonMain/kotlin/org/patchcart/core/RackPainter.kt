@@ -240,15 +240,17 @@ class RackPainter(val session: RackSession) {
         }
 
         var rx = px.w - 5
-        val cpuTxt = "${session.telemetry.cpuLoadPct.roundToInt()}%"
+        val cpuPct = session.telemetry.cpuLoadPct.roundToInt().coerceIn(0, 99)
+        val cpuTxt = "$cpuPct%"
         px.textRight(cpuTxt, rx, 6, Cart.lane(0))
-        rx -= px.textWidth(cpuTxt) + 7
+        // Fixed 3-char ("99%") slot width so jumping between 1-digit and 2-digit CPU% NEVER jitters the header!
+        rx -= px.textWidth("99%") + 7
 
         var activeBus = 0
         for (i in 0 until 6) if (abs(session.telemetry.busPeak[i]) > 0.05f) activeBus++
         val busTxt = "B:$activeBus"
         px.textRight(busTxt, rx, 6, if (activeBus > 0) Cart.lane(6) else Cart.FOG)
-        rx -= px.textWidth(busTxt) + 7
+        rx -= px.textWidth("B:6") + 7
 
         // Compact Cartridge header action chips (reachable by touch OR D-pad UP!)
         fun hdrChip(label: String, subIdx: Int, lit: Boolean, accent: Int) {
@@ -1839,9 +1841,9 @@ class RackPainter(val session: RackSession) {
         }
 
         var right = px.w - 5
-        val bTxt = "$batteryPct%"
+        val bTxt = "${batteryPct.coerceIn(0, 100)}%"
         px.textRight(bTxt, right, y + 3, Cart.FOG)
-        val bx = right - px.textWidth(bTxt) - 15
+        val bx = right - px.textWidth("100%") - 15
         px.rect(bx, y + 4, 11, 6, Cart.FOG)
         px.rect(bx + 1, y + 5, 9, 4, Cart.DUSK)
         px.rect(bx + 11, y + 6, 1, 2, Cart.FOG)
