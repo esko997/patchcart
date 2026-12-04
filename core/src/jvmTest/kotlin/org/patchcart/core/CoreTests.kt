@@ -1956,7 +1956,7 @@ class CoreTests {
         assertEquals(352, lane.baseWidthPx())
 
         // Opening Blueprint from a Wide module defaults to Wide Blueprint; X (cycleCables) toggles back to Compact!
-        laneSess.openModuleGuide(ModuleKind.SEQ_DUAL8, nowMs = 15L, wide = lane.isWideActive())
+        laneSess.openModuleGuide(ModuleKind.SEQ_DUAL8, MenuKind.NONE, 15L, wide = lane.isWideActive())
         assertTrue("Wide module opens Wide Blueprint", laneSess.guideWide)
         laneSess.cycleCables(16L)
         assertTrue("Gamepad X toggles Blueprint back to Compact", !laneSess.guideWide)
