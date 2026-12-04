@@ -204,6 +204,14 @@ class RackPainter(val session: RackSession) {
 
         // Draw thumb-friendly bottom Touch Action Bar right above Footer (phone / touch-only UX)
         if (session.showTouchBar() && session.menuKind == MenuKind.NONE) {
+            if (session.touchPanMode && vp.mode == ViewportMode.RACK) {
+                // Crisp cyan inner rack frame so safe PAN mode is unmistakable at a glance!
+                val rh = px.h - Cart.HEADER - bottomChromeH()
+                px.rect(0, Cart.HEADER, px.w, 2, Cart.lane(6))
+                px.rect(0, Cart.HEADER + rh - 2, px.w, 2, Cart.lane(6))
+                px.rect(0, Cart.HEADER, 2, rh, Cart.lane(6))
+                px.rect(px.w - 2, Cart.HEADER, 2, rh, Cart.lane(6))
+            }
             drawTouchBar(px, vp)
         }
 
@@ -569,18 +577,21 @@ class RackPainter(val session: RackSession) {
         val y = px.h - Cart.FOOTER - TOUCH_BAR_H
         px.frame(0, y, px.w, TOUCH_BAR_H, Cart.DUSK, Cart.SLATE)
         val skfLbl = if (session.doc.cases.size > 1) "S${vp.caseIndex + 1}/${session.doc.cases.size}" else "SKF1"
-        val items = arrayOf(
-            Triple("+MOD",  TargetId.HDR_ADD,        Cart.lane(0) to (session.menuKind == MenuKind.ADD_MODULE)),
-            Triple("PATCH", TargetId.HDR_PATCH,      Cart.lane(1) to (session.menuKind == MenuKind.PATCHES)),
-            Triple("EDIT",  TargetId.HDR_EDIT,       Cart.lane(3) to (session.menuKind == MenuKind.MODULE_EDIT)),
-            Triple(skfLbl,  TargetId.HDR_NEXT_SKIFF, Cart.lane(6) to (vp.caseIndex > 0)),
-            Triple("MACR",  TargetId.HDR_PERF,       Cart.lane(2) to (vp.mode == ViewportMode.PERFORM)),
-            Triple("DESK",  TargetId.HDR_DESK,       Cart.GOLD    to (vp.mode == ViewportMode.DESK)),
-            Triple("CONF",  TargetId.HDR_INFO,       Cart.lane(5) to (session.menuKind == MenuKind.INFO)),
-        )
         val pad = 3
         val gap = 2
-        val bw = ((px.w - pad * 2 - gap * (items.size - 1)) / items.size).coerceAtLeast(30)
+        val count = 8
+        val bw = ((px.w - pad * 2 - gap * (count - 1)) / count).coerceAtLeast(28)
+        val patchLbl = if (bw < 34) "PTCH" else "PATCH"
+        val items = arrayOf(
+            Triple("PAN",    TargetId.HDR_PAN_MODE,   Cart.lane(6) to session.touchPanMode),
+            Triple("+MOD",   TargetId.HDR_ADD,        Cart.lane(0) to (session.menuKind == MenuKind.ADD_MODULE)),
+            Triple(patchLbl, TargetId.HDR_PATCH,      Cart.lane(1) to (session.menuKind == MenuKind.PATCHES)),
+            Triple("EDIT",   TargetId.HDR_EDIT,       Cart.lane(3) to (session.menuKind == MenuKind.MODULE_EDIT)),
+            Triple(skfLbl,   TargetId.HDR_NEXT_SKIFF, Cart.lane(6) to (vp.caseIndex > 0)),
+            Triple("MACR",   TargetId.HDR_PERF,       Cart.lane(2) to (vp.mode == ViewportMode.PERFORM)),
+            Triple("DESK",   TargetId.HDR_DESK,       Cart.GOLD    to (vp.mode == ViewportMode.DESK)),
+            Triple("CONF",   TargetId.HDR_INFO,       Cart.lane(5) to (session.menuKind == MenuKind.INFO)),
+        )
         val bh = TOUCH_BAR_H - 4
         for ((i, item) in items.withIndex()) {
             val (lbl, subIdx, style) = item
@@ -1785,7 +1796,11 @@ class RackPainter(val session: RackSession) {
             val x0 = vp.jackX[vp.pendingJackId]
             val y0 = vp.jackY[vp.pendingJackId]
             val col = vp.jackColor[vp.pendingJackId] ?: Cart.GOLD
-            if (x0 != null && y0 != null && vp.focusTargetId > 0 && vp.focusTargetId != vp.pendingJackId) {
+            // NEVER visually tether a pending cable onto a knob/button/header! Only preview onto opposite-polarity I/O jacks.
+            if (x0 != null && y0 != null && vp.focusTargetId > 0 &&
+                TargetId.isJack(vp.focusTargetId) &&
+                TargetId.kind(vp.focusTargetId) != TargetId.kind(vp.pendingJackId)
+            ) {
                 val fx = vp.hits.cxOf(vp.focusTargetId)
                 val fy = vp.hits.cyOf(vp.focusTargetId)
                 if (fx > 0 && fy > 0) {

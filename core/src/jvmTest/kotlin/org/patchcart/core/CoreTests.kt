@@ -1622,5 +1622,32 @@ class CoreTests {
         drawPhone(650L)
         assertEquals("Header ? chip must not shift when CPU% changes digits", helpX1, session.viewports[0].hits.cxOf(helpTid))
         assertEquals("Header MUTE chip must not shift when CPU% changes digits", muteX1, session.viewports[0].hits.cxOf(muteTid))
+
+        // Touch-Bar PAN mode toggle: blocks accidental knob/jack edits and pans cleanly anywhere over modules!
+        val panTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_PAN_MODE)
+        val panX = session.viewports[0].hits.cxOf(panTid)
+        val panY = session.viewports[0].hits.cyOf(panTid)
+        assertTrue("PAN toggle must be present in bottom Touch Bar", panX > 0)
+        session.onTouchDown(0, panX, panY, panX.toFloat(), panY.toFloat(), 660L, isTouch = true)
+        session.onTouchUp(0, panX, panY, 661L)
+        assertTrue("Tapping PAN engages touchPanMode", session.touchPanMode)
+
+        // Dragging directly over VCF·1 CUTOFF dial in PAN mode must pan scrollX and NOT change CUTOFF!
+        drawPhone(665L)
+        val cutTid = TargetId.pack(TargetId.KIND_DIAL, vcfId, 0)
+        val cutX = session.viewports[0].hits.cxOf(cutTid)
+        val cutY = session.viewports[0].hits.cyOf(cutTid)
+        val cutBefore = session.doc.param(vcfId, 0)
+        val scrollBefore = session.viewports[0].scrollX
+        session.onTouchDown(0, cutX, cutY, cutX.toFloat(), cutY.toFloat(), 670L, isTouch = true)
+        session.onTouchMove(0, cutX - 60, cutY - 40, (cutX - 60).toFloat(), (cutY - 40).toFloat(), 672L)
+        session.onTouchUp(0, cutX - 60, cutY - 40, 674L)
+        assertEquals("PAN mode must NOT change knob values", cutBefore, session.doc.param(vcfId, 0), 0.0001f)
+        assertTrue("PAN mode must pan rack right when dragging over a knob", session.viewports[0].scrollX > scrollBefore + 30)
+        // Tapping PAN again returns to normal EDIT mode
+        drawPhone(680L)
+        session.onTouchDown(0, panX, panY, panX.toFloat(), panY.toFloat(), 682L, isTouch = true)
+        session.onTouchUp(0, panX, panY, 683L)
+        assertTrue("Second tap exits touchPanMode", !session.touchPanMode)
     }
 }

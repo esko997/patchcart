@@ -63,6 +63,7 @@ object TargetId {
     const val HDR_TUTORIAL_SKIP = 117
     const val HDR_CANCEL_PATCH = 118
     const val HDR_LOCK = 119
+    const val HDR_PAN_MODE = 120
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Performance Switchboard & Mixing Desk virtual module IDs
@@ -164,6 +165,8 @@ class RackSession(
     var jackClickEnabled: Boolean = true
     /** When true, module positions are locked against accidental title-bar drag-to-reorder (dragging title bar pans cleanly instead). */
     var rackLocked: Boolean = false
+    /** When true (touch-bar PAN toggle), touching anywhere in the rack strictly pans without touching knobs, jacks, or buttons! */
+    var touchPanMode: Boolean = false
     var welcomeSeen: Boolean = false
     /** Interactive 5-step "60s First Patch" spotlight (`-1` = inactive, `0..4` = active step). */
     var tutorialStep: Int = -1
@@ -433,6 +436,17 @@ class RackSession(
             if (rackLocked) "RACK LOCKED (NO DRAG)" else "RACK UNLOCKED (DRAG TITLE)",
             nowMs,
             if (rackLocked) "MOD POSITIONS LOCKED · Tap LCK to unlock" else "MOD POSITIONS UNLOCKED · Drag title bars to reorder",
+        )
+    }
+
+    fun toggleTouchPanMode(nowMs: Long) {
+        touchPanMode = !touchPanMode
+        cancelActiveTouchDrags(preserveCableAsPending = true)
+        onHapticTick?.invoke(true)
+        setStatus(
+            if (touchPanMode) "PAN MODE · SWIPE SAFELY" else "EDIT MODE · CONTROLS LIVE",
+            nowMs,
+            if (touchPanMode) "PAN MODE ON · Controls locked · Tap PAN to edit" else "EDIT MODE · Knobs, jacks & buttons live",
         )
     }
 
@@ -1118,7 +1132,7 @@ class RackSession(
     }
 
     fun onTouchLongPress(displayIndex: Int, lx: Int, ly: Int, nowMs: Long, allowModuleEdit: Boolean = true): Boolean {
-        if (menuKind != MenuKind.NONE) return false
+        if (menuKind != MenuKind.NONE || touchPanMode) return false
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         val hit = vp.hits.at(lx, ly)
         if (hit > 0) {
@@ -1165,7 +1179,7 @@ class RackSession(
      * (never conflicting with 1-finger title-bar drag-to-reorder or 2-finger pan/pinch!).
      */
     fun onTwoFingerHold(displayIndex: Int, midLx: Int, midLy: Int, nowMs: Long): Boolean {
-        if (menuKind != MenuKind.NONE) return false
+        if (menuKind != MenuKind.NONE || touchPanMode) return false
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         if (vp.mode != ViewportMode.RACK) return false
         val bodyRect = vp.moduleRects.lastOrNull { midLx in it.x until (it.x + it.w) && midLy in it.y until (it.y + it.h) }
@@ -2652,6 +2666,24 @@ class RackSession(
             return
         }
 
+        // Touch-Bar PAN mode: chrome buttons (top bar / touch bar / cancel pill) still work,
+        // while touching ANYWHERE inside the rack strictly pans without touching knobs, jacks, or buttons!
+        if (touchPanMode && vp.mode == ViewportMode.RACK) {
+            val isChromeHit = hit > 0 && TargetId.kind(hit) == TargetId.KIND_HEADER &&
+                TargetId.subIdx(hit) != TargetId.HDR_MOD_TITLE &&
+                TargetId.subIdx(hit) != TargetId.HDR_MOD_UNFOLD
+            if (isChromeHit) {
+                invokeHeaderAction(vp, TargetId.modId(hit), TargetId.subIdx(hit), nowMs)
+                return
+            }
+            dragPanActive = true
+            dragPanStartX = lx
+            dragPanStartY = ly
+            dragPanStartScrollX = vp.scrollX
+            dragPanStartScrollY = vp.scrollY
+            return
+        }
+
         // Invisible forgiving touch hitboxes (nearest-center within 8 px on touch only; desktop mouse stays pixel-exact!)
         if (hit <= 0 && isTouch && !isOnSafeSkiffRail(vp, ly)) {
             val near = vp.hits.nearest(lx, ly, maxRadius = 8)
@@ -3114,7 +3146,7 @@ class RackSession(
         if (dragPanActive) {
             dragPanActive = false
             val dist = hypot((lx - dragPanStartX).toDouble(), (ly - dragPanStartY).toDouble())
-            if (dist < 6.0) {
+            if (dist < 6.0 && !touchPanMode) {
                 if (vp.pendingJackId > 0) {
                     vp.pendingJackId = -1
                     setStatus("PATCH CANCELLED", nowMs)
@@ -3198,6 +3230,7 @@ class RackSession(
             sub == TargetId.HDR_DESK -> toggleDeskMode(activeDisplay, nowMs)
             sub == TargetId.HDR_MUTE -> toggleMasterMute(nowMs)
             sub == TargetId.HDR_LOCK -> toggleRackLock(nowMs)
+            sub == TargetId.HDR_PAN_MODE -> toggleTouchPanMode(nowMs)
             sub == TargetId.HDR_TUTORIAL_SKIP -> skipTutorial(nowMs)
             sub == TargetId.HDR_CANCEL_PATCH -> {
                 vp.pendingJackId = -1
