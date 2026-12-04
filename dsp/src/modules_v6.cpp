@@ -86,15 +86,15 @@ inline int degreeToSemi(int degree, int scaleIdx) noexcept {
 } // namespace
 
 // ============================================================================
-// 65. LANE·8 (SEQ_DUAL8) — 8-Step Dual Lane Sequencer (A-155 / A-155-2 + A-154)
+// 65. LANE·8 (SEQ_DUAL8) — 8-Step Dual Lane Sequencer (A-155 / A-155-2 + A-154 + Independent Row B)
 // ============================================================================
 SeqDual8::SeqDual8(int32_t id)
-    : Module(id, ModuleType::SEQ_DUAL8, /*in*/7, /*out*/6, /*params*/35) {
-    setParam(0, 0.45f); // BPM (~130)
-    setParam(1, 1.0f);  // RUN
-    setParam(2, 8.0f);  // LAST step (1..8, backward-compatible with legacy LEN)
-    setParam(3, 0.0f);  // DIR (0=FWD, 1=REV, 2=PEND, 3=RND, 4=CV ADDR)
-    setParam(4, 0.08f); // GLIDE (Row A slew)
+    : Module(id, ModuleType::SEQ_DUAL8, /*in*/9, /*out*/6, /*params*/45) {
+    setParam(0, 0.45f); // BPM A (~130)
+    setParam(1, 1.0f);  // RUN A
+    setParam(2, 8.0f);  // LAST A (1..8, backward-compatible with legacy LEN)
+    setParam(3, 0.0f);  // DIR A (0=FWD, 1=REV, 2=PEND, 3=RND, 4=CV ADDR)
+    setParam(4, 0.08f); // GLIDE A
     static constexpr float DEF_A[8] = { 0.0f, 0.25f, 0.50f, 0.35f, 0.65f, 0.50f, 0.80f, 0.40f };
     static constexpr float DEF_B[8] = { 0.85f, 0.30f, 0.60f, 0.25f, 0.90f, 0.40f, 0.70f, 0.50f };
     static constexpr float DEF_SW[8] = { 1.0f, 2.0f, 1.0f, 0.0f, 1.0f, 2.0f, 1.0f, 2.0f }; // 0=OFF, 1=TR1, 2=TR2
@@ -103,154 +103,243 @@ SeqDual8::SeqDual8(int32_t id)
         setParam(13 + i, DEF_B[i]);
         setParam(21 + i, DEF_SW[i]);
     }
-    setParam(29, 1.0f);  // FIRST step (1..8, A-154 loop start bracket)
+    setParam(29, 1.0f);  // FIRST A (1..8)
     setParam(30, 1.0f);  // RANGE A (0=1V, 1=2V default, 2=4V, 3=QNT 2V)
-    setParam(31, 0.22f); // GATE W (short trig -> legato gate)
-    setParam(32, 0.0f);  // SKIP OFF (0=PLAY OFF, 1=SKIP OFF steps)
-    setParam(33, 0.0f);  // MAN STEP momentary
-    setParam(34, 0.0f);  // MAN RST momentary
+    setParam(31, 0.22f); // GATE W
+    setParam(32, 0.0f);  // SKIP OFF
+    setParam(33, 0.0f);  // MAN STEP A
+    setParam(34, 0.0f);  // MAN RST A
+    // Independent Row B controls (exposed in Wide Studio Mode!)
+    setParam(35, 0.0f);  // INDEP (0=LINKED, 1=INDEPENDENT ROW B)
+    setParam(36, 1.0f);  // RUN B
+    setParam(37, 1.0f);  // FIRST B (1..8)
+    setParam(38, 8.0f);  // LAST B (1..8)
+    setParam(39, 0.0f);  // DIR B (0=FWD, 1=REV, 2=PEND, 3=RND, 4=CV ADDR)
+    setParam(40, 2.0f);  // RANGE B (0=1V, 1=2V, 2=5V default, 3=QNT 2V)
+    setParam(41, 0.08f); // GLIDE B
+    setParam(42, 0.45f); // BPM B
+    setParam(43, 0.0f);  // MAN STEP B
+    setParam(44, 0.0f);  // MAN RST B
     reset(48000.0f);
 }
 
 void SeqDual8::reset(float sampleRate) noexcept {
     Module::reset(sampleRate);
     clkTrig_.reset(); rstTrig_.reset();
-    phase_ = 0.0f;
-    samplesSinceClk_ = static_cast<int>(sampleRate * 0.125f);
-    estStepSamples_  = static_cast<int>(sampleRate * 0.125f);
-    step_ = 0;
+    clkBTrig_.reset(); rstBTrig_.reset();
+    phase_ = phaseB_ = 0.0f;
+    samplesSinceClk_ = samplesSinceClkB_ = static_cast<int>(sampleRate * 0.125f);
+    estStepSamples_  = estStepSamplesB_  = static_cast<int>(sampleRate * 0.125f);
+    step_ = stepB_ = 0;
     effFirst_ = 0;
     effLast_ = 7;
-    pendDir_ = 1;
+    pendDir_ = pendDirB_ = 1;
     cvASlew_ = cvBSlew_ = 0.0f;
     trig1Cnt_ = trig2Cnt_ = eosCnt_ = 0;
     prevManStep_ = getParam(33);
     prevManRst_ = getParam(34);
+    prevManStepB_ = getParam(43);
+    prevManRstB_ = getParam(44);
 }
 
 void SeqDual8::process(const ProcessContext& ctx) noexcept {
     const int n = ctx.blockSize;
     const float sr = ctx.sampleRate;
-    const float bpm = 40.0f + std::clamp(getParam(0), 0.0f, 1.0f) * 200.0f;
-    const bool running = getParam(1) >= 0.5f;
-    const int baseLast  = std::clamp(static_cast<int>(std::lround(getParam(2))), 1, 8) - 1;
-    const int baseDir   = std::clamp(static_cast<int>(std::lround(getParam(3))), 0, 4);
-    const float glideP  = std::clamp(getParam(4), 0.0f, 1.0f);
-    const int baseFirst = std::clamp(static_cast<int>(std::lround(getParam(29))), 1, 8) - 1;
-    const int rangeA    = std::clamp(static_cast<int>(std::lround(getParam(30))), 0, 3);
-    const float gateW   = std::clamp(getParam(31), 0.05f, 0.95f);
-    const bool skipOff  = getParam(32) >= 0.5f;
-    const float manStepP = getParam(33);
-    const float manRstP  = getParam(34);
+    const float bpmA = 40.0f + std::clamp(getParam(0), 0.0f, 1.0f) * 200.0f;
+    const bool runA = getParam(1) >= 0.5f;
+    const int baseLastA  = std::clamp(static_cast<int>(std::lround(getParam(2))), 1, 8) - 1;
+    const int baseDirA   = std::clamp(static_cast<int>(std::lround(getParam(3))), 0, 4);
+    const float glidePA  = std::clamp(getParam(4), 0.0f, 1.0f);
+    const int baseFirstA = std::clamp(static_cast<int>(std::lround(getParam(29))), 1, 8) - 1;
+    const int rangeA     = std::clamp(static_cast<int>(std::lround(getParam(30))), 0, 3);
+    const float gateW    = std::clamp(getParam(31), 0.05f, 0.95f);
+    const bool skipOff   = getParam(32) >= 0.5f;
 
-    bool manualStep = false;
-    if (std::fabs(manStepP - prevManStep_) > 0.25f) {
-        prevManStep_ = manStepP;
-        manualStep = true;
-    }
-    bool manualReset = false;
-    if (std::fabs(manRstP - prevManRst_) > 0.25f) {
-        prevManRst_ = manRstP;
-        manualReset = true;
-    }
+    const bool indepB    = getParam(35) >= 0.5f;
+    const bool runB      = getParam(36) >= 0.5f;
+    int firstB = std::clamp(static_cast<int>(std::lround(getParam(37))), 1, 8) - 1;
+    int lastB  = std::clamp(static_cast<int>(std::lround(getParam(38))), 1, 8) - 1;
+    if (firstB > lastB) std::swap(firstB, lastB);
+    const int spanB      = lastB - firstB + 1;
+    const int baseDirB   = std::clamp(static_cast<int>(std::lround(getParam(39))), 0, 4);
+    const int rangeB     = std::clamp(static_cast<int>(std::lround(getParam(40))), 0, 3);
+    const float glidePB  = std::clamp(getParam(41), 0.0f, 1.0f);
+    const float bpmB     = 40.0f + std::clamp(getParam(42), 0.0f, 1.0f) * 200.0f;
 
-    const float stepHz = (bpm / 60.0f) * 4.0f; // 16th-note internal clock
+    bool manualStepA = false;
+    if (std::fabs(getParam(33) - prevManStep_) > 0.25f) { prevManStep_ = getParam(33); manualStepA = true; }
+    bool manualRstA = false;
+    if (std::fabs(getParam(34) - prevManRst_) > 0.25f) { prevManRst_ = getParam(34); manualRstA = true; }
+    bool manualStepB = false;
+    if (std::fabs(getParam(43) - prevManStepB_) > 0.25f) { prevManStepB_ = getParam(43); manualStepB = true; }
+    bool manualRstB = false;
+    if (std::fabs(getParam(44) - prevManRstB_) > 0.25f) { prevManRstB_ = getParam(44); manualRstB = true; }
+
+    const float stepHzA = (bpmA / 60.0f) * 4.0f;
+    const float stepHzB = (bpmB / 60.0f) * 4.0f;
     const int minPulseSamps = std::max(1, static_cast<int>(0.008f * sr));
 
     for (int s = 0; s < n; ++s) {
-        samplesSinceClk_ = std::min(samplesSinceClk_ + 1, static_cast<int>(sr * 2.0f));
+        samplesSinceClk_  = std::min(samplesSinceClk_  + 1, static_cast<int>(sr * 2.0f));
+        samplesSinceClkB_ = std::min(samplesSinceClkB_ + 1, static_cast<int>(sr * 2.0f));
 
-        // Live FIRST / LAST loop brackets (A-154 style, with optional CV modulation)
-        int first = baseFirst + (ctx.inputConnected[5] ? static_cast<int>(std::lround(ctx.inputs[5][s] * 1.4f)) : 0);
-        int last  = baseLast  + (ctx.inputConnected[6] ? static_cast<int>(std::lround(ctx.inputs[6][s] * 1.4f)) : 0);
-        first = std::clamp(first, 0, 7);
-        last  = std::clamp(last,  0, 7);
-        if (first > last) std::swap(first, last);
-        effFirst_ = first;
-        effLast_  = last;
-        const int span = last - first + 1;
+        int firstA = baseFirstA + (ctx.inputConnected[5] ? static_cast<int>(std::lround(ctx.inputs[5][s] * 1.4f)) : 0);
+        int lastA  = baseLastA  + (ctx.inputConnected[6] ? static_cast<int>(std::lround(ctx.inputs[6][s] * 1.4f)) : 0);
+        firstA = std::clamp(firstA, 0, 7);
+        lastA  = std::clamp(lastA,  0, 7);
+        if (firstA > lastA) std::swap(firstA, lastA);
+        effFirst_ = firstA;
+        effLast_  = lastA;
+        const int spanA = lastA - firstA + 1;
 
-        if (manualReset || (ctx.inputConnected[1] && rstTrig_.process(ctx.inputs[1][s]))) {
-            manualReset = false;
-            step_ = first;
+        const bool extRstA = ctx.inputConnected[1] && rstTrig_.process(ctx.inputs[1][s]);
+        if (manualRstA || extRstA) {
+            manualRstA = false;
+            step_ = firstA;
             phase_ = 0.0f;
             pendDir_ = 1;
         }
 
-        bool advance = manualStep;
-        manualStep = false;
+        bool advanceA = manualStepA;
+        manualStepA = false;
         if (ctx.inputConnected[0]) {
             if (clkTrig_.process(ctx.inputs[0][s])) {
-                advance = true;
+                advanceA = true;
                 estStepSamples_ = std::clamp(samplesSinceClk_, 480, static_cast<int>(sr * 1.5f));
                 samplesSinceClk_ = 0;
             }
-        } else if (running) {
-            phase_ += stepHz * ctx.invSampleRate;
+        } else if (runA) {
+            phase_ += stepHzA * ctx.invSampleRate;
             if (phase_ >= 1.0f) {
                 phase_ -= 1.0f;
-                advance = true;
-                estStepSamples_ = std::max(480, static_cast<int>(sr / stepHz));
+                advanceA = true;
+                estStepSamples_ = std::max(480, static_cast<int>(sr / stepHzA));
                 samplesSinceClk_ = 0;
             }
         }
 
-        const int prevStep = step_;
-        if (baseDir == 4) {
-            // A-154 CV ADDRESS mode: 0..5V directly selects active stage within FIRST..LAST!
+        const int prevStepA = step_;
+        if (baseDirA == 4) {
             const float addrV = ctx.inputConnected[4] ? ctx.inputs[4][s] : 0.0f;
             const float norm = std::clamp(addrV * 0.2f, 0.0f, 0.999f);
-            step_ = first + static_cast<int>(std::floor(norm * static_cast<float>(span)));
-            if (step_ != prevStep) advance = true;
-        } else if (advance) {
-            const int dir = (ctx.inputConnected[2] && ctx.inputs[2][s] >= GATE_RISE_V) ? 1 : baseDir;
-            for (int tries = 0; tries < span; ++tries) {
-                if (span <= 1) {
-                    step_ = first;
-                    eosCnt_ = minPulseSamps;
-                } else if (dir == 0) { // FWD
-                    if (step_ < first || step_ >= last) { step_ = first; eosCnt_ = minPulseSamps; }
+            step_ = firstA + static_cast<int>(std::floor(norm * static_cast<float>(spanA)));
+            if (step_ != prevStepA) advanceA = true;
+        } else if (advanceA) {
+            const int dir = (ctx.inputConnected[2] && ctx.inputs[2][s] >= GATE_RISE_V) ? 1 : baseDirA;
+            for (int tries = 0; tries < spanA; ++tries) {
+                if (spanA <= 1) {
+                    step_ = firstA; eosCnt_ = minPulseSamps;
+                } else if (dir == 0) {
+                    if (step_ < firstA || step_ >= lastA) { step_ = firstA; eosCnt_ = minPulseSamps; }
                     else step_++;
-                } else if (dir == 1) { // REV
-                    if (step_ <= first || step_ > last) { step_ = last; eosCnt_ = minPulseSamps; }
+                } else if (dir == 1) {
+                    if (step_ <= firstA || step_ > lastA) { step_ = lastA; eosCnt_ = minPulseSamps; }
                     else step_--;
-                } else if (dir == 2) { // PENDULUM
+                } else if (dir == 2) {
                     step_ += pendDir_;
-                    if (step_ >= last) { step_ = last; pendDir_ = -1; }
-                    else if (step_ <= first) { step_ = first; pendDir_ = 1; eosCnt_ = minPulseSamps; }
-                } else { // RND
-                    step_ = first + static_cast<int>(nextU32(rng_) % static_cast<uint32_t>(span));
-                    if (step_ == first) eosCnt_ = minPulseSamps;
+                    if (step_ >= lastA) { step_ = lastA; pendDir_ = -1; }
+                    else if (step_ <= firstA) { step_ = firstA; pendDir_ = 1; eosCnt_ = minPulseSamps; }
+                } else {
+                    step_ = firstA + static_cast<int>(nextU32(rng_) % static_cast<uint32_t>(spanA));
+                    if (step_ == firstA) eosCnt_ = minPulseSamps;
                 }
                 if (!skipOff || std::lround(getParam(21 + step_)) != 0) break;
             }
-            // Optional ADDR CV offset in non-ADDR modes
             if (ctx.inputConnected[4]) {
                 const int off = static_cast<int>(std::lround(ctx.inputs[4][s] * 1.4f));
-                step_ = first + (((step_ - first + off) % span) + span) % span;
+                step_ = firstA + (((step_ - firstA + off) % spanA) + spanA) % spanA;
             }
         }
-
         step_ = std::clamp(step_, 0, 7);
-        if (advance) {
-            const int gateSamps = std::max(minPulseSamps, static_cast<int>(static_cast<float>(estStepSamples_) * gateW));
-            const int sw = std::clamp(static_cast<int>(std::lround(getParam(21 + step_))), 0, 2);
-            if (sw == 1) trig1Cnt_ = gateSamps;
-            else if (sw == 2) trig2Cnt_ = gateSamps;
+
+        // Independent Row B engine (or lock-stepped to Row A when LINKed!)
+        bool advanceB = false;
+        if (!indepB) {
+            stepB_ = step_;
+            estStepSamplesB_ = estStepSamples_;
+            advanceB = advanceA;
+        } else {
+            const bool extRstB = ctx.inputConnected[8] ? rstBTrig_.process(ctx.inputs[8][s]) : extRstA;
+            if (manualRstB || extRstB) {
+                manualRstB = false;
+                stepB_ = firstB;
+                phaseB_ = 0.0f;
+                pendDirB_ = 1;
+            }
+            advanceB = manualStepB;
+            manualStepB = false;
+            if (ctx.inputConnected[7]) {
+                if (clkBTrig_.process(ctx.inputs[7][s])) {
+                    advanceB = true;
+                    estStepSamplesB_ = std::clamp(samplesSinceClkB_, 480, static_cast<int>(sr * 1.5f));
+                    samplesSinceClkB_ = 0;
+                }
+            } else if (runB) {
+                phaseB_ += stepHzB * ctx.invSampleRate;
+                if (phaseB_ >= 1.0f) {
+                    phaseB_ -= 1.0f;
+                    advanceB = true;
+                    estStepSamplesB_ = std::max(480, static_cast<int>(sr / stepHzB));
+                    samplesSinceClkB_ = 0;
+                }
+            }
+            const int prevStepB = stepB_;
+            if (baseDirB == 4) {
+                const float addrV = ctx.inputConnected[4] ? ctx.inputs[4][s] : 0.0f;
+                const float norm = std::clamp(addrV * 0.2f, 0.0f, 0.999f);
+                stepB_ = firstB + static_cast<int>(std::floor(norm * static_cast<float>(spanB)));
+                if (stepB_ != prevStepB) advanceB = true;
+            } else if (advanceB) {
+                const int dirB = (ctx.inputConnected[2] && ctx.inputs[2][s] >= GATE_RISE_V) ? 1 : baseDirB;
+                for (int tries = 0; tries < spanB; ++tries) {
+                    if (spanB <= 1) {
+                        stepB_ = firstB;
+                    } else if (dirB == 0) {
+                        stepB_ = (stepB_ < firstB || stepB_ >= lastB) ? firstB : (stepB_ + 1);
+                    } else if (dirB == 1) {
+                        stepB_ = (stepB_ <= firstB || stepB_ > lastB) ? lastB : (stepB_ - 1);
+                    } else if (dirB == 2) {
+                        stepB_ += pendDirB_;
+                        if (stepB_ >= lastB) { stepB_ = lastB; pendDirB_ = -1; }
+                        else if (stepB_ <= firstB) { stepB_ = firstB; pendDirB_ = 1; }
+                    } else {
+                        stepB_ = firstB + static_cast<int>(nextU32(rng_) % static_cast<uint32_t>(spanB));
+                    }
+                    if (!skipOff || std::lround(getParam(21 + stepB_)) != 0) break;
+                }
+            }
+            stepB_ = std::clamp(stepB_, 0, 7);
         }
 
-        const float gAmt = std::clamp(glideP + (ctx.inputConnected[3] ? ctx.inputs[3][s] * 0.08f : 0.0f), 0.0f, 1.0f);
-        const float slew = (gAmt < 0.01f) ? 1.0f : (1.0f - std::exp(-1.0f / ((0.002f + gAmt * gAmt * 0.16f) * sr)));
+        if (advanceA) {
+            const int gateSampsA = std::max(minPulseSamps, static_cast<int>(static_cast<float>(estStepSamples_) * gateW));
+            const int swA = std::clamp(static_cast<int>(std::lround(getParam(21 + step_))), 0, 2);
+            if (swA == 1) trig1Cnt_ = gateSampsA;
+            else if (!indepB && swA == 2) trig2Cnt_ = gateSampsA;
+        }
+        if (indepB && advanceB) {
+            const int gateSampsB = std::max(minPulseSamps, static_cast<int>(static_cast<float>(estStepSamplesB_) * gateW));
+            const int swB = std::clamp(static_cast<int>(std::lround(getParam(21 + stepB_))), 0, 2);
+            if (swB == 2) trig2Cnt_ = gateSampsB;
+        }
 
-        // Row A: authentic A-155 1V / 2V / 4V range switch (or quantized 2V chromatic!)
+        const float gAmtA = std::clamp(glidePA + (ctx.inputConnected[3] ? ctx.inputs[3][s] * 0.08f : 0.0f), 0.0f, 1.0f);
+        const float slewA = (gAmtA < 0.01f) ? 1.0f : (1.0f - std::exp(-1.0f / ((0.002f + gAmtA * gAmtA * 0.16f) * sr)));
+        const float gAmtB = indepB ? glidePB : gAmtA;
+        const float slewB = (gAmtB < 0.01f) ? 1.0f : (1.0f - std::exp(-1.0f / ((0.002f + gAmtB * gAmtB * 0.16f) * sr)));
+
         const float rawA = std::clamp(getParam(5 + step_), 0.0f, 1.0f);
         const float targetA = (rangeA == 0) ? (rawA * 1.0f)
                             : (rangeA == 1) ? (rawA * 2.0f)
                             : (rangeA == 2) ? (rawA * 4.0f)
                             : (std::round(rawA * 24.0f) / 12.0f);
-        const float targetB = std::clamp(getParam(13 + step_), 0.0f, 1.0f) * 5.0f;
-        cvASlew_ += slew * (targetA - cvASlew_);
-        cvBSlew_ += slew * (targetB - cvBSlew_);
+        const float rawB = std::clamp(getParam(13 + stepB_), 0.0f, 1.0f);
+        const float targetB = (rangeB == 0) ? (rawB * 1.0f)
+                            : (rangeB == 1) ? (rawB * 2.0f)
+                            : (rangeB == 2) ? (rawB * 5.0f)
+                            : (std::round(rawB * 24.0f) / 12.0f);
+        cvASlew_ += slewA * (targetA - cvASlew_);
+        cvBSlew_ += slewB * (targetB - cvBSlew_);
 
         const bool h1 = (trig1Cnt_ > 0);
         if (trig1Cnt_ > 0) trig1Cnt_--;

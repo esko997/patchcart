@@ -30,7 +30,7 @@ internal object ModulePaintersV10 {
             ModuleKind.VOX_CENT3 -> drawVoxCent3(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.PLAY_ESP1 -> drawPlayEsp1(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.FX_LOOP4  -> drawFxLoop4(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> ModulePaintersV11.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 

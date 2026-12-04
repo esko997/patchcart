@@ -9,7 +9,7 @@ namespace patchcart {
 // Eurorack voltage & block constants
 constexpr int BLOCK_SIZE = 32;            // 0.67 ms @ 48 kHz
 constexpr int MAX_PORTS = 16;             // Max inputs or outputs per module
-constexpr int MAX_PARAMS = 36;            // Max float parameters per module
+constexpr int MAX_PARAMS = 48;            // Max float parameters per module (supports dual independent lanes & 4x4 scene banks)
 constexpr int CV_EXPANDER_PORT_BASE = 64; // Virtual input port `64 + paramIdx` modulates paramIdx via CV Expander Wing!
 constexpr int MAX_MODULES = 128;
 constexpr int MAX_CABLES = 512;
@@ -145,6 +145,12 @@ enum class ModuleType : int32_t {
     VOX_CENT3   = 105, // CENT·3 3-Voice Harmonic Centroid & Vowel-Tilt Synth
     PLAY_ESP1   = 106, // ESP·1 External Signal Processor & Pitch-to-CV Extractor
     FX_LOOP4    = 107, // LOOP·4 4-Track Micro-Cassette Varispeed Looper
+    // Wave 11 (v1.2.0) — Vector Scene Morph, 4-Lane Prob Seq, Dual OTA Filter, CP3 Mixer, Dual Ring-Mod VCO (108..112)
+    CV_MRPH4    = 108, // MRPH·4 4-Corner Vector Scene Morph Pad
+    SEQ_PROB4   = 109, // PROB·4 4-Lane CV + Gate Probability & Scene Sequencer
+    VCF_OTA2    = 110, // OTA·2 Dual 12/24 dB Vintage OTA Filter + HPF
+    MOD_CP3     = 111, // CP3·3 Overdriving 3-Ch Vintage Analog Mixer
+    OSC_RING2   = 112, // RING·2 Screaming Dual Ring-Mod VCO
 };
 
 struct CableSpec {

@@ -953,12 +953,12 @@ int main() {
         std::cout << "[PASS] 16 Musical Scales verified across QNT·2, CHRD·3 & MARK·1\n";
     }
 
-    // 20. Hardening Torture Fuzz: All 108 Module Types (0..107) with hot inputs, param extremes (0/0.5/1),
+    // 20. Hardening Torture Fuzz: All 113 Module Types (0..112) with hot inputs, param extremes (0/0.5/1),
     //     CV Expander modulation, and self-feedback loops — zero NaN, zero Inf, bounded output!
     {
         std::vector<float> buf(256 * 2, 0.0f);
         int tested = 0;
-        constexpr int kModuleCount = static_cast<int>(ModuleType::FX_LOOP4) + 1;
+        constexpr int kModuleCount = static_cast<int>(ModuleType::OSC_RING2) + 1;
         for (int t = 0; t < kModuleCount; ++t) {
             const auto mt = static_cast<ModuleType>(t);
             Engine eng(SR);
@@ -1003,9 +1003,9 @@ int main() {
             }
             tested++;
         }
-        if (tested != 108) return fail("Expected 108 module types in torture fuzz");
-        std::cout << "[PASS] 108-Module Torture Fuzz (hot inputs + CV Expander + feedback + 0/0.5/1 sweeps): "
-                  << tested << "/108 finite & bounded!\n";
+        if (tested != 113) return fail("Expected 113 module types in torture fuzz");
+        std::cout << "[PASS] 113-Module Torture Fuzz (hot inputs + CV Expander + feedback + 0/0.5/1 sweeps): "
+                  << tested << "/113 finite & bounded!\n";
     }
 
     // 21. 44.1 kHz Sample-Rate Accuracy + Clickless Preset-Swap Fade-In Ramp
@@ -1194,6 +1194,63 @@ int main() {
 
         std::cout << "[PASS] Wave 10 (100..107) verified: pkL=" << pkL << " pkR=" << pkR
                   << " ESP_Hz=" << detHz << " LOOP_pk=" << loopPk << " cleared=" << clearedPk << "\n";
+    }
+
+    // 24. Wave 11 (108..112) + LANE·8 Independent Row A & Row B Playheads
+    {
+        Engine eng(SR);
+        int32_t lane = eng.addModule(ModuleType::SEQ_DUAL8);
+        int32_t mrph = eng.addModule(ModuleType::CV_MRPH4);
+        int32_t prob = eng.addModule(ModuleType::SEQ_PROB4);
+        int32_t ring = eng.addModule(ModuleType::OSC_RING2);
+        int32_t cp3  = eng.addModule(ModuleType::MOD_CP3);
+        int32_t ota  = eng.addModule(ModuleType::VCF_OTA2);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        // Engage LANE·8 independent Row B playhead (Row A = 1..3 FWD, Row B = 5..8 REV at different tempo!)
+        eng.setParam(lane, 35, 1.0f); // INDEP ON
+        eng.setParam(lane, 29, 1.0f); // FIRST A = 1
+        eng.setParam(lane, 2,  3.0f); // LAST A = 3
+        eng.setParam(lane, 37, 5.0f); // FIRST B = 5
+        eng.setParam(lane, 38, 8.0f); // LAST B = 8
+        eng.setParam(lane, 39, 1.0f); // DIR B = REV
+        eng.setParam(lane, 42, 0.72f);// Faster BPM B
+
+        eng.addCable(prob, 4, ring, 0); // PROB·4 CV1 -> RING·2 V/O 1
+        eng.addCable(lane, 0, ring, 1); // LANE·8 CVA -> RING·2 V/O 2
+        eng.addCable(ring, 0, cp3,  0); // RING·2 MIX -> CP3·3 IN 1
+        eng.addCable(ring, 1, cp3,  1); // RING·2 RING -> CP3·3 IN 2
+        eng.addCable(cp3,  0, ota,  0); // CP3·3 +OUT -> OTA·2 IN L
+        eng.addCable(cp3,  1, ota,  1); // CP3·3 -OUT -> OTA·2 IN R
+        eng.addCable(mrph, 0, ota,  2); // MRPH·4 CV1 -> OTA·2 CUT CV
+        eng.addCable(ota,  0, out,  0);
+        eng.addCable(ota,  1, out,  1);
+        eng.commit();
+
+        std::vector<float> buf(24000 * 2, 0.0f);
+        for (int b = 0; b < 24000 / 256; ++b) eng.render(buf.data() + b * 256 * 2, 256);
+        float pkL = 0.0f, pkR = 0.0f;
+        for (size_t i = 0; i < buf.size(); i += 2) {
+            if (!std::isfinite(buf[i]) || !std::isfinite(buf[i + 1])) return fail("Wave 11 produced NaN/Inf");
+            pkL = std::max(pkL, std::fabs(buf[i]));
+            pkR = std::max(pkR, std::fabs(buf[i + 1]));
+        }
+        if (pkL < 0.05f || pkR < 0.05f) return fail("Wave 11 RING·2 -> CP3·3 -> OTA·2 produced silent output");
+
+        // Verify LANE·8 Row A stayed in [0..2] while Row B ran independently in [4..7]!
+        const auto tel = eng.readTelemetry();
+        int stepA = -1, stepB = -1;
+        for (int m = 0; m < tel.moduleCount; ++m) {
+            if (tel.modules[m].moduleId == lane) {
+                stepA = static_cast<int>(std::lround(tel.modules[m].aux[0]));
+                stepB = static_cast<int>(std::lround(tel.modules[m].aux[1]));
+            }
+        }
+        if (stepA < 0 || stepA > 2 || stepB < 4 || stepB > 7) {
+            return fail("LANE·8 Independent Row A/B bounds failed");
+        }
+        std::cout << "[PASS] Wave 11 (108..112) + LANE·8 Indep Row A/B verified: pkL=" << pkL
+                  << " pkR=" << pkR << " stepA=" << stepA << " stepB=" << stepB << "\n";
     }
 
     return 0;

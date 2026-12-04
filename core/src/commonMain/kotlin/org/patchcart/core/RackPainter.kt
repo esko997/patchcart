@@ -960,8 +960,12 @@ class RackPainter(val session: RackSession) {
         clipY: Int,
         clipW: Int,
         clipH: Int,
+        wide: Boolean = false,
     ) {
-        val scratch = ModuleInstance(TargetId.MOD_PREVIEW_SCRATCH, kind, session.doc.defaultParamsFor(kind), kind.title)
+        val useWide = wide && kind.supportsWideMode()
+        val params = session.doc.defaultParamsFor(kind)
+        if (useWide && kind == ModuleKind.SEQ_GRID8 && params.size > 19) params[19] = 2f
+        val scratch = ModuleInstance(TargetId.MOD_PREVIEW_SCRATCH, kind, params, kind.title, wide = useWide)
         session.doc.previewModule = scratch
         previewVp.hits.clear()
         previewVp.moduleRects.clear()
@@ -969,7 +973,7 @@ class RackPainter(val session: RackSession) {
         previewVp.jackY.clear()
         previewVp.jackColor.clear()
         px.setClip(clipX, clipY, clipW, clipH)
-        val mw = kind.widthPx
+        val mw = scratch.baseWidthPx()
         val isCv = kind.category == ModuleCategory.CV
         val accent = kind.accentColor()
         px.frame(fx, fy, mw, ROW_HEIGHT_3U, if (isCv) Cart.BAND else Cart.NIGHT, Cart.SLATE)
@@ -991,7 +995,8 @@ class RackPainter(val session: RackSession) {
         px.rect(0, Cart.HEADER, px.w, px.h - Cart.HEADER - Cart.FOOTER, Cart.withAlpha(Cart.INK, 196))
 
         val wantWide = session.menuKind == MenuKind.ADD_MODULE || session.menuKind == MenuKind.MODULE_GUIDE
-        val mw = if (wantWide) (px.w - 16).coerceIn(250, 580) else (px.w - 32).coerceIn(248, 360)
+        val wideGuideBoost = session.menuKind == MenuKind.MODULE_GUIDE && session.guideWide && session.guideKind.supportsWideMode()
+        val mw = if (wideGuideBoost) (px.w - 12).coerceIn(260, 680) else if (wantWide) (px.w - 16).coerceIn(250, 580) else (px.w - 32).coerceIn(248, 360)
         val mh = if (wantWide) (px.h - Cart.HEADER - Cart.FOOTER - 10).coerceIn(170, 286) else (px.h - Cart.HEADER - Cart.FOOTER - 16).coerceIn(168, 244)
         val mx = (px.w - mw) / 2
         val my = Cart.HEADER + (px.h - Cart.HEADER - Cart.FOOTER - mh) / 2
@@ -1612,25 +1617,35 @@ class RackPainter(val session: RackSession) {
             vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_TAB, ti), TargetId.KIND_BTN, tx, topY, tw, 13)
             tx += tw + 4
         }
+        val useWide = session.guideWide && kind.supportsWideMode()
+        if (kind.supportsWideMode()) {
+            val wLbl = if (useWide) "⇔ WIDE" else "⇔ COMPACT"
+            val wTw = px.textWidth(wLbl) + 10
+            px.rect(tx, topY, wTw, 13, if (useWide) Cart.lane(6) else Cart.DEEP)
+            px.text(wLbl, tx + 5, topY + 3, if (useWide) Cart.ON_ACCENT else Cart.lane(6))
+            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_WIDE, 0), TargetId.KIND_BTN, tx, topY, wTw, 13)
+        }
         px.textRight("${kind.numInputs} IN · ${kind.numOutputs} OUT · ${kind.category.label}", mx + mw - 8, topY + 3, Cart.FOG)
 
         val bodyY = topY + 16
         val bodyH = (my + mh - 6 - bodyY).coerceAtLeast(80)
         val showArt = mw >= 360
-        val artBoxW = if (showArt) kind.widthPx.coerceIn(92, (mw * 42) / 100) + 8 else 0
+        val effFaceW = if (useWide) kind.wideWidthPx() else kind.widthPx
+        val maxArtPct = if (useWide) 56 else 42
+        val artBoxW = if (showArt) effFaceW.coerceIn(92, (mw * maxArtPct) / 100) + 8 else 0
         val artBoxX = mx + 6
         val infoX = if (showArt) artBoxX + artBoxW + 8 else mx + 8
         val infoW = (mx + mw - 6 - infoX).coerceAtLeast(120)
 
         // Render live 1:1 faceplate on the left (and capture live coordinates of every dial/btn/jack!)
-        val faceX = artBoxX + ((artBoxW - kind.widthPx) / 2).coerceAtLeast(2)
+        val faceX = artBoxX + ((artBoxW - effFaceW) / 2).coerceAtLeast(2)
         val faceY = bodyY + 2
         if (showArt) {
-            px.frame(artBoxX, bodyY, artBoxW, bodyH, Cart.INK, Cart.SLATE)
-            renderPreviewFaceplate(px, kind, faceX, faceY, artBoxX + 1, bodyY + 1, artBoxW - 2, bodyH - 2)
+            px.frame(artBoxX, bodyY, artBoxW, bodyH, Cart.INK, if (useWide) Cart.lane(6) else Cart.SLATE)
+            renderPreviewFaceplate(px, kind, faceX, faceY, artBoxX + 1, bodyY + 1, artBoxW - 2, bodyH - 2, wide = useWide)
         } else {
             // Still capture coordinates invisibly if needed
-            renderPreviewFaceplate(px, kind, mx + 8, bodyY, 0, 0, 0, 0)
+            renderPreviewFaceplate(px, kind, mx + 8, bodyY, 0, 0, 0, 0, wide = useWide)
         }
 
         if (session.guideTab == 0) {
@@ -1787,9 +1802,11 @@ class RackPainter(val session: RackSession) {
         return out
     }
 
-    /** Test helper: renders [kind]'s Blueprint faceplate into `previewVp` and returns all live callouts for [tab]. */
-    internal fun auditGuideCalloutsForTest(px: Px, kind: ModuleKind, tab: Int): List<GuideCallout> {
-        renderPreviewFaceplate(px, kind, 20, 20, 10, 10, kind.widthPx + 20, ROW_HEIGHT_3U + 20)
+    /** Test helper: renders [kind]'s Blueprint faceplate (compact or Studio Wide) into `previewVp` and returns all live callouts for [tab]. */
+    internal fun auditGuideCalloutsForTest(px: Px, kind: ModuleKind, tab: Int, wide: Boolean = false): List<GuideCallout> {
+        val useWide = wide && kind.supportsWideMode()
+        val effW = if (useWide) kind.wideWidthPx() else kind.widthPx
+        renderPreviewFaceplate(px, kind, 20, 20, 10, 10, effW + 20, ROW_HEIGHT_3U + 20, wide = useWide)
         return collectGuideCallouts(kind, tab)
     }
 
@@ -1853,6 +1870,7 @@ class RackPainter(val session: RackSession) {
         if (session.gamepadConnected) {
             val hints = when {
                 session.menuKind == MenuKind.HELP -> arrayOf("B" to "CLOSE")
+                session.menuKind == MenuKind.MODULE_GUIDE && session.guideKind.supportsWideMode() -> arrayOf("←→" to "TAB", "↑↓" to "INSPECT", "X" to "WIDE", "B/R3" to "BACK")
                 session.menuKind == MenuKind.MODULE_GUIDE -> arrayOf("←→" to "TAB", "↑↓" to "INSPECT", "A" to "NEXT TAB", "B/R3" to "BACK")
                 session.menuKind == MenuKind.ADD_MODULE && session.replaceTargetModId > 0 -> arrayOf("A" to "REPLACE", "R3" to "GUIDE", "←→" to "CAT", "B" to "CANCEL")
                 session.menuKind == MenuKind.ADD_MODULE -> arrayOf("A" to "ADD", "R3" to "GUIDE", "X" to "SKIFF", "Y" to "ROW", "←→" to "CAT")

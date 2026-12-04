@@ -98,7 +98,7 @@ enum class ModuleKind(
     DRM_CLNG(63,    "CLNG·1", "Industrial FM Clang",     ModuleCategory.DRUM,   114, 7, 4, 2, 6),
     DRM_BONG(64,    "BONG·2", "West Coast LPG Bongo",    ModuleCategory.DRUM,   118, 0, 4, 3, 6),
     // Wave 6 — Sequencers, Compositional Harmony, Polymetric Clocks & Modulation (65..75)
-    SEQ_DUAL8(65,   "LANE·8", "8-Step Dual Lane Seq",    ModuleCategory.SEQ,    198, 3, 7, 6, 35),
+    SEQ_DUAL8(65,   "LANE·8", "8-Step Dual Lane Seq",    ModuleCategory.SEQ,    198, 3, 9, 6, 45),
     SEQ_GRID8(66,   "GRID·8", "8-Ch Polyrhythm Matrix",  ModuleCategory.SEQ,    198, 2, 3, 8, 20),
     SEQ_CART4(67,   "CART·4", "4×4 Cartesian X/Y Seq",   ModuleCategory.SEQ,    146, 6, 4, 3, 19),
     SEQ_TURG1(68,   "TURG·1", "Probabilistic Loop Seq",  ModuleCategory.SEQ,    118, 4, 4, 3, 6),
@@ -144,18 +144,24 @@ enum class ModuleKind(
     MOD_WOGL1(104,  "WOGL·1", "Audio Chaos Randomizer",  ModuleCategory.MOD,    148, 2, 4, 6, 8),
     VOX_CENT3(105,  "CENT·3", "Harmonic Centroid Synth", ModuleCategory.VOX,    156, 7, 6, 3, 11),
     PLAY_ESP1(106,  "ESP·1",  "External Sig + Pitch CV", ModuleCategory.PLAY,   152, 5, 3, 5, 9),
-    FX_LOOP4(107,   "LOOP·4", "4-Trk Cassette Looper",   ModuleCategory.FX,     180, 3, 6, 6, 25);
+    FX_LOOP4(107,   "LOOP·4", "4-Trk Cassette Looper",   ModuleCategory.FX,     180, 3, 6, 6, 25),
+    // Wave 11 (v1.2.0) — 113 Modules Total!
+    CV_MRPH4(108,   "MRPH·4", "4-Corner Scene Morph",    ModuleCategory.CV,     164, 6, 4, 4, 22),
+    SEQ_PROB4(109,  "PROB·4", "4-Lane Prob + Scene Seq", ModuleCategory.SEQ,    180, 2, 4, 8, 48),
+    VCF_OTA2(110,   "OTA·2",  "Dual 12/24dB OTA Filter", ModuleCategory.FILTER, 146, 5, 6, 2, 9),
+    MOD_CP3(111,    "CP3·3",  "Overdriving 3-Ch Mixer",  ModuleCategory.MOD,    126, 7, 4, 2, 7),
+    OSC_RING2(112,  "RING·2", "Dual Ring-Mod VCO",       ModuleCategory.OSC,    152, 0, 6, 4, 10);
 
     fun accentColor(): Int = when (this) {
-        OUT_MASTER, SW_MULT, JOY_AXIS, PLAY_DSK4 -> Cart.GOLD
-        REC_WAV, MIC_ENV, VCF_SK20, PLAY_ESP1 -> Cart.ERROR
+        OUT_MASTER, SW_MULT, JOY_AXIS, PLAY_DSK4, CV_MRPH4 -> Cart.GOLD
+        REC_WAV, MIC_ENV, VCF_SK20, PLAY_ESP1, MOD_CP3 -> Cart.ERROR
         A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3, CV_SH2, CV_ALU8, CV_TOOL6, CV_VOIC4 -> Cart.BONE
         else -> Cart.lane(accentLane)
     }
 
     /** Optional "Studio Wide Mode" width for curated complex/visual modules (`0` = compact-only). */
     fun wideWidthPx(): Int = when (this) {
-        SEQ_DUAL8 -> 336
+        SEQ_DUAL8 -> 352
         SEQ_GRID8 -> 348
         FX_RAIN8  -> 264
         JOY_AXIS  -> 236
@@ -167,6 +173,8 @@ enum class ModuleKind(
         SEQ_STAG8 -> 312
         SEQ_DICE1 -> 296
         FX_LOOP4  -> 312
+        CV_MRPH4  -> 296
+        SEQ_PROB4 -> 312
         else -> 0
     }
 
@@ -653,7 +661,8 @@ data class PatchDocument(
             0.0f, 0.25f, 0.50f, 0.35f, 0.65f, 0.50f, 0.80f, 0.40f,
             0.85f, 0.30f, 0.60f, 0.25f, 0.90f, 0.40f, 0.70f, 0.50f,
             1.0f, 2.0f, 1.0f, 0.0f, 1.0f, 2.0f, 1.0f, 2.0f,
-            1.0f, 1.0f, 0.22f, 0.0f, 0.0f, 0.0f, // 29..34: FIRST, RANGE A (2V), GATE W, SKIP OFF, MAN STEP, MAN RST
+            1.0f, 1.0f, 0.22f, 0.0f, 0.0f, 0.0f, // 29..34: FIRST A, RANGE A (2V), GATE W, SKIP OFF, MAN STEP A, MAN RST A
+            0.0f, 1.0f, 1.0f, 8.0f, 0.0f, 2.0f, 0.08f, 0.45f, 0.0f, 0.0f, // 35..44: INDEP, RUN B, FIRST B, LAST B, DIR B, RANGE B (5V), GLD B, BPM B, STEP B, RST B
         )
         ModuleKind.SEQ_GRID8   -> mutableListOf(
             0x1111.toFloat(), 0x1010.toFloat(), 0xAAAA.toFloat(), 0x4484.toFloat(),
@@ -733,6 +742,27 @@ data class PatchDocument(
             0.22f, 0.42f, 0.58f, 0.78f, // 20..23 Pan 1..4
             0.0f, // 24 Pause
         )
+        // Wave 11 (v1.2.0)
+        ModuleKind.CV_MRPH4    -> mutableListOf(
+            0.50f, 0.50f, 0.20f, 0.0f, 0.0f, 0.0f, // 0..5 X, Y, Slew, Range, EditCorner, Rand
+            0.15f, 0.85f, 0.25f, 0.60f, // 6..9 NW
+            0.85f, 0.75f, 0.90f, 0.30f, // 10..13 NE
+            0.25f, 0.20f, 0.80f, 0.90f, // 14..17 SW
+            0.92f, 0.35f, 0.15f, 0.78f, // 18..21 SE
+        )
+        ModuleKind.SEQ_PROB4   -> mutableListOf(
+            0.44f, 1.0f, 0.0f, 3.0f, 0.0f, 8.0f, // 0..5 BPM, Run, Scene, Scale, EditLane, Len
+            0.15f, 0.23f, 0.31f, 0.39f, // 6..9 Ratch 1..4
+            0.00f, 0.10f, 0.20f, 0.30f, // 10..13 Glide 1..4
+            0.0f, 0.0f, // 14..15 MuteMask, Reroll
+            0.95f, 0.25f, 0.70f, 0.15f, 0.90f, 0.35f, 0.65f, 0.45f, // 16..23 Lane 1
+            0.20f, 0.85f, 0.40f, 0.75f, 0.15f, 0.90f, 0.50f, 0.80f, // 24..31 Lane 2
+            0.80f, 0.50f, 0.30f, 0.90f, 0.60f, 0.25f, 0.85f, 0.40f, // 32..39 Lane 3
+            0.60f, 0.00f, 0.85f, 0.55f, 0.00f, 0.75f, 0.35f, 0.95f, // 40..47 Lane 4
+        )
+        ModuleKind.VCF_OTA2    -> mutableListOf(0.58f, 0.38f, 0.05f, 0.0f, 0.0f, 0.60f, 0.50f, 0.30f, 0.25f)
+        ModuleKind.MOD_CP3     -> mutableListOf(0.78f, 0.78f, 0.65f, 0.55f, 0.15f, 0.55f, 0.0f)
+        ModuleKind.OSC_RING2   -> mutableListOf(0.50f, 1.0f, 0.45f, 0.50f, 3.0f, 1.0f, 1.0f, 0.18f, 0.50f, 0.0f)
     }
 
     companion object {

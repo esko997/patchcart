@@ -468,6 +468,16 @@ object ParamFormat {
                 32 -> if (v >= 0.5f) "SKIP OFF" else "PLAY OFF"
                 33 -> "STEP +1"
                 34 -> "RESET"
+                35 -> if (v >= 0.5f) "ROW B: INDEP" else "ROW B: LINKED"
+                36 -> if (v >= 0.5f) "B:RUN" else "B:STOP"
+                37 -> "B:FIRST ${v.roundToInt().coerceIn(1, 8)}"
+                38 -> "B:LAST ${v.roundToInt().coerceIn(1, 8)}"
+                39 -> "B:DIR ${arrayOf("FWD", "REV", "PEND", "RND", "CV ADDR")[v.roundToInt().coerceIn(0, 4)]}"
+                40 -> "B:RNG ${arrayOf("1V", "2V", "5V", "QNT 2V")[v.roundToInt().coerceIn(0, 3)]}"
+                41 -> "B:GLD $pct"
+                42 -> "B:${(40f + v * 200f).roundToInt()} BPM"
+                43 -> "B:STEP +1"
+                44 -> "B:RESET"
                 else -> pct
             }
             ModuleKind.SEQ_GRID8 -> when (paramIdx) {
@@ -884,6 +894,73 @@ object ParamFormat {
                 24 -> if (v >= 0.5f) "PAUSED" else "RUN"
                 else -> pct
             }
+            // Wave 11 (v1.2.0-dev)
+            ModuleKind.CV_MRPH4 -> when (paramIdx) {
+                0 -> "X $pct"
+                1 -> "Y $pct"
+                2 -> "SLEW ${msStr(2.0 + v * v * 350.0)}"
+                3 -> arrayOf("0..5V", "±5V", "0..10V")[v.roundToInt().coerceIn(0, 2)]
+                4 -> arrayOf("NW", "NE", "SW", "SE")[v.roundToInt().coerceIn(0, 3)]
+                5 -> "RAND"
+                in 6..21 -> {
+                    val cNames = arrayOf("NW", "NE", "SW", "SE")
+                    val ci = (paramIdx - 6) / 4
+                    val ch = ((paramIdx - 6) % 4) + 1
+                    "${cNames[ci]} C$ch $pct"
+                }
+                else -> pct
+            }
+            ModuleKind.SEQ_PROB4 -> when (paramIdx) {
+                0 -> "${(50f + v * 180f).roundToInt()} BPM"
+                1 -> if (v >= 0.5f) "RUN" else "STOP"
+                2 -> "SCENE S${v.roundToInt().coerceIn(0, 3) + 1}"
+                3 -> WAVE6_SCALES[v.roundToInt().coerceIn(0, 15)]
+                4 -> "LANE ${v.roundToInt().coerceIn(0, 3) + 1}"
+                5 -> "LEN ${v.roundToInt().coerceIn(1, 8)}"
+                in 6..9 -> "R${paramIdx - 5} $pct"
+                in 10..13 -> "G${paramIdx - 9} $pct"
+                14 -> "MUTES"
+                15 -> "REROLL"
+                in 16..47 -> {
+                    val l = (paramIdx - 16) / 8 + 1
+                    val s = (paramIdx - 16) % 8 + 1
+                    "L${l}·S$s $pct"
+                }
+                else -> pct
+            }
+            ModuleKind.VCF_OTA2 -> when (paramIdx) {
+                0 -> "CUT ${hzStr(26.0 * 2.0.pow(v * 9.3))}"
+                1 -> "RES $pct"
+                2 -> if (v < 0.015f) "HPF OFF" else "HPF ${hzStr(18.0 * 2.0.pow(v * 7.5))}"
+                3 -> if (v >= 0.5f) "12 dB" else "24 dB"
+                4 -> arrayOf("STEREO", "DUAL SPRD", "SERIES")[v.roundToInt().coerceIn(0, 2)]
+                5 -> "CV $pct"
+                6 -> "KEY $pct"
+                7 -> "DRV $pct"
+                8 -> "SPRD $pct"
+                else -> pct
+            }
+            ModuleKind.MOD_CP3 -> when (paramIdx) {
+                in 0..2 -> "CH${paramIdx + 1} $pct"
+                3 -> "DRV $pct"
+                4 -> "FEED $pct"
+                5 -> "TONE $pct"
+                6 -> arrayOf("ASYM CP3", "TUBE", "HARD")[v.roundToInt().coerceIn(0, 2)]
+                else -> pct
+            }
+            ModuleKind.OSC_RING2 -> when (paramIdx) {
+                0 -> "${noteName(((v - 0.5f) * 48f).roundToInt())} ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> arrayOf("TRI", "SAW", "PW", "NOIS")[v.roundToInt().coerceIn(0, 3)]
+                2 -> "PW ${(8 + (v * 84f).roundToInt())}%"
+                3 -> "T2 ${signedInt(((v - 0.5f) * 24f).roundToInt())}ST"
+                4 -> arrayOf("SAW", "SQR", "NARW", "RING")[v.roundToInt().coerceIn(0, 3)]
+                5 -> "OCT ${arrayOf("-1", "0", "+1", "+2")[v.roundToInt().coerceIn(0, 3)]}"
+                6 -> if (v >= 0.5f) "XOR RING" else "4Q RING"
+                7 -> "XMOD $pct"
+                8 -> "BAL $pct"
+                9 -> if (v >= 0.5f) "SYNC ON" else "SYNC OFF"
+                else -> pct
+            }
             else -> pct
         }
     }
@@ -1054,7 +1131,7 @@ object ParamFormat {
         ModuleKind.DRM_BONG    -> if (isOut) arrayOf("MIX", "LO OUT", "HI OUT").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("LO TRIG", "HI TRIG", "LO V/O", "HI V/O").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.SEQ_DUAL8   -> if (isOut) arrayOf("CV A", "CV B", "TRIG 1", "TRIG 2", "TRIG 1+2", "EOS").getOrElse(portIdx) { "O$portIdx" }
-                                  else arrayOf("CLK IN", "RST", "REV", "GLD CV", "ADDR CV", "FIRST CV", "LAST CV").getOrElse(portIdx) { "I$portIdx" }
+                                  else arrayOf("CLK IN", "RST", "REV", "GLD CV", "ADDR CV", "FIRST CV", "LAST CV", "CLK B", "RST B").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.SEQ_GRID8   -> if (isOut) "TRG ${portIdx + 1}"
                                   else arrayOf("CLK IN", "RST", "ROT").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.SEQ_CART4   -> if (isOut) arrayOf("V/OCT", "GATE", "XY CV").getOrElse(portIdx) { "O$portIdx" }
@@ -1140,6 +1217,17 @@ object ParamFormat {
                                   else arrayOf("IN", "BPF CV", "THR CV").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.FX_LOOP4    -> if (isOut) arrayOf("MIX L", "MIX R", "TRK 1", "TRK 2", "TRK 3", "TRK 4").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("IN L", "IN R", "CLK", "REC TRG", "SPD CV", "DUB CV").getOrElse(portIdx) { "I$portIdx" }
+        // Wave 11 (v1.2.0-dev)
+        ModuleKind.CV_MRPH4    -> if (isOut) arrayOf("CV 1", "CV 2", "CV 3", "CV 4").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("X CV", "Y CV", "RND TRG", "SLEW CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SEQ_PROB4   -> if (isOut) arrayOf("G1", "G2", "G3", "G4", "CV 1", "CV 2", "CV 3", "CV 4").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK", "RST", "SCN CV", "PRB CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VCF_OTA2    -> if (isOut) arrayOf("OUT L", "OUT R").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN L", "IN R", "CUT CV", "RES CV", "HPF CV", "V/OCT").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MOD_CP3     -> if (isOut) arrayOf("+OUT", "-OUT").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN 1", "IN 2", "IN 3", "DRV CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.OSC_RING2   -> if (isOut) arrayOf("MIX", "RING", "VCO 1", "VCO 2").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/O 1", "V/O 2", "FM", "PW CV", "RNG CV", "SYNC").getOrElse(portIdx) { "I$portIdx" }
         }
     }
 
@@ -1565,20 +1653,30 @@ object ParamFormat {
             else -> "Vactrol Tail" to "organic LPG ring & brightness tail"
         }
         ModuleKind.SEQ_DUAL8 -> when (paramIdx) {
-            0 -> "Internal Tempo" to "clock speed when CLK IN is unpatched"
-            1 -> "Start / Stop" to "starts or pauses internal step clock"
-            2 -> "Last Step" to "end step of active loop bracket (1..8)"
-            3 -> "Playhead Mode" to "FWD, REV, PENDULUM, RANDOM, or direct CV ADDRESS"
-            4 -> "Portamento Glide" to "smooths transitions on CV A & CV B"
+            0 -> "Row A Tempo" to "internal Row A clock BPM when CLK IN is unpatched"
+            1 -> "Start / Stop A" to "starts or pauses Row A step clock"
+            2 -> "Last Step A" to "end step of Row A active loop bracket (1..8)"
+            3 -> "Direction A" to "Row A playhead: FWD, REV, PENDULUM, RANDOM, or CV ADDR"
+            4 -> "Row A Glide" to "portamento slew on CV A (and CV B when LINKED)"
             in 5..12 -> "Row A Step ${paramIdx - 4}" to "Row A voltage knob (1V / 2V / 4V / QNT 2V range)"
-            in 13..20 -> "Row B Step ${paramIdx - 12}" to "Row B 0..5V mod/accent CV knob"
+            in 13..20 -> "Row B Step ${paramIdx - 12}" to "Row B voltage knob (1V / 2V / 5V / QNT 2V range)"
             in 21..28 -> "3-Way Trigger Switch" to "up = TRIG 1, center = OFF/SKIP, down = TRIG 2"
-            29 -> "First Step" to "start step of active loop bracket (1..8)"
-            30 -> "Row A Voltage Range" to "1V, 2V, 4V, or quantized 2V chromatic snap"
+            29 -> "First Step A" to "start step of Row A active loop bracket (1..8)"
+            30 -> "Row A Range" to "1V, 2V, 4V, or quantized 2V chromatic snap"
             31 -> "Gate Width" to "trigger pulse length from 8 ms up to legato gate"
             32 -> "Skip Off Steps" to "when ON, steps switched to center OFF are skipped"
-            33 -> "Manual Step" to "advances playhead one step forward immediately"
-            else -> "Manual Reset" to "resets playhead back to FIRST step immediately"
+            33 -> "Manual Step A" to "advances Row A playhead one step forward immediately"
+            34 -> "Manual Reset A" to "resets Row A playhead back to FIRST A immediately"
+            35 -> "Row B Mode" to "LINKED (follows Row A) or INDEP (independent Row B playhead)"
+            36 -> "Start / Stop B" to "starts or pauses independent Row B clock"
+            37 -> "First Step B" to "start step of Row B independent loop bracket (1..8)"
+            38 -> "Last Step B" to "end step of Row B independent loop bracket (1..8)"
+            39 -> "Direction B" to "Row B independent playhead: FWD, REV, PEND, RND, or CV ADDR"
+            40 -> "Row B Range" to "Row B CV scale: 1V, 2V, 5V, or quantized 2V chromatic snap"
+            41 -> "Row B Glide" to "independent portamento slew on Row B CV"
+            42 -> "Row B Tempo" to "independent Row B BPM when CLK B is unpatched"
+            43 -> "Manual Step B" to "advances Row B playhead one step forward immediately"
+            else -> "Manual Reset B" to "resets Row B playhead back to FIRST B immediately"
         }
         ModuleKind.SEQ_GRID8 -> when (paramIdx) {
             in 0..7 -> "Channel ${paramIdx + 1} Steps" to "16-step trigger pattern bitmask"
@@ -1934,6 +2032,61 @@ object ParamFormat {
             in 16..19 -> "Track ${paramIdx - 15} Rev" to "flips tape direction between forward & reverse"
             in 20..23 -> "Track ${paramIdx - 19} Pan" to "stereo pan position of track ${paramIdx - 19}"
             else -> "Tape Pause" to "pauses/resumes all 4 micro-cassette tape heads"
+        }
+        // Wave 11 (v1.2.0-dev)
+        ModuleKind.CV_MRPH4 -> when (paramIdx) {
+            0 -> "Morph X" to "horizontal blend across West (NW/SW) ↔ East (NE/SE) corners"
+            1 -> "Morph Y" to "vertical blend across North (NW/NE) ↔ South (SW/SE) corners"
+            2 -> "Morph Slew" to "silky portamento smoothing across all 4 CV outputs"
+            3 -> "Voltage Range" to "output span: 0..+5V, ±5V bipolar, or 0..+10V"
+            4 -> "Edit Corner" to "selects NW, NE, SW, or SE corner snapshot for editing"
+            5 -> "Randomize Corner" to "rolls 4 fresh CV values for the active corner snapshot"
+            in 6..21 -> "Corner CV ${((paramIdx - 6) % 4) + 1}" to "stored CV value for output ${((paramIdx - 6) % 4) + 1} in active corner"
+            else -> "Morph" to ""
+        }
+        ModuleKind.SEQ_PROB4 -> when (paramIdx) {
+            0 -> "Internal Tempo" to "16th-note clock BPM when CLK is unpatched"
+            1 -> "Run / Stop" to "starts or pauses internal 4-lane clock"
+            2 -> "Performance Scene" to "S1 Normal, S2 Sparse, S3 Rotated+5th, S4 Dense+Ratchet"
+            3 -> "Scale Quantizer" to "snaps generated CV 1–4 pitches to 16 musical scales"
+            4 -> "Edit Lane" to "selects Lane 1–4 for compact probability bar editing"
+            5 -> "Loop Length" to "active step length across all 4 lanes (1..8 steps)"
+            in 6..9 -> "Lane ${paramIdx - 5} Ratchet" to "probability of 2×/4× burst ratchets on active hits"
+            in 10..13 -> "Lane ${paramIdx - 9} Glide" to "portamento slew time on CV output ${paramIdx - 9}"
+            14 -> "Lane Mutes" to "live performance mute toggles for Lanes 1–4"
+            15 -> "Reroll Matrix" to "generates a fresh 4×8 probability & melody matrix"
+            in 16..47 -> "Step Probability" to "bar height sets BOTH trigger probability and quantized CV pitch"
+            else -> "Prob" to ""
+        }
+        ModuleKind.VCF_OTA2 -> when (paramIdx) {
+            0 -> "Cutoff" to "dual OTA low-pass corner frequency (26 Hz–16 kHz)"
+            1 -> "Resonance" to "bass-compensated OTA resonance up to warm self-oscillation"
+            2 -> "Linked HPF" to "smooth 6 dB/oct pre-filter high-pass rumble & sculpt stage"
+            3 -> "Filter Slope" to "switches between 24 dB/oct 4-pole and 12 dB/oct 2-pole"
+            4 -> "Routing Mode" to "STEREO linked, DUAL SPREAD stereo offset, or SERIES 36 dB"
+            5 -> "CV Depth" to "modulation amount from CUT CV input"
+            6 -> "Key Tracking" to "1V/oct keyboard tracking depth from V/OCT jack"
+            7 -> "Input Drive" to "warm saturating OTA input overdrive"
+            else -> "Stereo Spread" to "left/right cutoff detune in DUAL SPREAD mode"
+        }
+        ModuleKind.MOD_CP3 -> when (paramIdx) {
+            in 0..2 -> "Channel ${paramIdx + 1} Gain" to "hot discrete input gain for Channel ${paramIdx + 1}"
+            3 -> "Overdrive" to "pushes transistor summing bus into asymmetric saturation"
+            4 -> "Inv Feedback" to "internal phase-inverted feedback warmth & punch"
+            5 -> "Warmth Tone" to "tames harsh clipping highs for velvety bass & drums"
+            else -> "Clip Circuit" to "ASYM CP3 discrete, warm TUBE soft-clip, or HARD clip"
+        }
+        ModuleKind.OSC_RING2 -> when (paramIdx) {
+            0 -> "VCO 1 Pitch" to "master 1V/oct frequency (tracks both VCOs unless V/O 2 patched)"
+            1 -> "VCO 1 Wave" to "Triangle, Saw, Variable Pulse, or White Noise"
+            2 -> "VCO 1 Pulse Width" to "duty cycle of VCO 1 pulse wave (CV-able via PW CV)"
+            3 -> "VCO 2 Detune" to "±12 semitone fine/interval pitch offset for VCO 2"
+            4 -> "VCO 2 Wave" to "Saw, Square, Narrow Pulse, or Screaming Ring-Mod"
+            5 -> "VCO 2 Octave" to "octave switch for VCO 2 (-1, 0, +1, +2 oct)"
+            6 -> "Ring Circuit" to "Analog 4-Quadrant multiply or Screaming Digital XOR"
+            7 -> "Cross-FM Depth" to "routes VCO 2 into VCO 1 exponential FM for gritty growl"
+            8 -> "Mix Balance" to "crossfades VCO 1 ↔ VCO 2 / Ring into saturated MIX out"
+            else -> "Hard Sync" to "locks VCO 2 phase to VCO 1 wrap for searing lead sweeps"
         }
         else -> kind.title to kind.fullName
     }

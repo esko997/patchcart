@@ -161,8 +161,8 @@ class CoreTests {
 
     @Test
     fun all100ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
-        // 1. All 108 modules exist and contain zero third-party brand/artist trademarks
-        assertEquals(108, ModuleKind.entries.size)
+        // 1. All 113 modules exist and contain zero third-party brand/artist trademarks
+        assertEquals(113, ModuleKind.entries.size)
         val banned = listOf(
             "DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD",
             "A-151", "A-155", "A-156", "A-170", "ROLAND", "KORG", "SIMMONS",
@@ -497,8 +497,8 @@ class CoreTests {
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
 
-        // All 108 ModuleKinds exist & VOX (8 incl. RESO·3, CENT·3) / DRUM (7 incl. BRK·8) categories are populated
-        assertEquals(108, ModuleKind.entries.size)
+        // All 113 ModuleKinds exist & VOX (8 incl. RESO·3, CENT·3) / DRUM (7 incl. BRK·8) categories are populated
+        assertEquals(113, ModuleKind.entries.size)
         assertEquals(8, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
         assertEquals(7, ModuleKind.entries.count { it.category == ModuleCategory.DRUM })
 
@@ -1666,8 +1666,10 @@ class CoreTests {
             ModuleKind.SEQ_STAG8,
             ModuleKind.SEQ_DICE1,
             ModuleKind.FX_LOOP4,
+            ModuleKind.CV_MRPH4,
+            ModuleKind.SEQ_PROB4,
         )
-        assertEquals(12, ModuleKind.entries.count { it.supportsWideMode() })
+        assertEquals(14, ModuleKind.entries.count { it.supportsWideMode() })
 
         // 1. Pixel-exact 0 horizontal bleed audit across ALL 8 Studio Wide Mode modules!
         val surf = CaptureSurface()
@@ -1762,15 +1764,20 @@ class CoreTests {
             session.menuCategory = ci
             session.modulesInMenuCategory()
         }
-        assertEquals(104, hiddenAll.size)
+        assertEquals(109, hiddenAll.size)
         assertTrue(ModuleKind.SLOP_2 !in hiddenAll)
         assertTrue(ModuleKind.POL_SCALE !in hiddenAll)
         assertTrue(ModuleKind.VCA_MIX !in hiddenAll)
         assertTrue(ModuleKind.CV_CHRD3 !in hiddenAll)
         assertTrue(ModuleKind.SEQ_STAG8 in hiddenAll)
         assertTrue(ModuleKind.FX_LOOP4 in hiddenAll)
+        assertTrue(ModuleKind.CV_MRPH4 in hiddenAll)
+        assertTrue(ModuleKind.SEQ_PROB4 in hiddenAll)
+        assertTrue(ModuleKind.VCF_OTA2 in hiddenAll)
+        assertTrue(ModuleKind.MOD_CP3 in hiddenAll)
+        assertTrue(ModuleKind.OSC_RING2 in hiddenAll)
 
-        // Toggle via CONF item 8 -> SHOW (ALL 108) and persist!
+        // Toggle via CONF item 8 -> SHOW (ALL 113) and persist!
         session.openMenu(MenuKind.INFO, 15L)
         session.executeMenuItem(8, 16L)
         assertTrue(session.showLegacyModules)
@@ -1780,7 +1787,7 @@ class CoreTests {
             session.menuCategory = ci
             session.modulesInMenuCategory()
         }
-        assertEquals(108, shownAll.size)
+        assertEquals(113, shownAll.size)
         assertTrue(ModuleKind.VCA_MIX in shownAll)
         // Reset back to hidden default
         session.toggleShowLegacyModules(20L)
@@ -1856,53 +1863,57 @@ class CoreTests {
         val px = Px(surf)
         px.begin(1280, 720, zoomOutSteps = 0, full = true, nowMs = 10L)
 
-        // 1. Audit EVERY SINGLE ONE of the 108 modules in Blueprint 2.CONTROLS & 3.JACKS!
+        // 1. Audit EVERY SINGLE ONE of the 113 Compact Blueprints AND all 14 Studio Wide Blueprints!
         for (kind in ModuleKind.entries) {
-            val faceMinX = 20
-            val faceMaxX = 20 + kind.widthPx
-            val faceMinY = 20
-            val faceMaxY = 20 + RackPainter.ROW_HEIGHT_3U
+            val modes = if (kind.supportsWideMode()) listOf(false, true) else listOf(false)
+            for (wide in modes) {
+                val tag = if (wide) "${kind.title}[WIDE]" else kind.title
+                val faceMinX = 20
+                val faceMaxX = 20 + if (wide) kind.wideWidthPx() else kind.widthPx
+                val faceMinY = 20
+                val faceMaxY = 20 + RackPainter.ROW_HEIGHT_3U
 
-            // 2.CONTROLS audit
-            val ctrl = painter.auditGuideCalloutsForTest(px, kind, tab = 1)
-            val seenCtrlPins = HashSet<Long>()
-            for ((idx, c) in ctrl.withIndex()) {
-                assertTrue(
-                    "${kind.title} CONTROLS #${idx + 1} (${c.title}) pin (${c.pinX},${c.pinY}) out of faceplate [$faceMinX..$faceMaxX, $faceMinY..$faceMaxY]",
-                    c.pinX in faceMinX..faceMaxX && c.pinY in faceMinY..faceMaxY,
-                )
-                assertTrue(
-                    "${kind.title} CONTROLS #${idx + 1} fell back to generic title '${c.title}'",
-                    c.title != "Param" && c.title != "${kind.title} Mode" && c.title != kind.title,
-                )
-                assertTrue(
-                    "${kind.title} CONTROLS #${idx + 1} (${c.title}) has blank description",
-                    c.desc.isNotBlank(),
-                )
-                val key = (c.pinX.toLong() shl 16) or c.pinY.toLong()
-                assertTrue(
-                    "${kind.title} CONTROLS #${idx + 1} (${c.title}) collides on exact pin (${c.pinX},${c.pinY})",
-                    seenCtrlPins.add(key),
-                )
-            }
-            if (kind != ModuleKind.SHFT_4 && kind != ModuleKind.BOOL_4) {
-                assertTrue("${kind.title} must have at least 1 Blueprint control callout", ctrl.isNotEmpty())
-            }
+                // 2.CONTROLS audit
+                val ctrl = painter.auditGuideCalloutsForTest(px, kind, tab = 1, wide = wide)
+                val seenCtrlPins = HashSet<Long>()
+                for ((idx, c) in ctrl.withIndex()) {
+                    assertTrue(
+                        "$tag CONTROLS #${idx + 1} (${c.title}) pin (${c.pinX},${c.pinY}) out of faceplate [$faceMinX..$faceMaxX, $faceMinY..$faceMaxY]",
+                        c.pinX in faceMinX..faceMaxX && c.pinY in faceMinY..faceMaxY,
+                    )
+                    assertTrue(
+                        "$tag CONTROLS #${idx + 1} fell back to generic title '${c.title}'",
+                        c.title != "Param" && c.title != "${kind.title} Mode" && c.title != kind.title,
+                    )
+                    assertTrue(
+                        "$tag CONTROLS #${idx + 1} (${c.title}) has blank description",
+                        c.desc.isNotBlank(),
+                    )
+                    val key = (c.pinX.toLong() shl 16) or c.pinY.toLong()
+                    assertTrue(
+                        "$tag CONTROLS #${idx + 1} (${c.title}) collides on exact pin (${c.pinX},${c.pinY})",
+                        seenCtrlPins.add(key),
+                    )
+                }
+                if (kind != ModuleKind.SHFT_4 && kind != ModuleKind.BOOL_4) {
+                    assertTrue("$tag must have at least 1 Blueprint control callout", ctrl.isNotEmpty())
+                }
 
-            // 3.JACKS audit
-            val jacks = painter.auditGuideCalloutsForTest(px, kind, tab = 2)
-            assertTrue("${kind.title} must have at least 1 Blueprint jack callout", jacks.isNotEmpty())
-            val seenJackPins = HashSet<Long>()
-            for ((idx, j) in jacks.withIndex()) {
-                assertTrue(
-                    "${kind.title} JACKS #${idx + 1} (${j.title}) pin (${j.pinX},${j.pinY}) out of faceplate [$faceMinX..$faceMaxX, $faceMinY..$faceMaxY]",
-                    j.pinX in faceMinX..faceMaxX && j.pinY in faceMinY..faceMaxY,
-                )
-                val key = (j.pinX.toLong() shl 16) or j.pinY.toLong()
-                assertTrue(
-                    "${kind.title} JACKS #${idx + 1} (${j.title}) collides on exact pin (${j.pinX},${j.pinY})",
-                    seenJackPins.add(key),
-                )
+                // 3.JACKS audit
+                val jacks = painter.auditGuideCalloutsForTest(px, kind, tab = 2, wide = wide)
+                assertTrue("$tag must have at least 1 Blueprint jack callout", jacks.isNotEmpty())
+                val seenJackPins = HashSet<Long>()
+                for ((idx, j) in jacks.withIndex()) {
+                    assertTrue(
+                        "$tag JACKS #${idx + 1} (${j.title}) pin (${j.pinX},${j.pinY}) out of faceplate [$faceMinX..$faceMaxX, $faceMinY..$faceMaxY]",
+                        j.pinX in faceMinX..faceMaxX && j.pinY in faceMinY..faceMaxY,
+                    )
+                    val key = (j.pinX.toLong() shl 16) or j.pinY.toLong()
+                    assertTrue(
+                        "$tag JACKS #${idx + 1} (${j.title}) collides on exact pin (${j.pinX},${j.pinY})",
+                        seenJackPins.add(key),
+                    )
+                }
             }
         }
 
@@ -1928,40 +1939,87 @@ class CoreTests {
         assertEquals(TargetId.KIND_DIAL, turgCtrl[4].targetKind)
         assertEquals(4, turgCtrl[4].subIdx)
 
-        // 3. LANE·8 (consolidated SEQ_DUAL8) Studio Wide Mode rotary knobs (A1..A8, B1..B8) + A-154 buttons work cleanly!
+        // 3. LANE·8 (consolidated SEQ_DUAL8) Studio Wide Mode (352 px):
+        //    16 rotary knobs (A1..A8, B1..B8) + Row A & independent Row B strips + Studio Wide Blueprint toggle!
         val laneDoc = PatchDocument(name = "LANE8_TEST").apply {
             cases += RackCase(0, "L8", mutableListOf(RackRow()))
         }
         val lane = laneDoc.addModuleToRow(ModuleKind.SEQ_DUAL8, 0, 0)
+        val mrph = laneDoc.addModuleToRow(ModuleKind.CV_MRPH4, 0, 0)
+        val prob = laneDoc.addModuleToRow(ModuleKind.SEQ_PROB4, 0, 0)
         assertEquals("LANE·8", lane.kind.title)
         val laneSess = RackSession(NullDspBridge, MemoryPatchStorage, laneDoc)
         laneSess.toggleWideModule(lane.id, 10L)
+        laneSess.toggleWideModule(mrph.id, 11L)
+        laneSess.toggleWideModule(prob.id, 12L)
         assertTrue(lane.isWideActive())
-        assertEquals(336, lane.baseWidthPx())
+        assertEquals(352, lane.baseWidthPx())
+
+        // Opening Blueprint from a Wide module defaults to Wide Blueprint; X (cycleCables) toggles back to Compact!
+        laneSess.openModuleGuide(ModuleKind.SEQ_DUAL8, 15L, wide = lane.isWideActive())
+        assertTrue("Wide module opens Wide Blueprint", laneSess.guideWide)
+        laneSess.cycleCables(16L)
+        assertTrue("Gamepad X toggles Blueprint back to Compact", !laneSess.guideWide)
+        laneSess.cycleCables(17L)
+        assertTrue("Gamepad X toggles Blueprint back to Wide", laneSess.guideWide)
+        laneSess.onButtonB(18L)
+
         val lanePainter = RackPainter(laneSess)
         px.end()
-        px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+        px.begin(1920, 1080, zoomOutSteps = 2, full = true, nowMs = 20L)
         lanePainter.draw(px, displayIndex = 0, nowMs = 20L)
-        // All 16 physical rotary knobs (A1..A8 = params 5..12, B1..B8 = params 13..20) + 8× 3-way toggles (sub 10..17) exist in HitMap!
+        // All 16 physical rotary knobs (A1..A8 = params 5..12, B1..B8 = params 13..20) + Row A & B buttons exist in HitMap!
         for (p in 5..20) {
             val tid = TargetId.pack(TargetId.KIND_DIAL, lane.id, p)
             assertTrue("LANE·8 Wide rotary dial param $p must exist", laneSess.viewports[0].hits.cxOf(tid) > 0)
         }
-        for (sub in listOf(0, 1, 2, 3, 4, 5, 6, 7, 10, 17)) {
+        for (sub in listOf(0, 1, 2, 3, 4, 5, 6, 7, 10, 17, 20, 21, 22, 23, 24, 25, 26, 27)) {
             val tid = TargetId.pack(TargetId.KIND_BTN, lane.id, sub)
             assertTrue("LANE·8 Wide button sub=$sub must exist", laneSess.viewports[0].hits.cxOf(tid) > 0)
         }
-        // Tap FIRST (sub=3 -> 2), RANGE A (sub=4 -> 2=4V), SKIP (sub=5 -> 1)
-        for (sub in listOf(3, 4, 5)) {
+        // Tap Row A FIRST (sub=3 -> 2), RANGE A (sub=4 -> 2=4V), SKIP (sub=5 -> 1) + Row B INDEP (sub=20 -> 1), FIRST B (sub=24 -> 2), DIR B (sub=26 -> 1)
+        for (sub in listOf(3, 4, 5, 20, 24, 26)) {
             val tid = TargetId.pack(TargetId.KIND_BTN, lane.id, sub)
             val tx = laneSess.viewports[0].hits.cxOf(tid)
             val ty = laneSess.viewports[0].hits.cyOf(tid)
             laneSess.onTouchDown(0, tx, ty, tx.toFloat(), ty.toFloat(), 30L, isTouch = false)
             laneSess.onTouchUp(0, tx, ty, 31L)
         }
-        assertEquals(2f, laneSess.doc.param(lane.id, 29), 0.01f) // FIRST = 2
+        assertEquals(2f, laneSess.doc.param(lane.id, 29), 0.01f) // FIRST A = 2
         assertEquals(2f, laneSess.doc.param(lane.id, 30), 0.01f) // RANGE A = 4V
         assertEquals(1f, laneSess.doc.param(lane.id, 32), 0.01f) // SKIP OFF = ON
+        assertEquals(1f, laneSess.doc.param(lane.id, 35), 0.01f) // ROW B INDEP = ON
+        assertEquals(2f, laneSess.doc.param(lane.id, 37), 0.01f) // FIRST B = 2
+        assertEquals(1f, laneSess.doc.param(lane.id, 39), 0.01f) // DIR B = REV
+
+        // MRPH·4 Wide corner pill SE (sub=13) + 2D Morph Pad touch (KIND_KEY sub=98)
+        val mrphSeTid = TargetId.pack(TargetId.KIND_BTN, mrph.id, 13)
+        val msx = laneSess.viewports[0].hits.cxOf(mrphSeTid)
+        val msy = laneSess.viewports[0].hits.cyOf(mrphSeTid)
+        assertTrue("MRPH·4 Wide SE pill must exist", msx > 0)
+        laneSess.onTouchDown(0, msx, msy, msx.toFloat(), msy.toFloat(), 34L, isTouch = false)
+        laneSess.onTouchUp(0, msx, msy, 35L)
+        assertEquals(3f, laneSess.doc.param(mrph.id, 4), 0.01f) // SE corner selected
+
+        val mrphPadTid = TargetId.pack(TargetId.KIND_KEY, mrph.id, 98)
+        val mpx = laneSess.viewports[0].hits.cxOf(mrphPadTid)
+        val mpy = laneSess.viewports[0].hits.cyOf(mrphPadTid)
+        assertTrue("MRPH·4 Wide 2D pad must exist", mpx > 0)
+        laneSess.onTouchDown(0, mpx + 40, mpy + 40, (mpx + 40).toFloat(), (mpy + 40).toFloat(), 36L, isTouch = false)
+        laneSess.onTouchUp(0, mpx + 40, mpy + 40, 37L)
+        assertTrue("MRPH·4 X moved right of center", laneSess.doc.param(mrph.id, 0) > 0.7f)
+        assertTrue("MRPH·4 Y moved south of center", laneSess.doc.param(mrph.id, 1) > 0.7f)
+
+        // PROB·4 Wide direct scene S3 (sub=12) + Lane 2 mute (sub=21)
+        for ((sub, expectedParam, expectedVal) in listOf(Triple(12, 2, 2f), Triple(21, 14, 2f))) {
+            val tid = TargetId.pack(TargetId.KIND_BTN, prob.id, sub)
+            val pxb = laneSess.viewports[0].hits.cxOf(tid)
+            val pyb = laneSess.viewports[0].hits.cyOf(tid)
+            assertTrue("PROB·4 Wide button sub=$sub must exist", pxb > 0)
+            laneSess.onTouchDown(0, pxb, pyb, pxb.toFloat(), pyb.toFloat(), 40L, isTouch = false)
+            laneSess.onTouchUp(0, pxb, pyb, 41L)
+            assertEquals(expectedVal, laneSess.doc.param(prob.id, expectedParam), 0.01f)
+        }
         px.end()
     }
 }

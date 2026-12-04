@@ -966,7 +966,7 @@ private:
 // Wave 6 — Sequencers, Compositional Harmony, Polymetric Clocks & Modulation (65..75)
 // ============================================================================
 
-// 65. LANE·8 (SEQ_DUAL8) — 8-Step Dual Lane Sequencer (A-155 / A-155-2 + A-154 inspired)
+// 65. LANE·8 (SEQ_DUAL8) — 8-Step Dual Lane Sequencer (A-155 / A-155-2 + A-154 + Independent Row B in Wide)
 class SeqDual8 final : public Module {
 public:
     explicit SeqDual8(int32_t id);
@@ -974,23 +974,22 @@ public:
     void process(const ProcessContext& ctx) noexcept override;
     void fillAuxTelemetry(float aux[4]) const noexcept override {
         aux[0] = static_cast<float>(step_);
-        aux[1] = static_cast<float>(effFirst_);
-        aux[2] = static_cast<float>(effLast_);
-        aux[3] = (trig1Cnt_ > 0 || trig2Cnt_ > 0) ? 1.0f : 0.0f;
+        aux[1] = static_cast<float>(stepB_);
+        aux[2] = static_cast<float>(effFirst_);
+        aux[3] = static_cast<float>(effLast_);
     }
 private:
-    SchmittTrigger clkTrig_, rstTrig_;
-    float phase_ = 0.0f;
-    int samplesSinceClk_ = 12000;
-    int estStepSamples_ = 12000;
-    int step_ = 0;
-    int effFirst_ = 0;
-    int effLast_ = 7;
-    int pendDir_ = 1;
+    SchmittTrigger clkTrig_, rstTrig_, clkBTrig_, rstBTrig_;
+    float phase_ = 0.0f, phaseB_ = 0.0f;
+    int samplesSinceClk_ = 12000, samplesSinceClkB_ = 12000;
+    int estStepSamples_ = 12000, estStepSamplesB_ = 12000;
+    int step_ = 0, stepB_ = 0;
+    int effFirst_ = 0, effLast_ = 7;
+    int pendDir_ = 1, pendDirB_ = 1;
     float cvASlew_ = 0.0f, cvBSlew_ = 0.0f;
     int trig1Cnt_ = 0, trig2Cnt_ = 0, eosCnt_ = 0;
-    float prevManStep_ = 0.0f;
-    float prevManRst_ = 0.0f;
+    float prevManStep_ = 0.0f, prevManRst_ = 0.0f;
+    float prevManStepB_ = 0.0f, prevManRstB_ = 0.0f;
     uint32_t rng_ = 0xA1550008u;
 };
 
@@ -1824,6 +1823,100 @@ private:
     int clkPeriod_ = 24000;
     bool clkLocked_ = false;
     float prevClearParam_ = 0.0f;
+};
+
+// ============================================================================
+// Wave 11 (v1.2.0) — 108..112 (113 Modules Total!)
+// ============================================================================
+
+// 108. MRPH·4 — 4-Corner Vector Scene Morph Pad
+class CvMrph4 final : public Module {
+public:
+    explicit CvMrph4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        for (int i = 0; i < 4; ++i) aux[i] = curNorm_[i];
+    }
+private:
+    SchmittTrigger rndTrig_;
+    float curNorm_[4]{ 0.5f, 0.5f, 0.5f, 0.5f };
+    float prevRandP_ = 0.0f;
+    uint32_t rng_ = 0xAA800004u;
+};
+
+// 109. PROB·4 — 4-Lane CV + Gate Probability & Scene Sequencer
+class SeqProb4 final : public Module {
+public:
+    explicit SeqProb4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(curStep_);
+        aux[1] = static_cast<float>(gateMask_);
+        aux[2] = static_cast<float>(lastScene_);
+        aux[3] = static_cast<float>(lastMuteMask_);
+    }
+private:
+    SchmittTrigger clkTrig_, rstTrig_;
+    float clkPhase_ = 0.0f;
+    int samplesSinceClk_ = 12000;
+    int estStepSamples_ = 12000;
+    int curStep_ = 0;
+    int gateMask_ = 0;
+    int lastScene_ = 0;
+    int lastMuteMask_ = 0;
+    int gateCnt_[4]{};
+    int ratchRem_[4]{};
+    int ratchPeriod_[4]{ 2000, 2000, 2000, 2000 };
+    int ratchTimer_[4]{};
+    float targetCv_[4]{};
+    float curCv_[4]{};
+    float prevRerollP_ = 0.0f;
+    uint32_t rng_ = 0x980B0004u;
+};
+
+// 110. OTA·2 — Dual 12/24 dB Vintage OTA Filter + Linked HPF
+class VcfOta2 final : public Module {
+public:
+    explicit VcfOta2(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float hp_[2]{}, hpPrev_[2]{};
+    float s_[2][4]{};
+    ParamSmoother cutSm_, resSm_, hpfSm_;
+};
+
+// 111. CP3·3 — Overdriving 3-Ch Vintage Analog Mixer
+class ModCp3 final : public Module {
+public:
+    explicit ModCp3(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = satPeak_;
+    }
+private:
+    float fbState_ = 0.0f;
+    float lpState_ = 0.0f;
+    float satPeak_ = 0.0f;
+    ParamSmoother drvSm_;
+};
+
+// 112. RING·2 — Screaming Dual Ring-Mod VCO
+class OscRing2 final : public Module {
+public:
+    explicit OscRing2(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+private:
+    float ph1_ = 0.0f, ph2_ = 0.0f;
+    float triInt1_ = 0.0f;
+    float prevOut2_ = 0.0f;
+    uint32_t rng_ = 0x81660002u;
+    ParamSmoother t1Sm_, t2Sm_, pwSm_;
+    SchmittTrigger syncTrig_;
 };
 
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);

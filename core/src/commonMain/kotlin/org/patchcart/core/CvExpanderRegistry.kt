@@ -161,6 +161,13 @@ object CvExpanderRegistry {
         ModuleKind.PLAY_ESP1   -> listOf(s(0, "GAIN", 5), s(1, "LO.C", 5), s(3, "ATK", 5), s(4, "REL", 5))
         ModuleKind.FX_LOOP4    -> listOf(s(3, "WOBL", 3), s(4, "TONE", 3), s(5, "MIX", 3), s(8, "L1", 3), s(9, "L2", 3), s(10, "L3", 3), s(11, "L4", 3))
 
+        // Wave 11 (v1.2.0)
+        ModuleKind.CV_MRPH4    -> listOf(s(6, "NW1", 6), s(10, "NE1", 6), s(14, "SW1", 6), s(18, "SE1", 6))
+        ModuleKind.SEQ_PROB4   -> listOf(s(0, "BPM", 2), s(6, "RT1", 2), s(7, "RT2", 2), s(10, "GL1", 6))
+        ModuleKind.VCF_OTA2    -> listOf(s(5, "CV.A", 5), s(6, "KEY", 5), s(7, "DRIV", 7), s(8, "SPRD", 6))
+        ModuleKind.MOD_CP3     -> listOf(s(0, "CH1", 7), s(1, "CH2", 7), s(2, "CH3", 7), s(4, "FEED", 7), s(5, "TONE", 6))
+        ModuleKind.OSC_RING2   -> listOf(s(7, "XMOD", 0), s(8, "BAL", 0))
+
         // Pure routing, display, or fully base-CV'd modules (skip to keep UX crisp!)
         else -> emptyList()
     }

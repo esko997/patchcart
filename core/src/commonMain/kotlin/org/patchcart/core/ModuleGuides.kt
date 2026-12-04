@@ -340,8 +340,8 @@ object ModuleGuides {
         )
         ModuleKind.SEQ_DUAL8 -> ModuleGuideEntry(
             "Classic dual-row 8-step analog lane sequencer with Row A/B knobs, 8 three-way toggle switches (▲1 / — / ▼2), live FIRST/LAST loop brackets, 1V/2V/4V/QNT range, Gate Width, Skip Off, and direct CV ADDRESS.",
-            "Open WIDE Studio Mode (336 px) for all 16 physical rotary knobs (A1–A8, B1–B8) + 8 three-way toggle switches! Flip F/L brackets on the fly, tap STEP/RST, or set mode to CV and scrub steps with an LFO into ADR.",
-            "Patch CVA -> ACID·3 V/O, CVB -> CUT CV, TR1 -> GATE, TR2 -> ACCENT, and T12 -> drum clock for classic hypnotic acid basslines!",
+            "Open WIDE Studio Mode (352 px) for all 16 rotary knobs (A1–A8, B1–B8), 8 three-way switches, AND a dedicated Row B transport strip (LINK / INDEP) with independent CLK B, RST B, FIRST B, LAST B, DIR B, RANGE B, GLIDE B & BPM B!",
+            "Flip Row B to INDEP with a 5-step bracket (F:1 L:5) against Row A's 8 steps for hypnotic polymetric bass & filter counter-melodies!",
         )
         ModuleKind.SEQ_GRID8 -> ModuleGuideEntry(
             "8-channel × 16-step polyrhythmic trigger matrix with live mutes, independent polymeter lengths (1–16), and Rotate/Fill.",
@@ -554,6 +554,32 @@ object ModuleGuides {
             "Pick TRK 1–4, tap REC to overdub layers, flip REV or drop SPD to 0.5× for ghostly half-speed tape clouds! Open WIDE mode for all 4 spinning reels and faders side-by-side.",
             "Set DUB below 85% for evolving Frippertronics tape loops where old layers gently melt away as you record new ones.",
         )
+        // Wave 11 (v1.2.0-dev)
+        ModuleKind.CV_MRPH4 -> ModuleGuideEntry(
+            "4-Corner Vector Scene Morph Pad: store 4 distinct 4-channel CV snapshots in NW, NE, SW, and SE corners and smoothly morph all 4 CV outputs in 2D!",
+            "Tap NW/NE/SW/SE to edit each corner's 4 CV levels (or hit RND for instant contrast), then drag the 2D pad or modulate X/Y CV to morph entire patches at once! Open WIDE mode for a giant performance pad.",
+            "Patch CV 1–4 into filter cutoff, wavefold, delay mix, and reverb decay — one finger sweep now transforms your entire song from intimate dry verse to massive washed-out chorus!",
+        )
+        ModuleKind.SEQ_PROB4 -> ModuleGuideEntry(
+            "4-Lane CV + Gate Probability & Scene Sequencer: each bar's height simultaneously controls trigger probability AND quantized pitch, with 4 live performance scenes (S1–S4), ratchets, glide, and mutes!",
+            "Pick a lane (L1–L4) and drag the 8 probability bars — or open WIDE Studio Mode (312 px) to sculpt all 4×8 lanes at once! Flip S1–S4 live (Normal, Sparse, Rotated+5th, Dense+Ratchet) or modulate SCN CV.",
+            "Patch G1–G4 to drums/envelopes and C1–C4 to voices or filter CV so higher-probability hits naturally jump to brighter pitches!",
+        )
+        ModuleKind.VCF_OTA2 -> ModuleGuideEntry(
+            "Dual 12/24 dB/oct vintage OTA low-pass filter with bass-compensated resonance, smooth linked 6 dB/oct pre-HPF, and Stereo, Dual-Spread, or Series 36 dB routing.",
+            "Switch 24 dB for thick warm polysynth sweeps or 12 dB for airy shimmer; flip route to DUAL SPRD and crank SPRD for huge stereo filter width!",
+            "Patch QVCO·4 MIX into IN L (normals to R), switch to DUAL SPRD, and raise HPF slightly to tighten sub-rumble while resonance sings lushly.",
+        )
+        ModuleKind.MOD_CP3 -> ModuleGuideEntry(
+            "Overdriving 3-channel vintage discrete transistor mixer with asymmetric clipping saturation, phase-inverted feedback warmth, tone control, and simultaneous +OUT & −OUT jacks!",
+            "Push CH 1–3 and DRV hot to glue oscillators or drums with classic even-harmonic asymmetric punch; dial FEED for resonant warm thickening.",
+            "Patch two detuned VCOs + a sub into IN 1–3, crank DRV past 60% in ASYM CP3 mode, and send +OUT into OTA·2 or LAD·4 for monumental vintage mono bass!",
+        )
+        ModuleKind.OSC_RING2 -> ModuleGuideEntry(
+            "Screaming dual ring-mod VCO pairing VCO 1 (Tri/Saw/PW/Noise) and VCO 2 (Saw/Sqr/Narrow/Ring) with switchable Analog 4Q or Digital XOR Ring-Mod, Cross-FM, and Hard Sync!",
+            "Tune VCO 2 with T2 + OCT, flip RING between smooth 4Q and snarling XOR, and sweep BAL + X-MOD for aggressive metallic leads and roaring industrial bass.",
+            "Patch RING·2 MIX straight into SK·20 IN (dual HP/LP resonant filter) and ESP·1 to complete the iconic screaming Japanese semi-modular trio!",
+        )
         else -> ModuleGuideEntry(
             kind.fullName,
             "Patch inputs at top/middle and take outputs at the bottom. Hover or focus any control for live readouts.",
@@ -632,6 +658,14 @@ object ModuleGuides {
                 5 -> p(32)
                 6 -> p(33)
                 7 -> p(34)
+                20 -> p(35)
+                21 -> p(36)
+                22 -> p(43)
+                23 -> p(44)
+                24 -> p(37)
+                25 -> p(38)
+                26 -> p(39)
+                27 -> p(40)
                 else -> ControlCalloutMeta("3-Way Toggle Switches", "up = TRIG 1, center = OFF/SKIP, down = TRIG 2", "dual8_sw")
             }
             ModuleKind.SEQ_GRID8   -> when (sub) {
@@ -726,6 +760,27 @@ object ModuleGuides {
                 4 -> p(24)
                 else -> ControlCalloutMeta("Track Reverse", "flips tape direction between forward & reverse", "loop_rev")
             }
+            // Wave 11 (v1.2.0-dev)
+            ModuleKind.CV_MRPH4    -> when (sub) {
+                0 -> p(3)
+                1, in 10..13 -> p(4, "p:4")
+                else -> p(5)
+            }
+            ModuleKind.SEQ_PROB4   -> when (sub) {
+                0 -> p(1)
+                1, in 10..13 -> p(2, "p:2")
+                2 -> p(3)
+                3 -> p(5)
+                4 -> p(15)
+                5, in 30..33 -> p(4, "p:4")
+                in 20..23 -> p(14, "p:14")
+                else -> p(1)
+            }
+            ModuleKind.VCF_OTA2    -> if (sub == 0) p(3) else p(4)
+            ModuleKind.MOD_CP3     -> p(6)
+            ModuleKind.OSC_RING2   -> when (sub) {
+                0 -> p(1); 1 -> p(4); 2 -> p(5); 3 -> p(6); else -> p(9)
+            }
             else -> ControlCalloutMeta("${kind.title} Mode", kind.fullName, "btn:$sub")
         }
     }
@@ -758,6 +813,7 @@ object ModuleGuides {
         }
         TargetId.KIND_KEY -> when {
             kind == ModuleKind.JOY_AXIS -> ControlCalloutMeta("2D Vector Joystick", "drag X/Y stick to sweep N/S/E/W, Radial, X & Y outs", "joy_pad")
+            kind == ModuleKind.CV_MRPH4 -> ControlCalloutMeta("4-Corner Morph Pad", "drag X/Y across NW/NE/SW/SE corners to morph all 4 CV outs", "mrph_pad")
             sub == 99 -> ControlCalloutMeta("2D X/Y Mod Pad", "drag X/Y pad to send dual continuous modulation CVs", "keys_xy")
             else -> ControlCalloutMeta("Touch Keyboard", "play chromatic 1V/oct notes + gate on touch/gamepad", "keys_kbd")
         }
