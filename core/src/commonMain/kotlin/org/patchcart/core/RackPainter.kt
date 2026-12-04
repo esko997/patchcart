@@ -1208,7 +1208,8 @@ class RackPainter(val session: RackSession) {
                     val by = bodyTopY + rh - 18
                     val bw = (rw - 16) / 2
                     px.frame(rx + 5, by, bw, 14, Cart.DEEP, Cart.lane(6))
-                    px.textCenter("? BLUEPRINT", rx + 5 + bw / 2, by + 3, Cart.lane(6))
+                    val bpLbl = if (session.gamepadConnected) "[R3] BLUEPRINT" else "? BLUEPRINT"
+                    px.textCenter(bpLbl, rx + 5 + bw / 2, by + 3, Cart.lane(6))
                     vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_OPEN, session.menuCursor), TargetId.KIND_BTN, rx + 5, by, bw, 14)
 
                     val actLbl = if (isReplace) "⇄ REPLACE" else "+ ADD MOD"
@@ -1229,7 +1230,7 @@ class RackPainter(val session: RackSession) {
         } else if (session.menuKind == MenuKind.MODULE_GUIDE) {
             drawModuleGuideModal(px, vp, mx, my, mw, mh, y)
         } else if (session.menuKind == MenuKind.WELCOME) {
-            px.textCenter("100 MODULES · PURE C++ DSP · ZERO CLOUD", mx + mw / 2, y + 2, Cart.lane(6))
+            px.textCenter("${ModuleKind.entries.size} MODULES · PURE C++ DSP · ZERO CLOUD", mx + mw / 2, y + 2, Cart.lane(6))
             y += 14
             px.textCenter("HOW WOULD YOU LIKE TO START?", mx + mw / 2, y, Cart.BONE)
             y += 14
@@ -1448,7 +1449,7 @@ class RackPainter(val session: RackSession) {
                 "HOLD A+LS"  to "Turn knob · HOLD A on btn: pick list",
                 "A / B"      to "Plug/toggle · B: cancel/unplug/gate",
                 "X / Y"      to "Cycle cables / integer zoom",
-                "R3 / L1·R1" to "Switch screen/skiff · Pan wide rack",
+                "R3 / L1·R1" to "Switch skiff (+MOD: Blueprint) · Pan",
                 "SELECT"     to "Cycle MACR / DESK (F4) / RACK",
                 "START / R2" to "Patches (+Blank) · Add module",
                 "L2+↑ / ↓"   to "Master MUTE  ·  Module Jump Finder",
@@ -1537,6 +1538,7 @@ class RackPainter(val session: RackSession) {
                 "HAPTICS: ${session.hapticStrength.label} (OFF / SOFT / CRISP / STRONG)" to Cart.lane(6),
                 "JACK CLICK SFX: ${if (session.jackClickEnabled) "ON" else "OFF"}" to Cart.lane(4),
                 "PITCH & CENTER NOTCHES: ${if (session.detentsEnabled) "ON" else "OFF"}" to Cart.lane(0),
+                "LEGACY MODULES IN +MOD: ${if (session.showLegacyModules) "SHOW (ALL)" else "HIDDEN (4)"}" to (if (session.showLegacyModules) Cart.lane(3) else Cart.FOG),
                 (if (session.masterMuted) "MASTER MUTE: ON (L3 TO UNMUTE)" else "MASTER MUTE: LIVE (L3 TO SILENCE)") to Cart.ERROR,
                 "⚡ 60s FIRST PATCH GUIDE (5 STEPS)" to Cart.GOLD,
                 "UNDO LAST EDIT (L2+X)" to Cart.BONE,
@@ -1826,9 +1828,9 @@ class RackPainter(val session: RackSession) {
         if (session.gamepadConnected) {
             val hints = when {
                 session.menuKind == MenuKind.HELP -> arrayOf("B" to "CLOSE")
-                session.menuKind == MenuKind.MODULE_GUIDE -> arrayOf("←→" to "TAB", "↑↓" to "INSPECT", "A" to "NEXT TAB", "B" to "BACK")
-                session.menuKind == MenuKind.ADD_MODULE && session.replaceTargetModId > 0 -> arrayOf("A" to "REPLACE", "←→" to "CAT", "B" to "CANCEL")
-                session.menuKind == MenuKind.ADD_MODULE -> arrayOf("A" to "ADD", "X" to "SKIFF", "Y" to "ROW", "←→" to "CAT", "B" to "CLOSE")
+                session.menuKind == MenuKind.MODULE_GUIDE -> arrayOf("←→" to "TAB", "↑↓" to "INSPECT", "A" to "NEXT TAB", "B/R3" to "BACK")
+                session.menuKind == MenuKind.ADD_MODULE && session.replaceTargetModId > 0 -> arrayOf("A" to "REPLACE", "R3" to "GUIDE", "←→" to "CAT", "B" to "CANCEL")
+                session.menuKind == MenuKind.ADD_MODULE -> arrayOf("A" to "ADD", "R3" to "GUIDE", "X" to "SKIFF", "Y" to "ROW", "←→" to "CAT")
                 session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")
                 session.l2ModifierHeld && !session.heldAdjust -> arrayOf("↑" to "MUTE", "↓" to "FIND", "→" to "CABLE", "←" to "BACK", "B" to "EDIT", "X" to "UNDO")
                 vp.pendingJackId > 0 -> arrayOf("A" to "PLUG", "B" to "CANCEL", "X" to "CABLES")

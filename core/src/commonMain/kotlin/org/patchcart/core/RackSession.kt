@@ -167,6 +167,8 @@ class RackSession(
     var rackLocked: Boolean = false
     /** When true (touch-bar PAN toggle), touching anywhere in the rack strictly pans without touching knobs, jacks, or buttons! */
     var touchPanMode: Boolean = false
+    /** When true, superseded legacy modules (`SLOP·2`, `POL·2`, `VCA·2`, `CHRD·3`) are shown in `+MOD` / `REPLACE`. */
+    var showLegacyModules: Boolean = false
     var welcomeSeen: Boolean = false
     /** Interactive 5-step "60s First Patch" spotlight (`-1` = inactive, `0..4` = active step). */
     var tutorialStep: Int = -1
@@ -204,6 +206,7 @@ class RackSession(
     var guideKind: ModuleKind = ModuleKind.VCO_COMPLEX
     var guideTab: Int = 0 // 0=OVERVIEW, 1=CONTROLS, 2=JACKS
     var guideReturnMenu: MenuKind = MenuKind.NONE
+    var guideReturnCursor: Int = 0
     var guideItemCount: Int = 0
 
     // +MOD / REPLACE search filter & Named Patch draft
@@ -347,6 +350,7 @@ class RackSession(
         } ?: SplitViewMode.AUTO
         jackClickEnabled = storage.loadBoolPref("jack_click", true)
         rackLocked = storage.loadBoolPref("rack_locked", false)
+        showLegacyModules = storage.loadBoolPref("show_legacy_modules", false)
         welcomeSeen = storage.loadBoolPref("welcome_seen", false)
         dsp.syncFullPatch(doc)
     }
@@ -402,6 +406,12 @@ class RackSession(
         detentsEnabled = !detentsEnabled
         storage.saveBoolPref("detents", detentsEnabled)
         setStatus("NOTCHES: ${if (detentsEnabled) "ON" else "OFF"}", nowMs)
+    }
+
+    fun toggleShowLegacyModules(nowMs: Long) {
+        showLegacyModules = !showLegacyModules
+        storage.saveBoolPref("show_legacy_modules", showLegacyModules)
+        setStatus("LEGACY MODS IN +MOD: ${if (showLegacyModules) "SHOW" else "HIDDEN"}", nowMs)
     }
 
     fun cycleSplitViewMode(nowMs: Long) {
@@ -698,8 +708,15 @@ class RackSession(
     fun switchDisplayOrCase(nowMs: Long) {
         if (menuKind != MenuKind.NONE) {
             if (menuKind == MenuKind.ADD_MODULE) {
-                menuCategory = (menuCategory + 1) % ModuleCategory.entries.size
-                menuCursor = 0
+                val mods = modulesInMenuCategory()
+                val k = mods.getOrNull(menuCursor)
+                if (k != null) {
+                    openModuleGuide(k, returnTo = MenuKind.ADD_MODULE, nowMs = nowMs)
+                } else {
+                    setStatus("HIGHLIGHT A MODULE FOR GUIDE", nowMs)
+                }
+            } else if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
+                closeModuleGuideToReturn(nowMs)
             } else if (menuKind == MenuKind.PATCHES) {
                 patchMenuTab = (patchMenuTab + 1) % 3
                 menuCursor = 0
@@ -957,9 +974,24 @@ class RackSession(
         guideKind = kind
         guideTab = 0
         guideReturnMenu = returnTo
+        guideReturnCursor = if (returnTo == MenuKind.ADD_MODULE) menuCursor else 0
         menuKind = MenuKind.MODULE_GUIDE
         menuCursor = 0
+        menuScrollOffset = -1
         setStatus("GUIDE: ${kind.title}", nowMs, "${kind.title} · ${kind.fullName}")
+    }
+
+    private fun closeModuleGuideToReturn(nowMs: Long) {
+        val ret = guideReturnMenu
+        menuKind = ret
+        guideReturnMenu = MenuKind.NONE
+        menuCursor = if (ret == MenuKind.ADD_MODULE) {
+            guideReturnCursor.coerceIn(0, (menuItemCount() - 1).coerceAtLeast(0))
+        } else {
+            0
+        }
+        menuScrollOffset = -1
+        setStatus("BACK TO MENU", nowMs)
     }
 
     fun toggleFoldModule(modId: Int, nowMs: Long): Boolean {
@@ -1309,6 +1341,29 @@ class RackSession(
             ModuleKind.DRM_BRK8    -> if (sub == 0) ValuePickerSpec("BRK·8 BREAK KIT", 5, listOf("BROTHER (SOUL BREAK)", "THINK (FUNK HAT)", "APACHE (BONGO FUNK)", "HOTPANT (SHUFFLE)", "ELECTRO (80S BOX)", "LIVE IN (1-BAR CAP)")) else null
             ModuleKind.MOD_OCTA8   -> if (sub == 0) ValuePickerSpec("OCTA·8 MOD BANK", 5, listOf("POLYLFO (/8..×3)", "GATES (POLYRHYTHM)", "STEP CV (S&H)", "ENVELOPE (RAMPS)", "SHIFT 8 (CANON)", "HYBRID (ALL-IN-1)")) else null
             ModuleKind.OSC_PD1     -> if (sub == 0) ValuePickerSpec("PD·1 WAVEFORM", 5, listOf("PD SAW", "PD SQUARE", "PD PULSE", "DOUBLE SINE", "RESONANT SAW", "RESONANT TRI", "RESONANT TRAP")) else null
+            // Wave 10 (v1.1.0) multi-value pickers
+            ModuleKind.SEQ_STAG8   -> when (sub) {
+                0 -> ValuePickerSpec("STAG·8 SCALE", 24, ParamFormat.SCALE_FULL_NAMES)
+                1 -> ValuePickerSpec("STAG·8 PLAYHEAD DIR", 26, listOf("FORWARD", "REVERSE", "PING-PONG", "RANDOM"))
+                else -> null
+            }
+            ModuleKind.SEQ_DICE1   -> if (sub == 0) ValuePickerSpec("DICE·1 SCALE", 0, ParamFormat.SCALE_FULL_NAMES) else null
+            ModuleKind.OSC_QVCO4   -> when (sub) {
+                0 -> ValuePickerSpec("QVCO·4 STACK MODE", 1, listOf("INDEP (4× 1V/OCT)", "UNISON SWARM", "CHORD STACK", "OCTAVE STACK"))
+                1 -> ValuePickerSpec("QVCO·4 WAVEFORM", 2, listOf("SAW (POLYBLEP)", "TRIANGLE", "PULSE (PWM)", "PURE SINE"))
+                else -> null
+            }
+            ModuleKind.CV_VOIC4    -> when (sub) {
+                0 -> ValuePickerSpec("VOIC·4 SCALE", 0, ParamFormat.SCALE_FULL_NAMES)
+                1 -> ValuePickerSpec("VOIC·4 KEY", 1, listOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"))
+                2 -> ValuePickerSpec("VOIC·4 CHORD QUALITY", 2, listOf("DIATONIC 7TH", "MAJOR 7TH", "MINOR 7TH", "DOMINANT 7TH", "SUS4", "ADD9", "MINOR 9TH", "DIMINISHED 7TH"))
+                3 -> ValuePickerSpec("VOIC·4 INVERSION", 3, listOf("ROOT POSITION", "1ST INVERSION", "2ND INVERSION", "3RD INVERSION"))
+                4 -> ValuePickerSpec("VOIC·4 VOICING", 4, listOf("CLOSE", "DROP-2", "OPEN", "WIDE"))
+                else -> null
+            }
+            ModuleKind.MOD_WOGL1   -> if (sub == 0) ValuePickerSpec("WOGL·1 ATTRACTOR SNAP", 3, listOf("FREE CHAOS", "SNAP 8-STEP LOOP", "SNAP 16-STEP LOOP")) else null
+            ModuleKind.VOX_CENT3   -> if (sub == 0) ValuePickerSpec("CENT·3 CHORD INTERVAL", 4, listOf("MAJOR TRIAD", "MINOR TRIAD", "5TH + OCTAVE", "SUS4", "MAJOR 7TH", "MINOR 7TH", "OCTAVE STACK", "JUST 4:5:6")) else null
+            ModuleKind.FX_LOOP4    -> if (sub == 2) ValuePickerSpec("LOOP·4 TAPE WINDOW", 6, listOf("1 SECOND (1 BAR)", "2 SECONDS (2 BAR)", "3 SECONDS (3 BAR)", "4 SECONDS (4 BAR)")) else null
             else -> null
         }
     }
@@ -1965,10 +2020,7 @@ class RackSession(
     fun onButtonB(nowMs: Long) {
         if (menuKind != MenuKind.NONE) {
             if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
-                menuKind = guideReturnMenu
-                guideReturnMenu = MenuKind.NONE
-                menuCursor = 0
-                setStatus("BACK TO MENU", nowMs)
+                closeModuleGuideToReturn(nowMs)
                 return
             }
             if (menuKind == MenuKind.WELCOME) {
@@ -2119,20 +2171,22 @@ class RackSession(
             ModuleKind.CLK_LOGIC, ModuleKind.CLK_POLY6, ModuleKind.CLK_SWNG4, ModuleKind.EUCL_4,
             ModuleKind.SEQ_GRID8, ModuleKind.BRST_1, ModuleKind.OSC_FDIV2, ModuleKind.MOD_OCTA8,
             ModuleKind.DRM_BRK8, ModuleKind.LFO_NOISE, ModuleKind.MOD_QUADL, ModuleKind.SEQ_8, ModuleKind.SEQ_DUAL8,
+            ModuleKind.SEQ_STAG8, ModuleKind.SEQ_DICE1,
         )
         "CHORD" -> k in setOf(
             ModuleKind.VOX_DRON, ModuleKind.VOX_CHIP, ModuleKind.ALIS_OSC, ModuleKind.CV_PROG4,
             ModuleKind.CV_CHRD3, ModuleKind.SEQ_CART4, ModuleKind.OSC_HARM8, ModuleKind.VOX_RESO3,
+            ModuleKind.OSC_QVCO4, ModuleKind.CV_VOIC4, ModuleKind.VOX_CENT3,
         )
         "PITCH" -> k in setOf(
             ModuleKind.A156_QUANT, ModuleKind.ADD_PREC, ModuleKind.A170_SLEW, ModuleKind.TUN_1,
             ModuleKind.CV_CHRD3, ModuleKind.CV_PROG4, ModuleKind.SHFT_4, ModuleKind.CV_SH2,
-            ModuleKind.CV_TOOL6, ModuleKind.PLL_SYNC,
+            ModuleKind.CV_TOOL6, ModuleKind.PLL_SYNC, ModuleKind.CV_VOIC4, ModuleKind.PLAY_ESP1,
         )
         "CHAOS" -> k in setOf(
             ModuleKind.CV_SH2, ModuleKind.LFSR_REG, ModuleKind.CV_ALU8, ModuleKind.NOIS_SH,
             ModuleKind.MOD_CHAO1, ModuleKind.WOBL_LFO, ModuleKind.SEQ_TURG1, ModuleKind.SEQ_MARK1,
-            ModuleKind.CLK_LOGIC, ModuleKind.MOD_OCTA8, ModuleKind.BRST_1,
+            ModuleKind.CLK_LOGIC, ModuleKind.MOD_OCTA8, ModuleKind.BRST_1, ModuleKind.SEQ_DICE1, ModuleKind.MOD_WOGL1,
         )
         "LOGIC" -> k in setOf(
             ModuleKind.COMP_RECT, ModuleKind.BOOL_4, ModuleKind.A151_SWITCH, ModuleKind.SW_MULT,
@@ -2143,12 +2197,13 @@ class RackSession(
             ModuleKind.VOX_DRON, ModuleKind.FX_RAIN8, ModuleKind.FX_CLUD1, ModuleKind.FX_GRAN1,
             ModuleKind.VOX_RESO3, ModuleKind.FX_TAPE3, ModuleKind.FX_DYN2, ModuleKind.FX_VOC8,
             ModuleKind.FX_DRIV1, ModuleKind.FX_FLNG1, ModuleKind.DRM_BRK8, ModuleKind.PLAY_DSK4,
-            ModuleKind.OUT_MASTER, ModuleKind.REC_WAV,
+            ModuleKind.OUT_MASTER, ModuleKind.REC_WAV, ModuleKind.FX_LOOP4,
         )
         "WEST" -> k in setOf(
             ModuleKind.CXO_DUAL, ModuleKind.OSC_PHAS2, ModuleKind.LPG_DUAL, ModuleKind.FOLD_RING,
             ModuleKind.VOX_BELL, ModuleKind.DRM_BONG, ModuleKind.ENV_FUNC4, ModuleKind.SLOP_2,
             ModuleKind.ENV_FUNC, ModuleKind.CV_SH2, ModuleKind.SEQ_TURG1, ModuleKind.WOBL_LFO,
+            ModuleKind.MOD_WOGL1, ModuleKind.VOX_CENT3,
         )
         "MIX" -> k in setOf(
             ModuleKind.MIX_4, ModuleKind.PLAY_DSK4, ModuleKind.VCA_MIX, ModuleKind.MOD_VCA4,
@@ -2159,20 +2214,21 @@ class RackSession(
     }
 
     fun modulesInMenuCategory(): List<ModuleKind> {
+        val visible = if (showLegacyModules) ModuleKind.entries else ModuleKind.entries.filter { !it.isLegacySuperseded() }
         val q = menuSearchQuery.trim().uppercase()
         if (q.isNotEmpty()) {
             if (q in SEARCH_TAGS && q.isNotEmpty()) {
-                return ModuleKind.entries.filter { matchesCrossCategoryTag(it, q) }
+                return visible.filter { matchesCrossCategoryTag(it, q) }
             }
             val tokens = q.split(' ').filter { it.isNotEmpty() }
-            return ModuleKind.entries.filter { k ->
+            return visible.filter { k ->
                 val g = ModuleGuides.guideFor(k)
                 val hay = "${k.title} ${k.fullName} ${k.category.label} ${g.summary}".uppercase()
                 tokens.all { hay.contains(it) }
             }
         }
         val cat = ModuleCategory.entries[menuCategory.coerceIn(0, ModuleCategory.entries.lastIndex)]
-        return ModuleKind.entries.filter { it.category == cat }
+        return visible.filter { it.category == cat }
     }
 
     fun moduleEditHasExpander(): Boolean {
@@ -2215,7 +2271,7 @@ class RackSession(
             else -> 1 + storage.listNamedPatches().size + 8 // SaveNamed + Named + 4 Load + 4 Save
         }
         MenuKind.MODULE_EDIT -> 9 + (if (moduleEditHasWideMode()) 1 else 0) + (if (moduleEditHasExpander()) 1 else 0) + moduleEditTuneActions().size
-        MenuKind.INFO -> 12 // Theme, Rack Align, Touch Bar, Split View, Knob Loupe, Haptics, Jack Click, Notches, Master Mute, 60s Guide, Undo, Redo
+        MenuKind.INFO -> 13 // Theme, Rack Align, Touch Bar, Split View, Knob Loupe, Haptics, Jack Click, Notches, Legacy Mods, Master Mute, 60s Guide, Undo, Redo
         MenuKind.WELCOME -> 3 // Play Live Patch, 60s First Patch, Start Unpatched
         MenuKind.VALUE_PICKER -> pickerOptions.size
         MenuKind.MODULE_JUMP -> allModulesForJump().size
@@ -2448,10 +2504,11 @@ class RackSession(
                     5 -> cycleHapticStrength(nowMs)
                     6 -> toggleJackClick(nowMs)
                     7 -> toggleDetents(nowMs)
-                    8 -> toggleMasterMute(nowMs)
-                    9 -> startFirstPatchTutorial(nowMs)
-                    10 -> { menuKind = MenuKind.NONE; undo(nowMs) }
-                    11 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                    8 -> toggleShowLegacyModules(nowMs)
+                    9 -> toggleMasterMute(nowMs)
+                    10 -> startFirstPatchTutorial(nowMs)
+                    11 -> { menuKind = MenuKind.NONE; undo(nowMs) }
+                    12 -> { menuKind = MenuKind.NONE; redo(nowMs) }
                 }
             }
             MenuKind.WELCOME -> {
@@ -2593,9 +2650,7 @@ class RackSession(
                 if (menuKind == MenuKind.WELCOME) {
                     dismissWelcome(nowMs)
                 } else if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
-                    menuKind = guideReturnMenu
-                    guideReturnMenu = MenuKind.NONE
-                    menuScrollOffset = -1
+                    closeModuleGuideToReturn(nowMs)
                 } else {
                     menuKind = MenuKind.NONE
                     replaceTargetModId = -1
@@ -3861,6 +3916,87 @@ class RackSession(
             ModuleKind.OSC_PHAS2 -> when (sub) {
                 0 -> updateParam(modId, 6, if (doc.param(modId, 6) >= 0.5f) 0f else 1f, nowMs)
                 1 -> updateParam(modId, 7, if (doc.param(modId, 7) >= 0.5f) 0f else 1f, nowMs)
+            }
+            // Wave 10 (v1.1.0)
+            ModuleKind.SEQ_STAG8 -> when {
+                sub == 0 -> updateParam(modId, 24, ((doc.param(modId, 24).roundToInt() + 1) % 16).toFloat(), nowMs)
+                sub == 1 -> updateParam(modId, 26, ((doc.param(modId, 26).roundToInt() + 1) % 4).toFloat(), nowMs)
+                sub == 2 -> updateParam(modId, 27, (doc.param(modId, 27).roundToInt() % 8 + 1).toFloat(), nowMs)
+                sub == 3 -> {
+                    val stg = doc.param(modId, 31).roundToInt().coerceIn(0, 7)
+                    updateParam(modId, 8 + stg, (doc.param(modId, 8 + stg).roundToInt() % 8 + 1).toFloat(), nowMs)
+                }
+                sub == 4 -> {
+                    val stg = doc.param(modId, 31).roundToInt().coerceIn(0, 7)
+                    updateParam(modId, 16 + stg, ((doc.param(modId, 16 + stg).roundToInt() + 1) % 6).toFloat(), nowMs)
+                }
+                sub in 10..17 -> updateParam(modId, 31, (sub - 10).toFloat(), nowMs)
+                sub in 20..27 -> {
+                    val stg = sub - 20
+                    updateParam(modId, 8 + stg, (doc.param(modId, 8 + stg).roundToInt() % 8 + 1).toFloat(), nowMs)
+                }
+                sub in 30..37 -> {
+                    val stg = sub - 30
+                    updateParam(modId, 16 + stg, ((doc.param(modId, 16 + stg).roundToInt() + 1) % 6).toFloat(), nowMs)
+                }
+            }
+            ModuleKind.SEQ_DICE1 -> when (sub) {
+                0 -> updateParam(modId, 0, ((doc.param(modId, 0).roundToInt() + 1) % 16).toFloat(), nowMs)
+                1 -> updateParam(modId, 2, if (doc.param(modId, 2) >= 0.5f) 0f else 1f, nowMs)
+                2 -> updateParam(modId, 3, if (doc.param(modId, 3) >= 0.5f) 0f else 1f, nowMs)
+                3 -> {
+                    updateParam(modId, 9, if (doc.param(modId, 9) >= 0.5f) 0f else 1f, nowMs)
+                    setStatus("DICE·1 ROLLED FRESH DICE!", nowMs)
+                }
+                4 -> {
+                    val cur = doc.param(modId, 8).roundToInt()
+                    val next = when { cur < 8 -> 8; cur < 12 -> 12; cur < 16 -> 16; else -> 4 }
+                    updateParam(modId, 8, next.toFloat(), nowMs)
+                }
+            }
+            ModuleKind.OSC_QVCO4 -> when (sub) {
+                0 -> updateParam(modId, 1, ((doc.param(modId, 1).roundToInt() + 1) % 4).toFloat(), nowMs)
+                1 -> updateParam(modId, 2, ((doc.param(modId, 2).roundToInt() + 1) % 4).toFloat(), nowMs)
+            }
+            ModuleKind.CV_VOIC4 -> when (sub) {
+                0 -> updateParam(modId, 0, ((doc.param(modId, 0).roundToInt() + 1) % 16).toFloat(), nowMs)
+                1 -> updateParam(modId, 1, ((doc.param(modId, 1).roundToInt() + 1) % 12).toFloat(), nowMs)
+                2 -> updateParam(modId, 2, ((doc.param(modId, 2).roundToInt() + 1) % 8).toFloat(), nowMs)
+                3 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % 4).toFloat(), nowMs)
+                4 -> updateParam(modId, 4, ((doc.param(modId, 4).roundToInt() + 1) % 4).toFloat(), nowMs)
+                5 -> updateParam(modId, 8, if (doc.param(modId, 8) >= 0.5f) 0f else 1f, nowMs)
+                6 -> updateParam(modId, 9, if (doc.param(modId, 9) >= 0.5f) 0f else 1f, nowMs)
+            }
+            ModuleKind.MOD_WOGL1 -> when (sub) {
+                0 -> updateParam(modId, 3, ((doc.param(modId, 3).roundToInt() + 1) % 3).toFloat(), nowMs)
+                1 -> updateParam(modId, 7, if (doc.param(modId, 7) >= 0.5f) 0f else 1f, nowMs)
+            }
+            ModuleKind.VOX_CENT3 -> when (sub) {
+                0 -> updateParam(modId, 4, ((doc.param(modId, 4).roundToInt() + 1) % 8).toFloat(), nowMs)
+                1 -> updateParam(modId, 6, if (doc.param(modId, 6) >= 0.5f) 0f else 1f, nowMs)
+            }
+            ModuleKind.PLAY_ESP1 -> when (sub) {
+                0 -> updateParam(modId, 8, if (doc.param(modId, 8) >= 0.5f) 0f else 1f, nowMs)
+            }
+            ModuleKind.FX_LOOP4 -> when {
+                sub == 0 -> updateParam(modId, 0, ((doc.param(modId, 0).roundToInt() + 1) % 4).toFloat(), nowMs)
+                sub == 1 -> updateParam(modId, 1, if (doc.param(modId, 1) >= 0.5f) 0f else 1f, nowMs)
+                sub == 2 -> updateParam(modId, 6, ((doc.param(modId, 6).roundToInt() + 1) % 4).toFloat(), nowMs)
+                sub == 3 -> {
+                    updateParam(modId, 7, if (doc.param(modId, 7) >= 0.5f) 0f else 1f, nowMs)
+                    val trk = doc.param(modId, 0).roundToInt().coerceIn(0, 3) + 1
+                    setStatus("LOOP·4 CLEARED TRACK $trk", nowMs)
+                }
+                sub == 4 -> updateParam(modId, 24, if (doc.param(modId, 24) >= 0.5f) 0f else 1f, nowMs)
+                sub == 5 -> {
+                    val trk = doc.param(modId, 0).roundToInt().coerceIn(0, 3)
+                    updateParam(modId, 16 + trk, if (doc.param(modId, 16 + trk) >= 0.5f) 0f else 1f, nowMs)
+                }
+                sub in 10..13 -> updateParam(modId, 0, (sub - 10).toFloat(), nowMs)
+                sub in 20..23 -> {
+                    val trk = sub - 20
+                    updateParam(modId, 16 + trk, if (doc.param(modId, 16 + trk) >= 0.5f) 0f else 1f, nowMs)
+                }
             }
             else -> {}
         }

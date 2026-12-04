@@ -136,6 +136,15 @@ enum class ModuleType : int32_t {
     CV_TOOL6    = 97, // TOOL·6 6-in-1 Analog Utility Toolbox (Inv/Rect, Mix, Edge Trig, Max, Slew, Noise)
     OSC_PD1     = 98, // PD·1 Phase-Distortion & Resonant Windowed Synth Oscillator
     OSC_PHAS2   = 99, // PHAS·2 Dual Thru-Zero Linear Phase-Mod & Wave-Bus Complex Oscillator
+    // Wave 10 (v1.1.0) — Post-1.0 Wave: Stage Seq, Dice Seq, Quad VCO, Voice-Lead Chord, Woggle, Centroid, ESP, 4-Track Tape Looper (100..107)
+    SEQ_STAG8   = 100, // STAG·8 8-Stage Pulse-Count Performance Sequencer
+    SEQ_DICE1   = 101, // DICE·1 Stochastic Rhythm + Melody Dice Sequencer
+    OSC_QVCO4   = 102, // QVCO·4 Quad Precision 1V/Oct & Chord/Unison VCO
+    CV_VOIC4    = 103, // VOIC·4 4-Voice Inversion & Voice-Leading Chord Quantizer
+    MOD_WOGL1   = 104, // WOGL·1 Audio-Rate Chaos Randomizer + Attractor Snap
+    VOX_CENT3   = 105, // CENT·3 3-Voice Harmonic Centroid & Vowel-Tilt Synth
+    PLAY_ESP1   = 106, // ESP·1 External Signal Processor & Pitch-to-CV Extractor
+    FX_LOOP4    = 107, // LOOP·4 4-Track Micro-Cassette Varispeed Looper
 };
 
 struct CableSpec {

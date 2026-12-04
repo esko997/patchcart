@@ -161,8 +161,8 @@ class CoreTests {
 
     @Test
     fun all100ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
-        // 1. All 100 modules exist and contain zero third-party brand/artist trademarks
-        assertEquals(100, ModuleKind.entries.size)
+        // 1. All 108 modules exist and contain zero third-party brand/artist trademarks
+        assertEquals(108, ModuleKind.entries.size)
         val banned = listOf(
             "DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD",
             "A-151", "A-155", "A-156", "A-170", "ROLAND", "KORG", "SIMMONS",
@@ -497,9 +497,9 @@ class CoreTests {
         val painter = RackPainter(session)
         val px = Px(CaptureSurface())
 
-        // All 100 ModuleKinds exist & VOX (7 incl. RESO·3) / DRUM (7 incl. BRK·8) categories are populated
-        assertEquals(100, ModuleKind.entries.size)
-        assertEquals(7, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
+        // All 108 ModuleKinds exist & VOX (8 incl. RESO·3, CENT·3) / DRUM (7 incl. BRK·8) categories are populated
+        assertEquals(108, ModuleKind.entries.size)
+        assertEquals(8, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
         assertEquals(7, ModuleKind.entries.count { it.category == ModuleCategory.DRUM })
 
         // Render both Wave 5 factory presets (COMPU-POP JAM & ESOTERIC SYNDROME) cleanly!
@@ -877,7 +877,7 @@ class CoreTests {
         // 1. CONF menu Rack Align cycles CENTER -> LEFT -> RIGHT -> CENTER and persists!
         assertEquals(RackAlign.CENTER, session.rackAlign)
         session.openMenu(MenuKind.INFO, 10L)
-        assertEquals(12, session.menuItemCount())
+        assertEquals(13, session.menuItemCount())
         session.executeMenuItem(1, 12L) // RACK ALIGN -> LEFT
         assertEquals(RackAlign.LEFT, session.rackAlign)
         assertEquals("LEFT", MemoryPatchStorage.loadStringPref("rack_align", "CENTER"))
@@ -1196,7 +1196,7 @@ class CoreTests {
         assertTrue(!session.dialFineActive)
 
         session.openMenu(MenuKind.INFO, 60L)
-        assertEquals(12, session.menuItemCount())
+        assertEquals(13, session.menuItemCount())
         session.executeMenuItem(4, 62L) // KNOB LOUPE ON -> TOUCH
         assertEquals(KnobLoupeMode.TOUCH, session.knobLoupeMode)
         assertEquals("TOUCH", MemoryPatchStorage.loadStringPref("knob_loupe", "ON"))
@@ -1662,8 +1662,11 @@ class CoreTests {
             ModuleKind.FX_VOC8,
             ModuleKind.MOD_CURV8,
             ModuleKind.SCOP_CRT,
+            ModuleKind.SEQ_STAG8,
+            ModuleKind.SEQ_DICE1,
+            ModuleKind.FX_LOOP4,
         )
-        assertEquals(8, ModuleKind.entries.count { it.supportsWideMode() })
+        assertEquals(11, ModuleKind.entries.count { it.supportsWideMode() })
 
         // 1. Pixel-exact 0 horizontal bleed audit across ALL 8 Studio Wide Mode modules!
         val surf = CaptureSurface()
@@ -1742,5 +1745,105 @@ class CoreTests {
         assertTrue(restored.loadJson(raw, 40L))
         assertTrue("Restored RAIN·8 stays Wide", restored.doc.modules.first { it.kind == ModuleKind.FX_RAIN8 }.isWideActive())
         assertTrue("Restored JOY·1 stays Wide", restored.doc.modules.first { it.kind == ModuleKind.JOY_AXIS }.isWideActive())
+    }
+
+    @Test
+    fun v110Wave10R3BlueprintLegacyToggleAndWideControlsWorkEndToEnd() {
+        val storage = MemoryPatchStorage
+        storage.saveBoolPref("show_legacy_modules", false)
+        val session = RackSession(NullDspBridge, storage)
+        session.gamepadConnected = true
+
+        // 1. Legacy modules (SLOP·2, POL·2, VCA·2, CHRD·3) are hidden in +MOD by default, shown when CONF toggled ON!
+        assertTrue(!session.showLegacyModules)
+        session.openMenu(MenuKind.ADD_MODULE, 10L)
+        val hiddenAll = ModuleCategory.entries.indices.flatMap { ci ->
+            session.menuCategory = ci
+            session.modulesInMenuCategory()
+        }
+        assertEquals(104, hiddenAll.size)
+        assertTrue(ModuleKind.SLOP_2 !in hiddenAll)
+        assertTrue(ModuleKind.POL_SCALE !in hiddenAll)
+        assertTrue(ModuleKind.VCA_MIX !in hiddenAll)
+        assertTrue(ModuleKind.CV_CHRD3 !in hiddenAll)
+        assertTrue(ModuleKind.SEQ_STAG8 in hiddenAll)
+        assertTrue(ModuleKind.FX_LOOP4 in hiddenAll)
+
+        // Toggle via CONF item 8 -> SHOW (ALL 108) and persist!
+        session.openMenu(MenuKind.INFO, 15L)
+        session.executeMenuItem(8, 16L)
+        assertTrue(session.showLegacyModules)
+        assertTrue(storage.loadBoolPref("show_legacy_modules", false))
+        session.openMenu(MenuKind.ADD_MODULE, 18L)
+        val shownAll = ModuleCategory.entries.indices.flatMap { ci ->
+            session.menuCategory = ci
+            session.modulesInMenuCategory()
+        }
+        assertEquals(108, shownAll.size)
+        assertTrue(ModuleKind.VCA_MIX in shownAll)
+        // Reset back to hidden default
+        session.toggleShowLegacyModules(20L)
+        assertTrue(!session.showLegacyModules)
+
+        // 2. R3 (switchDisplayOrCase) inside +MOD opens MODULE_GUIDE for the highlighted module,
+        //    and pressing R3 or B returns cleanly to +MOD preserving menuCursor!
+        session.openMenu(MenuKind.ADD_MODULE, 25L)
+        session.menuCategory = ModuleCategory.SEQ.ordinal
+        val seqMods = session.modulesInMenuCategory()
+        val stagIdx = seqMods.indexOf(ModuleKind.SEQ_STAG8)
+        assertTrue("STAG·8 must be in SEQ category", stagIdx >= 0)
+        session.menuCursor = stagIdx
+        session.switchDisplayOrCase(30L) // R3 press!
+        assertEquals(MenuKind.MODULE_GUIDE, session.menuKind)
+        assertEquals(ModuleKind.SEQ_STAG8, session.guideKind)
+        assertEquals(MenuKind.ADD_MODULE, session.guideReturnMenu)
+
+        // Pressing R3 again toggles back to ADD_MODULE on the exact same cursor!
+        session.switchDisplayOrCase(32L)
+        assertEquals(MenuKind.ADD_MODULE, session.menuKind)
+        assertEquals(stagIdx, session.menuCursor)
+
+        // Pressing R3 then B also returns to ADD_MODULE preserving cursor!
+        session.switchDisplayOrCase(34L)
+        assertEquals(MenuKind.MODULE_GUIDE, session.menuKind)
+        session.onButtonB(36L)
+        assertEquals(MenuKind.ADD_MODULE, session.menuKind)
+        assertEquals(stagIdx, session.menuCursor)
+        session.onButtonB(38L)
+        assertEquals(MenuKind.NONE, session.menuKind)
+
+        // 3. Wave 10 Wide Mode interactive controls (STAG·8 direct pulse/mode pills, DICE·1 locks, LOOP·4 track/rev)!
+        val doc = PatchDocument(name = "WAVE10_STUDIO").apply {
+            cases += RackCase(0, "W10", mutableListOf(RackRow()))
+        }
+        val stag = doc.addModuleToRow(ModuleKind.SEQ_STAG8, 0, 0)
+        val dice = doc.addModuleToRow(ModuleKind.SEQ_DICE1, 0, 0)
+        val loop = doc.addModuleToRow(ModuleKind.FX_LOOP4, 0, 0)
+        // Also verify legacy module VCA_MIX still loads cleanly while showLegacyModules == false!
+        doc.addModuleToRow(ModuleKind.VCA_MIX, 0, 0)
+        val s2 = RackSession(NullDspBridge, storage, doc)
+        s2.toggleWideModule(stag.id, 40L)
+        s2.toggleWideModule(dice.id, 42L)
+        s2.toggleWideModule(loop.id, 44L)
+        val surf = CaptureSurface()
+        val px = Px(surf)
+        val painter = RackPainter(s2)
+        px.begin(1920, 1080, zoomOutSteps = 2, full = true, nowMs = 50L)
+        painter.draw(px, displayIndex = 0, nowMs = 50L)
+        px.end()
+
+        // Tap STAG·8 stage 2 pulse pill (sub 21), DICE·1 RHY lock (sub 1), LOOP·4 track 3 (sub 12) + rev 3 (sub 22)
+        for ((modId, sub) in listOf(stag.id to 21, dice.id to 1, loop.id to 12, loop.id to 22)) {
+            val tid = TargetId.pack(TargetId.KIND_BTN, modId, sub)
+            val tx = s2.viewports[0].hits.cxOf(tid)
+            val ty = s2.viewports[0].hits.cyOf(tid)
+            assertTrue("Wave 10 Wide button ($modId, $sub) must exist in HitMap", tx > 0)
+            s2.onTouchDown(0, tx, ty, tx.toFloat(), ty.toFloat(), 60L, isTouch = false)
+            s2.onTouchUp(0, tx, ty, 61L)
+        }
+        assertEquals(2f, s2.doc.param(stag.id, 9), 0.01f)   // Stage 2 pulses 1 -> 2
+        assertEquals(1f, s2.doc.param(dice.id, 2), 0.01f)   // RHY LOCK ON
+        assertEquals(2f, s2.doc.param(loop.id, 0), 0.01f)   // TRK 3 selected
+        assertEquals(1f, s2.doc.param(loop.id, 18), 0.01f)  // TRK 3 REV ON
     }
 }

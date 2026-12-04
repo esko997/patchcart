@@ -2,10 +2,10 @@
 
 > **Made with AI:** PatchCart is designed and directed by a human musician/developer and built extensively with AI coding assistants. Everything is open source under GPL-3.0-or-later.
 
-A 100-module pixel-art Eurorack synthesizer for **Android** (phones, tablets, foldables, dual-screen handhelds) and **Linux `x86_64` AppImage**, built on [cartridge-ui](https://github.com/esko997/cartridge-ui) with a pure C++20 DSP engine (`±5 V` audio, `1 V/oct` pitch, audio-rate modulation everywhere, 100% offline).
+A 108-module pixel-art Eurorack synthesizer for **Android** (phones, tablets, foldables, dual-screen handhelds) and **Linux `x86_64` AppImage**, built on [cartridge-ui](https://github.com/esko997/cartridge-ui) with a pure C++20 DSP engine (`±5 V` audio, `1 V/oct` pitch, audio-rate modulation everywhere, 100% offline).
 
 - **Docs & Quick Start Guide:** [esko997.github.io/patchcart](https://esko997.github.io/patchcart/)
-- **Downloads (`v1.0.0`):** [GitHub Releases](https://github.com/esko997/patchcart/releases/latest) (Android APK & Linux `x86_64` AppImage)
+- **Downloads (`v1.1.0`):** [GitHub Releases](https://github.com/esko997/patchcart/releases/latest) (Android APK & Linux `x86_64` AppImage)
 
 ---
 
@@ -23,9 +23,9 @@ A 100-module pixel-art Eurorack synthesizer for **Android** (phones, tablets, fo
 
 ## Highlights
 
-- **100 Brand-Clean Modules:** Analog/TZFM/PD/TZPM/wavetable/drawbar oscillators, vintage-inspired filters & drum voices, 16-slice breakbeat chopper (`BRK·8`), generative/polyrhythm sequencers, 16 musical scales, and deep VC FX (`RAIN·8`, `CLUD·1`, `GRAN·1`, `VOC·8`, `TAPE·3`).
+- **108 Brand-Clean Modules:** Analog/TZFM/PD/TZPM/quad/wavetable/drawbar/centroid oscillators, vintage-inspired filters & drum voices, 16-slice breakbeat chopper (`BRK·8`), 4-track varispeed micro-cassette looper (`LOOP·4`), stage pulse-count (`STAG·8`) & stochastic dice (`DICE·1`) sequencers, 4-voice chord voice-leading (`VOIC·4`), pitch-to-CV extractor (`ESP·1`), 16 musical scales, and deep VC FX.
 - **Bolted-On CV Expander Wings:** Expose modulation jacks + per-jack bipolar attenuverters for un-CV'd knobs from `EDIT` while keeping default faceplates compact.
-- **Studio Wide Mode & Folding:** Fold utilities to `28 px` spines or expand 8 flagship modules (`GRID·8`, `RAIN·8`, `JOY·1`, `BRK·8`, `HARM·8`, `VOC·8`, `CURV·8`, `SCOP·2`) into wide studio layouts.
+- **Studio Wide Mode & Folding:** Fold utilities to `28 px` spines or expand 11 flagship modules (`GRID·8`, `STAG·8`, `DICE·1`, `LOOP·4`, `RAIN·8`, `JOY·1`, `BRK·8`, `HARM·8`, `VOC·8`, `CURV·8`, `SCOP·2`) into wide studio layouts.
 - **Dedicated 16-Ch Mixing Desk (`DESK`):** Drop `DSK·4` into any rack for console EQ, comp, Aux A/B FX loops, Master Bus Glue, and 24-bit WAV recording.
 - **Built for Touch, Gamepads & Desktop:** 2× Magnified Knob Loupe, thumb `PAN` mode, top-bar `LCK` lock, edge auto-panning cables, dual-screen & tablet Split View, and built-in Blueprint Guides (`G`).
 - **Offline & Self-Contained:** Autosave/restore, JSON patch share/import, WAV export (`Music/PatchCart/` on Android, `~/.local/share/PatchCart/takes/` on Linux), zero telemetry, no `INTERNET` permission.

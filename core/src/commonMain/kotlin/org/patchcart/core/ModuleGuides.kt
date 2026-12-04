@@ -513,6 +513,47 @@ object ModuleGuides {
             "Crank TZPM for razor-sharp metallic harmonics that stay rock-solid in tune, and sweep BUS across SYM → FOLD → PWM → RING → AM!",
             "Patch a snappy envelope into IDX and a slow LFO into BUS for aggressive modern industrial leads and neurobass.",
         )
+        // Wave 10 (v1.1.0)
+        ModuleKind.SEQ_STAG8 -> ModuleGuideEntry(
+            "8-Stage pulse-count performance sequencer: each stage sets Pitch, Pulse Count (1–8), and Gate Mode (1ST, ALL, HOLD, REST, RATCH, SLIDE).",
+            "Give stage 1 three pulses on HOLD and stage 4 two pulses on RATCH for instant rubbery polyrhythmic basslines! Open WIDE mode to see all 8 stages at once.",
+            "Patch EOS into a clock divider or transpose source to evolve melodies every cycle.",
+        )
+        ModuleKind.SEQ_DICE1 -> ModuleGuideEntry(
+            "Stochastic Rhythm + Melody Dice engine with independent Rhythm Lock and Melody Lock switches plus 7 weighted scale-degree dice sliders.",
+            "Roll until a groove hooks you, tap LOCK RHY to freeze the rhythm while melody mutates — or lock melody and reshuffle the beat! Try WIDE mode for the full 7-slider mixer.",
+            "Patch a slow clock divider into REROLL so unlocked patterns refresh every 4 or 8 bars.",
+        )
+        ModuleKind.OSC_QVCO4 -> ModuleGuideEntry(
+            "Quad calibrated PolyBLEP VCO with 4 independent 1V/Oct inputs (normalled from V/O 1), 4 individual outs, warm MIX bus, and INDEP/UNISON/CHORD/OCTAVE modes.",
+            "Patch VOIC·4 V1–V4 straight into V/O 1–4 in INDEP mode for instant 4-voice polyphony, or flip to UNISON/CHORD and sweep SPREAD!",
+            "Use CV Expander on DRFT and PW for lush vintage analog supersaw pads.",
+        )
+        ModuleKind.CV_VOIC4 -> ModuleGuideEntry(
+            "4-Voice chord quantizer with 16 scales, 8 chord qualities, live Inversions, Close/Drop-2/Open/Wide voicings, Voice-Leading smoothness, and Strum.",
+            "Patch any 1-lane sequencer into ROOT and wire V1–V4 into QVCO·4! Crank LEAD so chords glide smoothly without wild octave jumps, and dial STRUM for harp sweeps.",
+            "Modulate INV CV with an LFO to animate chord voicings in real time while BASS LOCK anchors V1.",
+        )
+        ModuleKind.MOD_WOGL1 -> ModuleGuideEntry(
+            "Audio-rate chaos randomizer emitting Stepped CV, Smooth wobbled CV, erratic Woggle VCO, Ring-Mod chaos, Burst trigs, and original Attractor Snap groove-freeze.",
+            "Dial CHAOS and INFLUENCE until a wild pattern emerges, then flip SNAP to 8 or 16 (or gate SNAP TRG) to freeze the chaotic orbit into a tight looping riff!",
+            "Patch STEP to pitch, SMTH to filter cutoff, and BURST to percussion for instant self-generating West Coast textures.",
+        )
+        ModuleKind.VOX_CENT3 -> ModuleGuideEntry(
+            "3-Voice phase-locked harmonic centroid additive synth with 8 chord intervals, Gaussian partial Centroid/Flux shaping, A-E-I-O-U Vowel Tilt, and Spectral Freeze.",
+            "Sweep CENTROID and TILT for talking choir pads and organ bells; tap FREEZE (or gate FRZ) to lock a spectral timbre while notes keep playing!",
+            "Leave GATE unpatched for lush harmonic drones, or patch a sequencer into V/O + GATE for expressive plucked bell chords.",
+        )
+        ModuleKind.PLAY_ESP1 -> ModuleGuideEntry(
+            "External Signal Processor & real-time Pitch-to-CV extractor: +36 dB analog preamp, swept bandpass, envelope follower, gate extractor, and 1V/Oct pitch tracker.",
+            "Patch MIC·1, guitar, vocals, or any synth bus into IN (unpatched listens to live mic) to drive filters with ENV, fire drums with TRIG, and track melodies via PITCH!",
+            "Toggle QNT to snap extracted pitch to semitones, and tune LO/HI CUT around the fundamental for rock-solid pitch tracking.",
+        )
+        ModuleKind.FX_LOOP4 -> ModuleGuideEntry(
+            "4-Track sound-on-sound micro-cassette looper with independent varispeed (±1 oct), reverse, stereo pan, dub feedback decay, and cassette wow/flutter.",
+            "Pick TRK 1–4, tap REC to overdub layers, flip REV or drop SPD to 0.5× for ghostly half-speed tape clouds! Open WIDE mode for all 4 spinning reels and faders side-by-side.",
+            "Set DUB below 85% for evolving Frippertronics tape loops where old layers gently melt away as you record new ones.",
+        )
         else -> ModuleGuideEntry(
             kind.fullName,
             "Patch inputs at top/middle and take outputs at the bottom. Hover or focus any control for live readouts.",

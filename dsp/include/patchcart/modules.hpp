@@ -1594,6 +1594,227 @@ private:
     ParamSmoother carSm_, ratSm_, idxSm_;
 };
 
+// ============================================================================
+// Wave 10 (v1.1.0) — 100..107 (108 Modules Total!)
+// ============================================================================
+
+// 100. STAG·8 — 8-Stage Pulse-Count Performance Sequencer
+class SeqStag8 final : public Module {
+public:
+    explicit SeqStag8(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(curStage_);
+        aux[1] = static_cast<float>(curPulse_);
+        aux[2] = curPitchV_;
+        aux[3] = gateHigh_ ? 1.0f : 0.0f;
+    }
+private:
+    SchmittTrigger clkTrig_, rstTrig_;
+    float clkPhase_ = 0.0f;
+    int samplesSinceClk_ = 12000;
+    int estStepSamples_ = 12000;
+    int curStage_ = 0;
+    int curPulse_ = 0;
+    int pingDir_ = 1;
+    float targetPitchV_ = 0.0f;
+    float curPitchV_ = 0.0f;
+    bool sliding_ = false;
+    int gateCnt_ = 0;
+    bool gateHigh_ = false;
+    int ratchRem_ = 0;
+    int ratchPeriod_ = 2000;
+    int ratchTimer_ = 0;
+    int ratchPulse_ = 0;
+    int eosPulse_ = 0;
+    uint32_t rng_ = 0x57A60008u;
+};
+
+// 101. DICE·1 — Stochastic Rhythm + Melody Dice Sequencer
+class SeqDice1 final : public Module {
+public:
+    explicit SeqDice1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(stepIdx_);
+        aux[1] = static_cast<float>(lastDegree_);
+        aux[2] = static_cast<float>((rhyLocked_ ? 1 : 0) | (melLocked_ ? 2 : 0));
+        aux[3] = gateHigh_ ? 1.0f : 0.0f;
+    }
+private:
+    void rollRhythm(float density, float variation) noexcept;
+    void rollMelody(float range, float bias) noexcept;
+    SchmittTrigger clkTrig_, rstTrig_, rerollTrig_;
+    float prevRerollParam_ = 0.0f;
+    float clkPhase_ = 0.0f;
+    int samplesSinceClk_ = 12000;
+    int estStepSamples_ = 12000;
+    int stepIdx_ = 0;
+    int lastDegree_ = 0;
+    bool rhyLocked_ = false;
+    bool melLocked_ = false;
+    bool rhyHit_[16]{};
+    bool rhyAcc_[16]{};
+    bool rhyRatch_[16]{};
+    int melDeg_[16]{};
+    int melOct_[16]{};
+    float melVel_[16]{};
+    float curPitchV_ = 0.0f;
+    float curVelV_ = 3.0f;
+    int gateCnt_ = 0;
+    bool gateHigh_ = false;
+    int accCnt_ = 0;
+    int ratchTimer_ = 0;
+    uint32_t rng_ = 0xD1CE0001u;
+};
+
+// 102. QVCO·4 — Quad Precision 1V/Oct & Chord/Unison VCO
+class OscQvco4 final : public Module {
+public:
+    explicit OscQvco4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = static_cast<float>(lastMode_);
+        aux[1] = mixPeak_;
+    }
+private:
+    float phase_[4]{};
+    float triInt_[4]{};
+    float driftPh_[4]{};
+    ParamSmoother tuneSm_, spreadSm_, pwSm_;
+    int lastMode_ = 0;
+    float mixPeak_ = 0.0f;
+};
+
+// 103. VOIC·4 — 4-Voice Inversion & Voice-Leading Chord Quantizer
+class CvVoic4 final : public Module {
+public:
+    explicit CvVoic4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        for (int i = 0; i < 4; ++i) aux[i] = static_cast<float>(curSemi_[i]);
+    }
+private:
+    SchmittTrigger strumTrig_;
+    int curSemi_[4]{ 0, 4, 7, 11 };
+    int targetSemi_[4]{ 0, 4, 7, 11 };
+    int strumDelay_[4]{};
+    int lastKeySig_ = -999999;
+    int strumGateCnt_ = 0;
+    bool initialized_ = false;
+};
+
+// 104. WOGL·1 — Audio-Rate Chaos Randomizer + Attractor Snap
+class ModWogl1 final : public Module {
+public:
+    explicit ModWogl1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = steppedV_;
+        aux[1] = smoothV_;
+        aux[2] = static_cast<float>(lastSnapMode_);
+        aux[3] = clkHigh_ ? 1.0f : 0.0f;
+    }
+private:
+    SchmittTrigger clkTrig_;
+    float clkPhase_ = 0.0f;
+    bool clkHigh_ = false;
+    float steppedV_ = 0.0f;
+    float smoothV_ = 0.0f;
+    float smoothTarget_ = 0.0f;
+    float woglPh_ = 0.0f;
+    float ringPh_ = 0.0f;
+    float snapStep_[16]{};
+    float snapSmooth_[16]{};
+    int snapWrite_ = 0;
+    int snapRead_ = 0;
+    int lastSnapMode_ = 0;
+    int burstRem_ = 0;
+    int burstTimer_ = 0;
+    int burstPulse_ = 0;
+    uint32_t rng_ = 0x90661E01u;
+};
+
+// 105. CENT·3 — 3-Voice Harmonic Centroid & Vowel-Tilt Additive Synth
+class VoxCent3 final : public Module {
+public:
+    explicit VoxCent3(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = lastCent_;
+        aux[1] = lastTilt_;
+        aux[2] = frozen_ ? 1.0f : 0.0f;
+        aux[3] = env_;
+    }
+private:
+    SchmittTrigger gateTrig_;
+    float phase_[3]{};
+    float shimmerPh_ = 0.0f;
+    float frozenWeights_[8]{};
+    bool frozen_ = false;
+    float env_ = 0.0f;
+    float lastCent_ = 0.5f;
+    float lastTilt_ = 0.5f;
+    ParamSmoother tuneSm_, centSm_, tiltSm_;
+};
+
+// 106. ESP·1 — External Signal Processor & Pitch-to-CV Extractor
+class PlayEsp1 final : public Module {
+public:
+    explicit PlayEsp1(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        aux[0] = envV_;
+        aux[1] = gateHigh_ ? 1.0f : 0.0f;
+        aux[2] = detectedHz_;
+        aux[3] = clipFlag_ ? 1.0f : 0.0f;
+    }
+private:
+    float hp1_ = 0.0f, hp2_ = 0.0f, hpPrev1_ = 0.0f, hpPrev2_ = 0.0f;
+    float lp1_ = 0.0f, lp2_ = 0.0f;
+    float envV_ = 0.0f;
+    bool gateHigh_ = false;
+    bool clipFlag_ = false;
+    // Zero-crossing period tracker with 3-sample median rejection
+    bool zcArmed_ = false;
+    int samplesSinceZc_ = 0;
+    float periodHist_[3]{ 183.0f, 183.0f, 183.0f };
+    int histIdx_ = 0;
+    float smoothPeriod_ = 183.0f;
+    float detectedHz_ = 261.6256f;
+    float heldPitchV_ = 0.0f;
+};
+
+// 107. LOOP·4 — 4-Track Micro-Cassette Varispeed Looper
+class FxLoop4 final : public Module {
+public:
+    explicit FxLoop4(int32_t id);
+    void reset(float sampleRate) noexcept override;
+    void process(const ProcessContext& ctx) noexcept override;
+    void fillAuxTelemetry(float aux[4]) const noexcept override {
+        for (int i = 0; i < 4; ++i) aux[i] = headPhase_[i];
+    }
+private:
+    static constexpr int MAX_LOOP_SAMPLES = 192000; // 4.0s @ 48 kHz per track (~3.07 MB total)
+    std::vector<float> trkBuf_[4];
+    float readPos_[4]{};
+    float headPhase_[4]{};
+    float toneLp_[4]{};
+    float wobblePh_[4]{};
+    SchmittTrigger clkTrig_;
+    int samplesSinceClk_ = 24000;
+    int clkPeriod_ = 24000;
+    bool clkLocked_ = false;
+    float prevClearParam_ = 0.0f;
+};
+
 std::unique_ptr<Module> createModule(int32_t id, ModuleType type);
 
 } // namespace patchcart

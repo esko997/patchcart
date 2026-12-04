@@ -135,12 +135,21 @@ enum class ModuleKind(
     MOD_OCTA8(96,   "OCTA·8", "8-Ch Master Mod Engine",  ModuleCategory.MOD,    148, 4, 3, 8, 7),
     CV_TOOL6(97,    "TOOL·6", "6-in-1 Analog Toolbox",   ModuleCategory.CV,     138, 6, 6, 8, 4),
     OSC_PD1(98,     "PD·1",   "Phase-Distortion Osc",    ModuleCategory.OSC,    122, 0, 4, 2, 7),
-    OSC_PHAS2(99,   "PHAS·2", "Dual TZPM Complex Osc",   ModuleCategory.OSC,    138, 0, 5, 3, 8);
+    OSC_PHAS2(99,   "PHAS·2", "Dual TZPM Complex Osc",   ModuleCategory.OSC,    138, 0, 5, 3, 8),
+    // Wave 10 (v1.1.0) — 108 Modules Total!
+    SEQ_STAG8(100,  "STAG·8", "8-Stage Pulse Sequencer", ModuleCategory.SEQ,    176, 4, 4, 4, 32),
+    SEQ_DICE1(101,  "DICE·1", "Rhythm + Melody Dice",    ModuleCategory.SEQ,    172, 1, 4, 4, 19),
+    OSC_QVCO4(102,  "QVCO·4", "Quad Precision VCO",      ModuleCategory.OSC,    168, 0, 6, 5, 12),
+    CV_VOIC4(103,   "VOIC·4", "4-Voice Chord Quantizer", ModuleCategory.CV,     160, 6, 5, 5, 10),
+    MOD_WOGL1(104,  "WOGL·1", "Audio Chaos Randomizer",  ModuleCategory.MOD,    148, 2, 4, 6, 8),
+    VOX_CENT3(105,  "CENT·3", "Harmonic Centroid Synth", ModuleCategory.VOX,    156, 7, 6, 3, 11),
+    PLAY_ESP1(106,  "ESP·1",  "External Sig + Pitch CV", ModuleCategory.PLAY,   152, 5, 3, 5, 9),
+    FX_LOOP4(107,   "LOOP·4", "4-Trk Cassette Looper",   ModuleCategory.FX,     180, 3, 6, 6, 25);
 
     fun accentColor(): Int = when (this) {
         OUT_MASTER, SW_MULT, JOY_AXIS, PLAY_DSK4 -> Cart.GOLD
-        REC_WAV, MIC_ENV, VCF_SK20 -> Cart.ERROR
-        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3, CV_SH2, CV_ALU8, CV_TOOL6 -> Cart.BONE
+        REC_WAV, MIC_ENV, VCF_SK20, PLAY_ESP1 -> Cart.ERROR
+        A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3, CV_SH2, CV_ALU8, CV_TOOL6, CV_VOIC4 -> Cart.BONE
         else -> Cart.lane(accentLane)
     }
 
@@ -154,10 +163,23 @@ enum class ModuleKind(
         FX_VOC8   -> 252
         MOD_CURV8 -> 268
         SCOP_CRT  -> 256
+        SEQ_STAG8 -> 312
+        SEQ_DICE1 -> 296
+        FX_LOOP4  -> 312
         else -> 0
     }
 
     fun supportsWideMode(): Boolean = wideWidthPx() > 0
+
+    /**
+     * Modules superseded by richer successors (`FUNC·4`, `UTIL·1`, `VCA·4`, `VOIC·4`).
+     * Hidden in `+MOD` / `REPLACE` by default to keep the browser crisp (toggle in `CONF -> LEGACY MODULES`),
+     * while remaining 100% live in DSP & backward-compatible with all saved patches and presets.
+     */
+    fun isLegacySuperseded(): Boolean = when (this) {
+        SLOP_2, POL_SCALE, VCA_MIX, CV_CHRD3 -> true
+        else -> false
+    }
 }
 
 @Serializable
@@ -684,6 +706,31 @@ data class PatchDocument(
         ModuleKind.CV_TOOL6    -> mutableListOf(0.75f, 0.75f, 0.50f, 0.28f)
         ModuleKind.OSC_PD1     -> mutableListOf(0.50f, 0.42f, 0.50f, 0.45f, 0.38f, 4.0f, 0.0f)
         ModuleKind.OSC_PHAS2   -> mutableListOf(0.50f, 0.50f, 0.38f, 0.32f, 0.50f, 0.25f, 0.0f, 0.0f)
+        // Wave 10 (v1.1.0)
+        ModuleKind.SEQ_STAG8   -> mutableListOf(
+            0.00f, 0.21f, 0.30f, 0.42f, 0.50f, 0.63f, 0.50f, 0.30f, // 0..7 Pitch
+            2.0f,  1.0f,  3.0f,  1.0f,  2.0f,  1.0f,  2.0f,  1.0f,  // 8..15 Pulses (1..8)
+            1.0f,  0.0f,  2.0f,  4.0f,  1.0f,  5.0f,  0.0f,  3.0f,  // 16..23 Gate Modes
+            3.0f,  0.0f,  0.0f,  8.0f,  0.30f, 0.55f, 0.42f, 0.0f,  // 24..31 Scale, Root, Dir, Len, Glide, GateW, BPM, EditStg
+        )
+        ModuleKind.SEQ_DICE1   -> mutableListOf(
+            4.0f, 0.0f, 0.0f, 0.0f, 0.65f, 0.32f, 0.55f, 0.45f, 16.0f, 0.0f, // 0..9
+            0.95f, 0.42f, 0.78f, 0.38f, 0.88f, 0.52f, 0.68f, // 10..16 D1..D7
+            0.42f, 0.50f, // 17..18 BPM, GateLen
+        )
+        ModuleKind.OSC_QVCO4   -> mutableListOf(0.50f, 2.0f, 0.0f, 0.28f, 0.50f, 0.0f, 0.50f, 0.50f, 0.50f, 0.50f, 0.14f, 0.25f)
+        ModuleKind.CV_VOIC4    -> mutableListOf(1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.65f, 0.15f, 0.50f, 1.0f, 0.0f)
+        ModuleKind.MOD_WOGL1   -> mutableListOf(0.42f, 0.55f, 0.50f, 0.0f, 0.46f, 0.45f, 0.40f, 0.0f)
+        ModuleKind.VOX_CENT3   -> mutableListOf(0.45f, 0.50f, 0.48f, 0.40f, 0.0f, 0.50f, 0.0f, 0.62f, 0.18f, 0.25f, 0.85f)
+        ModuleKind.PLAY_ESP1   -> mutableListOf(0.45f, 0.14f, 0.85f, 0.12f, 0.38f, 0.28f, 0.25f, 0.50f, 0.0f)
+        ModuleKind.FX_LOOP4    -> mutableListOf(
+            0.0f, 0.0f, 0.84f, 0.22f, 0.72f, 0.75f, 1.0f, 0.0f, // 0..7 Sel, Rec, DubFb, Wobble, Tone, Mix, SyncLen, Clear
+            0.85f, 0.85f, 0.85f, 0.85f, // 8..11 Lvl 1..4
+            0.50f, 0.50f, 0.50f, 0.50f, // 12..15 Spd 1..4
+            0.0f,  0.0f,  0.0f,  0.0f,  // 16..19 Rev 1..4
+            0.22f, 0.42f, 0.58f, 0.78f, // 20..23 Pan 1..4
+            0.0f, // 24 Pause
+        )
     }
 
     companion object {

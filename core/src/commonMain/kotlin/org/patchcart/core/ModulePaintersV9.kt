@@ -21,7 +21,7 @@ internal object ModulePaintersV9 {
             ModuleKind.CV_TOOL6  -> drawCvTool6(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.OSC_PD1   -> drawOscPd1(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.OSC_PHAS2 -> drawOscPhas2(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> ModulePaintersV10.drawBody(rp, px, vp, m, x, y, w, h, nowMs)
         }
     }
 

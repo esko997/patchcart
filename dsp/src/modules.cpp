@@ -635,6 +635,14 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::CV_TOOL6:    return std::make_unique<CvTool6>(id);
         case ModuleType::OSC_PD1:     return std::make_unique<OscPd1>(id);
         case ModuleType::OSC_PHAS2:   return std::make_unique<OscPhas2>(id);
+        case ModuleType::SEQ_STAG8:   return std::make_unique<SeqStag8>(id);
+        case ModuleType::SEQ_DICE1:   return std::make_unique<SeqDice1>(id);
+        case ModuleType::OSC_QVCO4:   return std::make_unique<OscQvco4>(id);
+        case ModuleType::CV_VOIC4:    return std::make_unique<CvVoic4>(id);
+        case ModuleType::MOD_WOGL1:   return std::make_unique<ModWogl1>(id);
+        case ModuleType::VOX_CENT3:   return std::make_unique<VoxCent3>(id);
+        case ModuleType::PLAY_ESP1:   return std::make_unique<PlayEsp1>(id);
+        case ModuleType::FX_LOOP4:    return std::make_unique<FxLoop4>(id);
     }
     return nullptr;
 }

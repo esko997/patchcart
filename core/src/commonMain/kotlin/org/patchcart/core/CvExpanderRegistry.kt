@@ -151,6 +151,16 @@ object CvExpanderRegistry {
         ModuleKind.OSC_PD1     -> listOf(s(2, "L2.T", 6), s(3, "DCW", 2), s(4, "DEC", 2))
         ModuleKind.OSC_PHAS2   -> listOf(s(3, "FOLD", 2), s(4, "SYM", 0))
 
+        // Wave 10 (v1.1.0)
+        ModuleKind.SEQ_STAG8   -> listOf(s(28, "GLID", 4), s(29, "GT.W", 4), s(30, "BPM", 4))
+        ModuleKind.SEQ_DICE1   -> listOf(s(5, "VAR", 1), s(6, "RNG", 1), s(7, "BIAS", 1), s(18, "GT.W", 1))
+        ModuleKind.OSC_QVCO4   -> listOf(s(4, "PW", 0), s(5, "FM", 0), s(10, "DRFT", 0), s(11, "DRIV", 0))
+        ModuleKind.CV_VOIC4    -> listOf(s(5, "LEAD", 6), s(6, "STRM", 6), s(7, "OCT", 6))
+        ModuleKind.MOD_WOGL1   -> listOf(s(2, "INFL", 2), s(4, "AUDP", 2), s(5, "SLEW", 2), s(6, "BRST", 2))
+        ModuleKind.VOX_CENT3   -> listOf(s(1, "TONC", 7), s(7, "DEC", 7), s(8, "DET", 7), s(9, "DRIV", 7))
+        ModuleKind.PLAY_ESP1   -> listOf(s(0, "GAIN", 5), s(1, "LO.C", 5), s(3, "ATK", 5), s(4, "REL", 5))
+        ModuleKind.FX_LOOP4    -> listOf(s(3, "WOBL", 3), s(4, "TONE", 3), s(5, "MIX", 3), s(8, "L1", 3), s(9, "L2", 3), s(10, "L3", 3), s(11, "L4", 3))
+
         // Pure routing, display, or fully base-CV'd modules (skip to keep UX crisp!)
         else -> emptyList()
     }

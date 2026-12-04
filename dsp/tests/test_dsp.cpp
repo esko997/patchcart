@@ -953,12 +953,12 @@ int main() {
         std::cout << "[PASS] 16 Musical Scales verified across QNT·2, CHRD·3 & MARK·1\n";
     }
 
-    // 20. Hardening Torture Fuzz: All 100 Module Types (0..99) with hot inputs, param extremes (0/0.5/1),
+    // 20. Hardening Torture Fuzz: All 108 Module Types (0..107) with hot inputs, param extremes (0/0.5/1),
     //     CV Expander modulation, and self-feedback loops — zero NaN, zero Inf, bounded output!
     {
         std::vector<float> buf(256 * 2, 0.0f);
         int tested = 0;
-        constexpr int kModuleCount = static_cast<int>(ModuleType::OSC_PHAS2) + 1;
+        constexpr int kModuleCount = static_cast<int>(ModuleType::FX_LOOP4) + 1;
         for (int t = 0; t < kModuleCount; ++t) {
             const auto mt = static_cast<ModuleType>(t);
             Engine eng(SR);
@@ -1003,9 +1003,9 @@ int main() {
             }
             tested++;
         }
-        if (tested != 100) return fail("Expected 100 module types in torture fuzz");
-        std::cout << "[PASS] 100-Module Torture Fuzz (hot inputs + CV Expander + feedback + 0/0.5/1 sweeps): "
-                  << tested << "/100 finite & bounded!\n";
+        if (tested != 108) return fail("Expected 108 module types in torture fuzz");
+        std::cout << "[PASS] 108-Module Torture Fuzz (hot inputs + CV Expander + feedback + 0/0.5/1 sweeps): "
+                  << tested << "/108 finite & bounded!\n";
     }
 
     // 21. 44.1 kHz Sample-Rate Accuracy + Clickless Preset-Swap Fade-In Ramp
@@ -1082,6 +1082,119 @@ int main() {
 
         std::cout << "[PASS] Tactile Jack-Plug Micro-Click verified (plug peak=" << pk
                   << ", tail=" << tailPk << ", muted=" << mutedPk << ")\n";
+    }
+
+    // 23. Wave 10 Modules (100..107): STAG·8, DICE·1, QVCO·4, VOIC·4, WOGL·1, CENT·3, ESP·1, LOOP·4
+    {
+        // 23a. STAG·8 + DICE·1 -> VOIC·4 -> QVCO·4 + CENT·3 + WOGL·1 -> OUT_MASTER
+        Engine eng(SR);
+        int32_t stag = eng.addModule(ModuleType::SEQ_STAG8);
+        int32_t dice = eng.addModule(ModuleType::SEQ_DICE1);
+        int32_t voic = eng.addModule(ModuleType::CV_VOIC4);
+        int32_t qvco = eng.addModule(ModuleType::OSC_QVCO4);
+        int32_t wogl = eng.addModule(ModuleType::MOD_WOGL1);
+        int32_t cent = eng.addModule(ModuleType::VOX_CENT3);
+        int32_t out  = eng.addModule(ModuleType::OUT_MASTER);
+
+        eng.setParam(qvco, 1, 0.0f); // INDEP mode tracking all 4 VOIC·4 outs!
+        eng.setParam(voic, 5, 0.85f); // strong voice-leading
+        eng.setParam(voic, 6, 0.25f); // strum
+        eng.setParam(wogl, 3, 1.0f);  // Attractor Snap 8!
+
+        eng.addCable(stag, 0, voic, 0); // STAG·8 pitch -> VOIC·4 root
+        eng.addCable(stag, 1, voic, 3); // STAG·8 gate  -> VOIC·4 strum trig
+        eng.addCable(voic, 0, qvco, 0);
+        eng.addCable(voic, 1, qvco, 1);
+        eng.addCable(voic, 2, qvco, 2);
+        eng.addCable(voic, 3, qvco, 3);
+        eng.addCable(dice, 0, cent, 0); // DICE·1 pitch -> CENT·3 V/O
+        eng.addCable(dice, 1, cent, 1); // DICE·1 gate  -> CENT·3 GATE
+        eng.addCable(wogl, 1, cent, 2); // WOGL·1 smooth -> CENT·3 CENTROID CV
+        eng.addCable(qvco, 4, out, 0);
+        eng.addCable(cent, 0, out, 1);
+        eng.commit();
+
+        std::vector<float> buf(48000 * 2, 0.0f);
+        for (int b = 0; b < 48000 / 256; ++b) {
+            eng.render(buf.data() + b * 256 * 2, 256);
+        }
+        float pkL = 0.0f, pkR = 0.0f;
+        for (size_t i = 0; i < buf.size(); i += 2) {
+            if (!std::isfinite(buf[i]) || !std::isfinite(buf[i + 1])) {
+                return fail("Wave 10 patch produced NaN/Inf");
+            }
+            pkL = std::max(pkL, std::fabs(buf[i]));
+            pkR = std::max(pkR, std::fabs(buf[i + 1]));
+        }
+        if (pkL < 0.05f || pkR < 0.05f) {
+            return fail("Wave 10 QVCO·4/CENT·3 patch produced silent output");
+        }
+
+        // 23b. ESP·1 Pitch-to-CV tracking of 440 Hz A4 (approx +0.75 V relative to C4=261.63 Hz)
+        Engine espEng(SR);
+        int32_t vco = espEng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t esp = espEng.addModule(ModuleType::PLAY_ESP1);
+        int32_t outE = espEng.addModule(ModuleType::OUT_MASTER);
+        // Set VCO_COMPLEX to A4 (+9 semitones above C4): tune 0.5 + 9/48 = 0.6875 -> use sine out (port 2)
+        espEng.setParam(vco, 0, 0.5f + 9.0f / 48.0f);
+        espEng.setParam(esp, 0, 0.35f); // clean gain
+        espEng.setParam(esp, 8, 1.0f);  // chromatic quantize
+        espEng.addCable(vco, 2, esp, 0); // sine -> ESP IN
+        espEng.addCable(esp, 1, outE, 0); // BPF out -> master
+        espEng.commit();
+
+        std::vector<float> ebuf(256 * 2, 0.0f);
+        for (int b = 0; b < 80; ++b) espEng.render(ebuf.data(), 256);
+        EngineTelemetry etel{};
+        espEng.readTelemetry(etel);
+        float detHz = 0.0f;
+        for (int m = 0; m < etel.moduleCount; ++m) {
+            if (etel.modules[m].moduleId == esp) detHz = etel.modules[m].aux[2];
+        }
+        if (detHz < 380.0f || detHz > 500.0f) {
+            std::string msg = "ESP·1 failed to track ~440 Hz sine wave (detected " + std::to_string(detHz) + " Hz)";
+            return fail(msg.c_str());
+        }
+
+        // 23c. LOOP·4 Sound-on-Sound Overdub -> Playback -> Clear
+        Engine loopEng(SR);
+        int32_t lvco = loopEng.addModule(ModuleType::VCO_COMPLEX);
+        int32_t loop = loopEng.addModule(ModuleType::FX_LOOP4);
+        int32_t lout = loopEng.addModule(ModuleType::OUT_MASTER);
+        loopEng.setParam(loop, 0, 0.0f); // TRK 1
+        loopEng.setParam(loop, 1, 1.0f); // REC ON
+        loopEng.setParam(loop, 5, 1.0f); // 100% wet
+        loopEng.setParam(loop, 6, 0.0f); // 1s loop
+        int32_t inCable = loopEng.addCable(lvco, 2, loop, 0);
+        loopEng.addCable(loop, 2, lout, 0); // TRK 1 out -> L
+        loopEng.commit();
+
+        std::vector<float> lbuf(256 * 2, 0.0f);
+        for (int b = 0; b < 40; ++b) loopEng.render(lbuf.data(), 256);
+        // Stop recording and unplug VCO: loop track 1 must still play back recorded audio!
+        loopEng.setParam(loop, 1, 0.0f);
+        loopEng.removeCable(inCable);
+        loopEng.commit();
+        // Advance ~1s so playhead wraps back into the recorded segment
+        float loopPk = 0.0f;
+        for (int b = 0; b < 220; ++b) {
+            loopEng.render(lbuf.data(), 256);
+            for (int k = 0; k < 256; ++k) loopPk = std::max(loopPk, std::fabs(lbuf[k * 2]));
+        }
+        if (loopPk < 0.05f) return fail("LOOP·4 did not play back overdubbed tape audio");
+
+        // Trigger CLEAR and verify track goes silent!
+        loopEng.setParam(loop, 7, 1.0f);
+        for (int b = 0; b < 16; ++b) loopEng.render(lbuf.data(), 256);
+        float clearedPk = 0.0f;
+        for (int b = 0; b < 16; ++b) {
+            loopEng.render(lbuf.data(), 256);
+            for (int k = 0; k < 256; ++k) clearedPk = std::max(clearedPk, std::fabs(lbuf[k * 2]));
+        }
+        if (clearedPk > 1e-3f) return fail("LOOP·4 CLEAR did not silence track 1");
+
+        std::cout << "[PASS] Wave 10 (100..107) verified: pkL=" << pkL << " pkR=" << pkR
+                  << " ESP_Hz=" << detHz << " LOOP_pk=" << loopPk << " cleared=" << clearedPk << "\n";
     }
 
     return 0;

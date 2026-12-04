@@ -766,6 +766,118 @@ object ParamFormat {
                 7 -> if (v >= 0.5f) "MOD LFO" else "MOD AUD"
                 else -> pct
             }
+            // Wave 10 (v1.1.0)
+            ModuleKind.SEQ_STAG8 -> when (paramIdx) {
+                in 0..7 -> "S${paramIdx + 1} +${(v * 24f).roundToInt()}ST"
+                in 8..15 -> "S${paramIdx - 7} ×${v.roundToInt().coerceIn(1, 8)}"
+                in 16..23 -> arrayOf("1ST", "ALL", "HOLD", "REST", "RATCH", "SLIDE")[v.roundToInt().coerceIn(0, 5)]
+                24 -> WAVE6_SCALES[v.roundToInt().coerceIn(0, 15)]
+                25 -> "KEY ${NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]}"
+                26 -> arrayOf("FWD", "REV", "PING", "RAND")[v.roundToInt().coerceIn(0, 3)]
+                27 -> "${v.roundToInt().coerceIn(1, 8)} STG"
+                28 -> "GLD ${(4 + (v * 160f).roundToInt())}MS"
+                29 -> "GATE $pct"
+                30 -> "${(60f + v * 140f).roundToInt()} BPM"
+                31 -> "STAGE ${v.roundToInt().coerceIn(0, 7) + 1}"
+                else -> pct
+            }
+            ModuleKind.SEQ_DICE1 -> when (paramIdx) {
+                0 -> WAVE6_SCALES[v.roundToInt().coerceIn(0, 15)]
+                1 -> "KEY ${NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]}"
+                2 -> if (v >= 0.5f) "RHY LOCK" else "RHY LIVE"
+                3 -> if (v >= 0.5f) "MEL LOCK" else "MEL LIVE"
+                4 -> "DENS $pct"
+                5 -> "VAR $pct"
+                6 -> "${(1 + (v * 2f).roundToInt()).coerceIn(1, 3)} OCT"
+                7 -> "BIAS $pct"
+                8 -> "${v.roundToInt().coerceIn(4, 16)} STP"
+                9 -> "REROLL"
+                in 10..16 -> "D${paramIdx - 9} $pct"
+                17 -> "${(60f + v * 140f).roundToInt()} BPM"
+                18 -> "GATE $pct"
+                else -> pct
+            }
+            ModuleKind.OSC_QVCO4 -> when (paramIdx) {
+                0 -> "${noteName(((v - 0.5f) * 48f).roundToInt())} ${hzStr(261.6256 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> arrayOf("INDEP", "UNISON", "CHORD", "OCTAVE")[v.roundToInt().coerceIn(0, 3)]
+                2 -> arrayOf("SAW", "TRI", "PLS", "SIN")[v.roundToInt().coerceIn(0, 3)]
+                3 -> "SPRD $pct"
+                4 -> "PW ${(10 + (v * 80f).roundToInt())}%"
+                5 -> "FM $pct"
+                in 6..9 -> "T${paramIdx - 5} ${signedInt(((v - 0.5f) * 14f).roundToInt())}ST"
+                10 -> "DRFT $pct"
+                11 -> "DRIV $pct"
+                else -> pct
+            }
+            ModuleKind.CV_VOIC4 -> when (paramIdx) {
+                0 -> WAVE6_SCALES[v.roundToInt().coerceIn(0, 15)]
+                1 -> "KEY ${NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]}"
+                2 -> arrayOf("DIAT", "MAJ7", "MIN7", "DOM7", "SUS4", "ADD9", "MIN9", "DIM7")[v.roundToInt().coerceIn(0, 7)]
+                3 -> arrayOf("ROOT", "1ST", "2ND", "3RD")[v.roundToInt().coerceIn(0, 3)]
+                4 -> arrayOf("CLOSE", "DROP2", "OPEN", "WIDE")[v.roundToInt().coerceIn(0, 3)]
+                5 -> "LEAD $pct"
+                6 -> "${(v * 120f).roundToInt()} MS"
+                7 -> "${signedInt(((v - 0.5f) * 4f).roundToInt())} OCT"
+                8 -> if (v >= 0.5f) "BASS LCK" else "BASS FREE"
+                9 -> if (v >= 0.5f) "LATCH" else "CONT"
+                else -> pct
+            }
+            ModuleKind.MOD_WOGL1 -> when (paramIdx) {
+                0 -> hzStr(0.35 * 2.0.pow(v * 6.8))
+                1 -> "CHAOS $pct"
+                2 -> "INFL $pct"
+                3 -> arrayOf("FREE", "SNAP 8", "SNAP 16")[v.roundToInt().coerceIn(0, 2)]
+                4 -> hzStr(55.0 * 2.0.pow(v * 5.0))
+                5 -> "SLEW $pct"
+                6 -> "BRST $pct"
+                7 -> if (v >= 0.5f) "UNI 0..5V" else "BIP ±5V"
+                else -> pct
+            }
+            ModuleKind.VOX_CENT3 -> when (paramIdx) {
+                0 -> "${noteName(((v - 0.5f) * 48f).roundToInt())} ${hzStr(130.8128 * 2.0.pow((v - 0.5) * 4.0))}"
+                1 -> "TONC $pct"
+                2 -> "CENT $pct"
+                3 -> "FLUX $pct"
+                4 -> arrayOf("MAJ", "MIN", "5TH", "SUS4", "MAJ7", "MIN7", "OCT", "JUST")[v.roundToInt().coerceIn(0, 7)]
+                5 -> arrayOf("A", "E", "I", "O", "U")[(v * 4f).roundToInt().coerceIn(0, 4)] + " $pct"
+                6 -> if (v >= 0.5f) "FROZEN" else "LIVE"
+                7 -> "DEC ${(45 + (v * 2100f).roundToInt())}MS"
+                8 -> "DET $pct"
+                9 -> "DRIV $pct"
+                10 -> "LVL $pct"
+                else -> pct
+            }
+            ModuleKind.PLAY_ESP1 -> when (paramIdx) {
+                0 -> "+${(v * 36f).roundToInt()} dB"
+                1 -> "LO ${hzStr(20.0 * 2.0.pow(v * 6.6))}"
+                2 -> "HI ${hzStr(220.0 * 2.0.pow(v * 6.0))}"
+                3 -> "ATK ${(1 + (v * 149f).roundToInt())}MS"
+                4 -> "REL ${(15 + (v * 785f).roundToInt())}MS"
+                5 -> "THR $pct"
+                6 -> "TRK $pct"
+                7 -> "OFS ${signedInt(((v - 0.5f) * 48f).roundToInt())}ST"
+                8 -> if (v >= 0.5f) "QNT SEMI" else "QNT FREE"
+                else -> pct
+            }
+            ModuleKind.FX_LOOP4 -> when (paramIdx) {
+                0 -> "TRK ${v.roundToInt().coerceIn(0, 3) + 1}"
+                1 -> if (v >= 0.5f) "OVERDUB" else "PLAY"
+                2 -> "DUB $pct"
+                3 -> "WOBL $pct"
+                4 -> "TONE $pct"
+                5 -> "MIX $pct"
+                6 -> "${v.roundToInt().coerceIn(0, 3) + 1}S LOOP"
+                7 -> "CLEAR"
+                in 8..11 -> "L${paramIdx - 7} $pct"
+                in 12..15 -> {
+                    val mul = 2.0.pow((v - 0.5) * 2.0)
+                    "S${paramIdx - 11} ${(mul * 100.0).roundToInt() / 100.0}×"
+                }
+                in 16..19 -> if (v >= 0.5f) "T${paramIdx - 15} REV" else "T${paramIdx - 15} FWD"
+                in 20..23 -> "P${paramIdx - 19} ${signedPct((v - 0.5f) * 200f)}"
+                24 -> if (v >= 0.5f) "PAUSED" else "RUN"
+                else -> pct
+            }
             else -> pct
         }
     }
@@ -1005,6 +1117,23 @@ object ParamFormat {
                                   else arrayOf("V/OCT", "DIST CV", "TRIG", "SYNC").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.OSC_PHAS2   -> if (isOut) arrayOf("FINAL", "CARRIER", "MOD OUT").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("CAR V/O", "MOD V/O", "IDX CV", "BUS CV", "EXT PM").getOrElse(portIdx) { "I$portIdx" }
+        // Wave 10 (v1.1.0)
+        ModuleKind.SEQ_STAG8   -> if (isOut) arrayOf("PITCH", "GATE", "RATCH", "EOS").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK", "RST", "DIR CV", "TRANS").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.SEQ_DICE1   -> if (isOut) arrayOf("PITCH", "GATE", "ACC", "VEL").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK", "RST", "DENS CV", "REROLL").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.OSC_QVCO4   -> if (isOut) arrayOf("OUT 1", "OUT 2", "OUT 3", "OUT 4", "MIX").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/O 1", "V/O 2", "V/O 3", "V/O 4", "FM", "SPRD CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.CV_VOIC4    -> if (isOut) arrayOf("V1", "V2", "V3", "V4", "STRM GT").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("ROOT V/O", "INV CV", "QUAL CV", "STRM TRG", "SPRD CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.MOD_WOGL1   -> if (isOut) arrayOf("STEP", "SMTH", "WOGL", "RING", "BURST", "CLK OUT").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("CLK", "RATE CV", "CHAOS CV", "SNAP TRG").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.VOX_CENT3   -> if (isOut) arrayOf("HARM", "CHIME", "SUB").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("V/OCT", "GATE", "CENT CV", "FLUX CV", "TILT CV", "FREEZE").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.PLAY_ESP1   -> if (isOut) arrayOf("AMP OUT", "BPF OUT", "ENV", "TRIG", "PITCH").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN", "BPF CV", "THR CV").getOrElse(portIdx) { "I$portIdx" }
+        ModuleKind.FX_LOOP4    -> if (isOut) arrayOf("MIX L", "MIX R", "TRK 1", "TRK 2", "TRK 3", "TRK 4").getOrElse(portIdx) { "O$portIdx" }
+                                  else arrayOf("IN L", "IN R", "CLK", "REC TRG", "SPD CV", "DUB CV").getOrElse(portIdx) { "I$portIdx" }
         }
     }
 
@@ -1687,6 +1816,107 @@ object ParamFormat {
             5 -> "Wave-Bus" to "morphs continuously: SYM → FOLD → PWM → RING → AM"
             6 -> "Cross-Sync" to "hard-syncs carrier phase to modulator wrap"
             else -> "Mod Range" to "switches modulator between Audio-rate & slow LFO"
+        }
+        // Wave 10 (v1.1.0)
+        ModuleKind.SEQ_STAG8 -> when (paramIdx) {
+            in 0..7 -> "Stage ${paramIdx + 1} Pitch" to "quantized pitch offset for stage ${paramIdx + 1}"
+            in 8..15 -> "Stage ${paramIdx - 7} Pulses" to "how many clock pulses stage ${paramIdx - 7} holds (1–8)"
+            in 16..23 -> "Stage ${paramIdx - 15} Gate" to "1ST, ALL, HOLD, REST, RATCH (3× burst), or SLIDE"
+            24 -> "Scale" to "quantizer scale (16 musical scales)"
+            25 -> "Root Key" to "tonic key transpose (C..B)"
+            26 -> "Direction" to "playhead mode: FWD, REV, PING-PONG, or RAND"
+            27 -> "Stage Length" to "number of active stages (1–8)"
+            28 -> "Glide Time" to "portamento slew time on SLIDE stages"
+            29 -> "Gate Width" to "duty cycle of triggered pulse gates"
+            30 -> "Internal BPM" to "fallback clock tempo when CLK is unpatched"
+            else -> "Selected Stage" to "stage currently focused for compact editing"
+        }
+        ModuleKind.SEQ_DICE1 -> when (paramIdx) {
+            0 -> "Scale" to "quantizer scale (16 musical scales)"
+            1 -> "Root Key" to "tonic key transpose (C..B)"
+            2 -> "Rhythm Lock" to "freezes the 16-step rhythm dice loop while melody mutates"
+            3 -> "Melody Lock" to "freezes the 16-step melody loop while rhythm mutates"
+            4 -> "Density" to "probability of firing notes on each step"
+            5 -> "Variation" to "accent & ratchet probability on active notes"
+            6 -> "Octave Range" to "melodic pitch span (1 to 3 octaves)"
+            7 -> "Octave Bias" to "tilts dice toward lower or upper octaves"
+            8 -> "Loop Length" to "active step length when locked (4–16 steps)"
+            9 -> "Roll Dice" to "immediately rolls fresh patterns for unlocked lanes"
+            in 10..16 -> "Degree ${paramIdx - 9} Weight" to "relative probability of rolling scale degree ${paramIdx - 9}"
+            17 -> "Internal BPM" to "fallback clock tempo when CLK is unpatched"
+            else -> "Gate Width" to "duration of generated note gates"
+        }
+        ModuleKind.OSC_QVCO4 -> when (paramIdx) {
+            0 -> "Master Tune" to "1V/oct base pitch across all 4 VCO cores"
+            1 -> "Stack Mode" to "INDEP (4×1V/oct), UNISON swarm, CHORD stack, or OCTAVE"
+            2 -> "Waveform" to "PolyBLEP Saw, Triangle, Pulse, or Sine"
+            3 -> "Spread" to "unison detune width or chord voicing selector"
+            4 -> "Pulse Width" to "duty cycle when Waveform = PLS"
+            5 -> "FM Depth" to "shared exponential FM depth across all 4 oscillators"
+            in 6..9 -> "VCO ${paramIdx - 5} Trim" to "individual pitch offset (±7 semitones)"
+            10 -> "Analog Drift" to "gentle independent thermal pitch wander"
+            else -> "Mix Drive" to "warm analog saturation on the summed MIX bus"
+        }
+        ModuleKind.CV_VOIC4 -> when (paramIdx) {
+            0 -> "Scale" to "quantizer scale for ROOT and diatonic chords"
+            1 -> "Key" to "tonic scale root (C..B)"
+            2 -> "Chord Quality" to "DIATONIC 7th or explicit MAJ7/MIN7/DOM7/SUS4/ADD9/MIN9/DIM7"
+            3 -> "Inversion" to "rotates chord voices: ROOT, 1ST, 2ND, or 3RD inversion"
+            4 -> "Voicing" to "CLOSE, DROP-2, OPEN, or WIDE stereo spread"
+            5 -> "Voice Leading" to "smoothly folds upper voices to nearest octave on chord changes"
+            6 -> "Strum Time" to "staggers V1→V4 note updates for harp/guitar arpeggio sweeps"
+            7 -> "Octave" to "master octave transpose (±2 oct)"
+            8 -> "Bass Lock" to "anchors V1 on root pitch while V2–V4 voice-lead smoothly"
+            else -> "Trigger Mode" to "CONT (continuous) or LATCH on STRUM TRG rising edge"
+        }
+        ModuleKind.MOD_WOGL1 -> when (paramIdx) {
+            0 -> "Internal Rate" to "clock speed when external CLK is unpatched"
+            1 -> "Chaos" to "stepped/smooth/VCO woggle instability & divergence"
+            2 -> "Influence" to "ego/id blend from smooth inertia to wild jumps"
+            3 -> "Attractor Snap" to "FREE chaos, or lock last 8 / 16 chaotic steps into a groove loop!"
+            4 -> "Audio Pitch" to "base frequency of erratic WOGL & RING audio oscillators"
+            5 -> "Smooth Slew" to "inertia on the SMTH random CV output"
+            6 -> "Burst Density" to "probability & length of clock-rate trigger bursts"
+            else -> "Voltage Range" to "bipolar ±5V or unipolar 0..+5V CV outs"
+        }
+        ModuleKind.VOX_CENT3 -> when (paramIdx) {
+            0 -> "Pitch" to "base 1V/oct fundamental across the 3 phase-locked voices"
+            1 -> "Tonic Spread" to "scales harmonic interval spread across the 3 voices"
+            2 -> "Centroid" to "spectral center of gravity across 8 harmonic partials"
+            3 -> "Flux" to "harmonic bandwidth & glassy phase-modulation shimmer"
+            4 -> "Interval" to "3-voice chord voicing (MAJ, MIN, 5TH, SUS4, MAJ7, MIN7, OCT, JUST)"
+            5 -> "Vowel Tilt" to "morphs spectral formant shape across A-E-I-O-U vowels"
+            6 -> "Spectral Freeze" to "locks current harmonic partial weights in place"
+            7 -> "Decay" to "internal vactrol LPG decay (drones continuously if GATE unpatched)"
+            8 -> "Detune" to "choral shimmer between the 3 voices"
+            9 -> "Drive" to "warm harmonic saturation"
+            else -> "Level" to "master output gain"
+        }
+        ModuleKind.PLAY_ESP1 -> when (paramIdx) {
+            0 -> "Preamp Gain" to "+0 to +36 dB analog soft-clipping input stage"
+            1 -> "Low Cut" to "2-pole high-pass filter cutoff (20 Hz–2 kHz)"
+            2 -> "High Cut" to "2-pole low-pass filter cutoff (220 Hz–14 kHz)"
+            3 -> "Env Attack" to "envelope follower rise time (1–150 ms)"
+            4 -> "Env Release" to "envelope follower decay time (15–800 ms)"
+            5 -> "Gate Threshold" to "envelope level required to fire TRIG output"
+            6 -> "Track Smooth" to "smoothing on the real-time pitch-to-CV extractor"
+            7 -> "Pitch Offset" to "±2 octave calibration offset on extracted PITCH CV"
+            else -> "Quantize" to "FREE continuous pitch tracking or SEMI chromatic snap"
+        }
+        ModuleKind.FX_LOOP4 -> when (paramIdx) {
+            0 -> "Active Track" to "selects cassette track 1–4 for REC overdub & CLEAR"
+            1 -> "Overdub Rec" to "live sound-on-sound overdub onto the selected track"
+            2 -> "Dub Feedback" to "tape retention during overdub (<85% fades old layers gently)"
+            3 -> "Tape Wobble" to "micro-cassette wow, flutter & warm saturation"
+            4 -> "Tape Tone" to "cassette head high-frequency rolloff"
+            5 -> "Dry/Wet Mix" to "blends input signal with the 4 tape tracks"
+            6 -> "Loop Window" to "1s / 2s / 3s / 4s loop length (or synced multiples of CLK)"
+            7 -> "Clear Track" to "erases audio on the selected cassette track"
+            in 8..11 -> "Track ${paramIdx - 7} Level" to "cassette playback fader for track ${paramIdx - 7}"
+            in 12..15 -> "Track ${paramIdx - 11} Speed" to "varispeed playback 0.5× (-1 oct) to 2.0× (+1 oct)"
+            in 16..19 -> "Track ${paramIdx - 15} Rev" to "flips tape direction between forward & reverse"
+            in 20..23 -> "Track ${paramIdx - 19} Pan" to "stereo pan position of track ${paramIdx - 19}"
+            else -> "Tape Pause" to "pauses/resumes all 4 micro-cassette tape heads"
         }
         else -> kind.title to kind.fullName
     }
