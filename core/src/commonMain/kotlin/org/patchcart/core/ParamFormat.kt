@@ -1177,7 +1177,12 @@ object ParamFormat {
             in 10..17 -> "Step Gate" to "enable or mute trigger"
             else -> "Param" to ""
         }
+        ModuleKind.BUS_6 -> "Bus Bank" to "selects 6-channel inter-display summing bank (A:1–6 .. D:19–24)"
         ModuleKind.OUT_MASTER -> "Master Level" to "final stereo output volume"
+        ModuleKind.REC_WAV -> when (paramIdx) {
+            0 -> "Record Arm" to "starts or stops 24-bit stereo WAV tape recording"
+            else -> "Save Take" to "finalizes and writes the recorded WAV take to storage"
+        }
         ModuleKind.VCA_MIX -> when (paramIdx) {
             in 0..3 -> "Channel Level" to "VCA/aux gain into mix"
             4 -> "Response" to "exponential or linear VCA curve"

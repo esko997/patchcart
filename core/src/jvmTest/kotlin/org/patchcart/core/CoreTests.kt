@@ -1846,4 +1846,87 @@ class CoreTests {
         assertEquals(2f, s2.doc.param(loop.id, 0), 0.01f)   // TRK 3 selected
         assertEquals(1f, s2.doc.param(loop.id, 18), 0.01f)  // TRK 3 REV ON
     }
+
+    @Test
+    fun v111All108ModulesBlueprintControlsAndJacksAuditZeroMisalignedOrMislabeledPins() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        val painter = RackPainter(session)
+        val surf = CaptureSurface()
+        val px = Px(surf)
+        px.begin(1280, 720, zoomOutSteps = 0, full = true, nowMs = 10L)
+
+        // 1. Audit EVERY SINGLE ONE of the 108 modules in Blueprint 2.CONTROLS & 3.JACKS!
+        for (kind in ModuleKind.entries) {
+            val faceMinX = 20
+            val faceMaxX = 20 + kind.widthPx
+            val faceMinY = 20
+            val faceMaxY = 20 + RackPainter.ROW_HEIGHT_3U
+
+            // 2.CONTROLS audit
+            val ctrl = painter.auditGuideCalloutsForTest(px, kind, tab = 1)
+            val seenCtrlPins = HashSet<Long>()
+            for ((idx, c) in ctrl.withIndex()) {
+                assertTrue(
+                    "${kind.title} CONTROLS #${idx + 1} (${c.title}) pin (${c.pinX},${c.pinY}) out of faceplate [$faceMinX..$faceMaxX, $faceMinY..$faceMaxY]",
+                    c.pinX in faceMinX..faceMaxX && c.pinY in faceMinY..faceMaxY,
+                )
+                assertTrue(
+                    "${kind.title} CONTROLS #${idx + 1} fell back to generic title '${c.title}'",
+                    c.title != "Param" && c.title != "${kind.title} Mode" && c.title != kind.title,
+                )
+                assertTrue(
+                    "${kind.title} CONTROLS #${idx + 1} (${c.title}) has blank description",
+                    c.desc.isNotBlank(),
+                )
+                val key = (c.pinX.toLong() shl 16) or c.pinY.toLong()
+                assertTrue(
+                    "${kind.title} CONTROLS #${idx + 1} (${c.title}) collides on exact pin (${c.pinX},${c.pinY})",
+                    seenCtrlPins.add(key),
+                )
+            }
+            if (kind != ModuleKind.SHFT_4 && kind != ModuleKind.BOOL_4) {
+                assertTrue("${kind.title} must have at least 1 Blueprint control callout", ctrl.isNotEmpty())
+            }
+
+            // 3.JACKS audit
+            val jacks = painter.auditGuideCalloutsForTest(px, kind, tab = 2)
+            assertTrue("${kind.title} must have at least 1 Blueprint jack callout", jacks.isNotEmpty())
+            val seenJackPins = HashSet<Long>()
+            for ((idx, j) in jacks.withIndex()) {
+                assertTrue(
+                    "${kind.title} JACKS #${idx + 1} (${j.title}) pin (${j.pinX},${j.pinY}) out of faceplate [$faceMinX..$faceMaxX, $faceMinY..$faceMaxY]",
+                    j.pinX in faceMinX..faceMaxX && j.pinY in faceMinY..faceMaxY,
+                )
+                val key = (j.pinX.toLong() shl 16) or j.pinY.toLong()
+                assertTrue(
+                    "${kind.title} JACKS #${idx + 1} (${j.title}) collides on exact pin (${j.pinX},${j.pinY})",
+                    seenJackPins.add(key),
+                )
+            }
+        }
+
+        // 2. Exact regression check on TURG·1 (the exact playtest report!):
+        //    Must have 5 exact controls in visual top-to-bottom order with ZERO phantom 6th RESERVED param
+        //    and Loop Length / Scale Quantizer pinned cleanly to buttons sub=0 and sub=1!
+        val turgCtrl = painter.auditGuideCalloutsForTest(px, ModuleKind.SEQ_TURG1, tab = 1)
+        assertEquals(5, turgCtrl.size)
+        assertEquals("Loop Length", turgCtrl[0].title)
+        assertEquals(TargetId.KIND_BTN, turgCtrl[0].targetKind)
+        assertEquals(0, turgCtrl[0].subIdx)
+        assertEquals("Scale Quantizer", turgCtrl[1].title)
+        assertEquals(TargetId.KIND_BTN, turgCtrl[1].targetKind)
+        assertEquals(1, turgCtrl[1].subIdx)
+        assertTrue("Loop Length pin must be left of Scale Quantizer pin", turgCtrl[0].pinX < turgCtrl[1].pinX)
+        assertEquals("Loop Lock", turgCtrl[2].title)
+        assertEquals(TargetId.KIND_DIAL, turgCtrl[2].targetKind)
+        assertEquals(0, turgCtrl[2].subIdx)
+        assertEquals("Octave Range", turgCtrl[3].title)
+        assertEquals(TargetId.KIND_DIAL, turgCtrl[3].targetKind)
+        assertEquals(2, turgCtrl[3].subIdx)
+        assertEquals("Gate Density", turgCtrl[4].title)
+        assertEquals(TargetId.KIND_DIAL, turgCtrl[4].targetKind)
+        assertEquals(4, turgCtrl[4].subIdx)
+
+        px.end()
+    }
 }

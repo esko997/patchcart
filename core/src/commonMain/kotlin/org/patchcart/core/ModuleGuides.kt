@@ -561,6 +561,204 @@ object ModuleGuides {
         )
     }
 
+    data class ControlCalloutMeta(
+        val title: String,
+        val desc: String,
+        val groupKey: String,
+    )
+
+    /**
+     * Authoritative mapping from any faceplate button (`KIND_BTN`, `sub`) to its real
+     * `(title, desc, groupKey)` — derived directly from `RackSession.invokeButton` across all 108 modules.
+     * Used by BOTH the Annotated Blueprint (`MODULE_GUIDE`) and status-bar focus descriptions so labels can NEVER drift!
+     */
+    fun buttonMeta(kind: ModuleKind, sub: Int): ControlCalloutMeta {
+        fun p(paramIdx: Int, group: String = "p:$paramIdx"): ControlCalloutMeta {
+            val (t, d) = ParamFormat.paramMeta(kind, paramIdx)
+            return ControlCalloutMeta(t, d, group)
+        }
+        return when (kind) {
+            ModuleKind.BUS_6       -> p(0)
+            ModuleKind.VCO_COMPLEX -> p(2, "p:2")
+            ModuleKind.VCF_SVF     -> p(3, "p:3")
+            ModuleKind.ENV_FUNC    -> if (sub == 0) p(2) else p(4)
+            ModuleKind.LFO_NOISE   -> p(2)
+            ModuleKind.SEQ_8       -> if (sub in 10..17) ControlCalloutMeta("Step 1–8 Gates", "toggle trigger gate on/off per step", "seq8_gates") else p(1)
+            ModuleKind.VCA_MIX     -> p(4)
+            ModuleKind.KEYS_PAD    -> ControlCalloutMeta("Octave −/+", "shifts keyboard octave down or up (−2..+2 oct)", "keys_oct")
+            ModuleKind.REC_WAV     -> if (sub == 0) p(0) else p(1)
+            ModuleKind.VCO_TZFM    -> p(2, "p:2")
+            ModuleKind.VCF_LADDER  -> p(3)
+            ModuleKind.REV_SPRING  -> p(3)
+            ModuleKind.CLK_LOGIC   -> p(2)
+            ModuleKind.A151_SWITCH -> p(0)
+            ModuleKind.A156_QUANT  -> if (sub == 0) p(0) else p(1)
+            ModuleKind.ADD_PREC    -> when (sub) {
+                0, 1 -> ControlCalloutMeta("Octave −/+", "transposes output in exact 1.000V octaves (−3..+3)", "addp_oct")
+                in 2..5 -> ControlCalloutMeta("Ch 1–4 Sign (+/−)", "flips each input between add (+) and subtract (−)", "addp_sign")
+                else -> p(0)
+            }
+            ModuleKind.SW_MULT     -> if (sub == 4) p(4) else ControlCalloutMeta("Ch 1–4 Switches", "mutes/unmutes each buffered output channel", "sm4_ch")
+            ModuleKind.LFSR_REG    -> p(3)
+            ModuleKind.CXO_DUAL    -> p(5)
+            ModuleKind.LPG_DUAL    -> if (sub == 0) p(2) else p(5)
+            ModuleKind.QAD_ENV     -> if (sub == 0) p(8) else p(9)
+            ModuleKind.SCOP_CRT    -> if (sub == 0) p(2) else p(3)
+            ModuleKind.MIC_ENV     -> p(4)
+            ModuleKind.MIX_4       -> ControlCalloutMeta("Ch 1–4 Mutes", "silences individual stereo mixer channels", "mix4_mute")
+            ModuleKind.NOIS_SH     -> p(3)
+            ModuleKind.XFAD_2      -> p(2)
+            ModuleKind.VCF_JUNE    -> if (sub == 0) p(3) else p(4)
+            ModuleKind.PLL_SYNC    -> if (sub == 0) p(3) else p(4)
+            ModuleKind.PHS_VC      -> p(3)
+            ModuleKind.JOY_AXIS    -> if (sub == 0) p(2) else p(3)
+            ModuleKind.ALIS_OSC    -> p(4)
+            ModuleKind.WOBL_LFO    -> p(3)
+            ModuleKind.SLOP_2      -> if (sub == 0) p(2) else p(5)
+            ModuleKind.BRST_1      -> p(4)
+            ModuleKind.TUN_1       -> p(0)
+            ModuleKind.VOX_PLUK    -> p(5)
+            ModuleKind.VOX_ACID    -> p(6)
+            ModuleKind.VOX_BELL    -> p(1)
+            ModuleKind.VOX_DRON    -> p(1)
+            ModuleKind.VOX_CHIP    -> if (sub == 0) p(1) else p(2)
+            ModuleKind.DRM_ZAP     -> p(5)
+            ModuleKind.SEQ_DUAL8   -> when (sub) {
+                0 -> p(1)
+                1 -> p(2)
+                2 -> p(3)
+                else -> ControlCalloutMeta("Step 1–8 Trig Switch", "routes each step to Trig 1, Trig 2, or Off", "dual8_sw")
+            }
+            ModuleKind.SEQ_GRID8   -> when (sub) {
+                0 -> p(18)
+                1 -> p(19)
+                2 -> ControlCalloutMeta("Rotate (+1 Step)", "shifts all 8 channel patterns forward by 1 step", "grid_rot")
+                3 -> ControlCalloutMeta("Generate Fill", "loads a musical polyrhythmic pattern across rows", "grid_fil")
+                4 -> ControlCalloutMeta("Clear Page", "erases triggers on the active step page", "grid_clr")
+                in 20..27 -> ControlCalloutMeta("Ch 1–8 Mutes", "mutes or unmutes individual trigger lanes", "grid_mute")
+                in 30..37 -> ControlCalloutMeta("Ch 1–8 Lengths", "cycles per-lane polymetric step length (4..16)", "grid_len")
+                else -> ControlCalloutMeta("Trigger Pad Grid", "tap any cell to toggle channel trigger step on/off", "grid_pads")
+            }
+            ModuleKind.SEQ_CART4   -> when (sub) {
+                0 -> p(16)
+                1 -> p(17)
+                2 -> ControlCalloutMeta("Randomize Matrix", "fills all 16 Cartesian cells with fresh scale notes", "cart_rnd")
+                else -> ControlCalloutMeta("4×4 Pitch Matrix", "tap cells to step quantized pitch notes across X/Y", "cart_cells")
+            }
+            ModuleKind.SEQ_TURG1   -> if (sub == 0) p(1) else p(3)
+            ModuleKind.CLK_POLY6   -> when (sub) {
+                0 -> p(1)
+                1 -> p(3)
+                in 10..15 -> ControlCalloutMeta("Ch 1–6 Ratios", "cycles clock divide/multiply ratio per channel", "poly6_rat")
+                else -> ControlCalloutMeta("Ch 1–6 Mutes", "mutes or unmutes individual clock channels", "poly6_mute")
+            }
+            ModuleKind.CV_PROG4    -> when (sub) {
+                0 -> p(0)
+                in 10..13 -> ControlCalloutMeta("Bar 1–4 Root", "cycles root note (C..B) for each progression bar", "prog4_root")
+                else -> ControlCalloutMeta("Bar 1–4 Quality", "cycles chord type (Maj/Min/7th/Sus) per bar", "prog4_qual")
+            }
+            ModuleKind.CV_CHRD3    -> p(sub.coerceIn(0, 3))
+            ModuleKind.SEQ_MARK1   -> if (sub == 0) p(3) else p(4)
+            ModuleKind.CLK_SWNG4   -> if (sub == 0) p(1) else p(4)
+            ModuleKind.MOD_QUADL   -> p(3 + sub.coerceIn(0, 2))
+            ModuleKind.MOD_CURV8   -> p(2 + sub.coerceIn(0, 2))
+            ModuleKind.CV_SH2      -> if (sub == 0) p(1) else p(3)
+            ModuleKind.OSC_FDIV2   -> p(5)
+            ModuleKind.CV_ALU8     -> p(0)
+            ModuleKind.FX_RAIN8    -> when (sub) {
+                0, in 10..15 -> p(5, "p:5")
+                1, in 30..36 -> p(6, "p:6")
+                else -> p(7, "p:7")
+            }
+            ModuleKind.FX_CLUD1    -> p(5)
+            ModuleKind.FX_GRAN1    -> p(5)
+            ModuleKind.VOX_RESO3   -> p(5)
+            ModuleKind.MOD_CHAO1   -> p(3)
+            ModuleKind.FX_TAPE3    -> p(5)
+            ModuleKind.PLAY_DSK4   -> p(0)
+            ModuleKind.ENV_FUNC4   -> if (sub == 0) p(3) else p(7)
+            ModuleKind.ENV_MSEG1   -> p(6)
+            ModuleKind.FX_DYN2     -> p(5 + sub.coerceIn(0, 2))
+            ModuleKind.OSC_WAVE1   -> p(4)
+            ModuleKind.FX_DRIV1    -> p(4)
+            ModuleKind.FX_FLNG1    -> p(5)
+            ModuleKind.DRM_BRK8    -> when (sub) {
+                0, in 10..15 -> p(5, "p:5")
+                1 -> p(6)
+                else -> p(7)
+            }
+            ModuleKind.MOD_OCTA8   -> if (sub == 0) p(5) else p(6)
+            ModuleKind.OSC_PD1     -> if (sub == 0) p(5) else p(6)
+            ModuleKind.OSC_PHAS2   -> if (sub == 0) p(6) else p(7)
+            // Wave 10 (v1.1.0)
+            ModuleKind.SEQ_STAG8   -> when (sub) {
+                0 -> p(24)
+                1 -> p(26)
+                2 -> p(27)
+                3, in 20..27 -> ControlCalloutMeta("Stage Pulses (1–8)", "cycles how many clock pulses the stage holds", "stag_pulses")
+                4, in 30..37 -> ControlCalloutMeta("Stage Gate Mode", "1ST, ALL, HOLD, REST, RATCH (3×), or SLIDE", "stag_mode")
+                else -> ControlCalloutMeta("Stage 1–8 Bar", "tap any stage to select it for compact editing", "stag_sel")
+            }
+            ModuleKind.SEQ_DICE1   -> when (sub) {
+                0 -> p(0)
+                1 -> p(2)
+                2 -> p(3)
+                3 -> p(9)
+                else -> p(8)
+            }
+            ModuleKind.OSC_QVCO4   -> if (sub == 0) p(1) else p(2)
+            ModuleKind.CV_VOIC4    -> when (sub) {
+                0 -> p(0); 1 -> p(1); 2 -> p(2); 3 -> p(3); 4 -> p(4); 5 -> p(8); else -> p(9)
+            }
+            ModuleKind.MOD_WOGL1   -> if (sub == 0) p(3) else p(7)
+            ModuleKind.VOX_CENT3   -> if (sub == 0) p(4) else p(6)
+            ModuleKind.PLAY_ESP1   -> p(8)
+            ModuleKind.FX_LOOP4    -> when (sub) {
+                0, in 10..13 -> p(0, "p:0")
+                1 -> p(1)
+                2 -> p(6)
+                3 -> p(7)
+                4 -> p(24)
+                else -> ControlCalloutMeta("Track Reverse", "flips tape direction between forward & reverse", "loop_rev")
+            }
+            else -> ControlCalloutMeta("${kind.title} Mode", kind.fullName, "btn:$sub")
+        }
+    }
+
+    /**
+     * Authoritative Blueprint control metadata for ANY rendered faceplate hit `(targetKind, sub)`.
+     */
+    fun controlMeta(kind: ModuleKind, targetKind: Int, sub: Int): ControlCalloutMeta = when (targetKind) {
+        TargetId.KIND_DIAL -> {
+            val (t, d) = ParamFormat.paramMeta(kind, sub)
+            // Deduplicate multi-channel identical dial groups on high-param modules (e.g. MIX·4, MTX·3, QAD·4, EUCL·4, FFB·4)
+            val grp = if (kind.numParams > 8 && kind != ModuleKind.PLAY_ESP1 && kind != ModuleKind.VOX_CENT3) {
+                "d:${t.replace(Regex("\\d+"), "#")}"
+            } else {
+                "p:$sub"
+            }
+            ControlCalloutMeta(t, d, grp)
+        }
+        TargetId.KIND_BTN -> buttonMeta(kind, sub)
+        TargetId.KIND_SEQ_STEP -> when (kind) {
+            ModuleKind.SEQ_8     -> ControlCalloutMeta("Step 1–8 Pitch", "drag vertical pitch sliders for each of 8 steps", "seq8_pitch")
+            ModuleKind.SEQ_DUAL8 -> if (sub < 8) {
+                ControlCalloutMeta("Row A Pitch (1–8)", "drag step pitch sliders for Row A CV out", "dual8_rowA")
+            } else {
+                ControlCalloutMeta("Row B Pitch (1–8)", "drag step pitch sliders for Row B CV out", "dual8_rowB")
+            }
+            ModuleKind.MOD_CURV8 -> ControlCalloutMeta("Stage 1–8 Curve", "drag 8 vertical motion curve nodes (0–5V / ±5V)", "curv8_nodes")
+            ModuleKind.OSC_HARM8 -> ControlCalloutMeta("Harmonic 1–8 Drawbars", "drag additive partial levels 1× through 8×", "harm8_bars")
+            else -> ControlCalloutMeta("Step Sliders", "drag vertical step bars to sculpt sequence", "seq_steps")
+        }
+        TargetId.KIND_KEY -> when {
+            kind == ModuleKind.JOY_AXIS -> ControlCalloutMeta("2D Vector Joystick", "drag X/Y stick to sweep N/S/E/W, Radial, X & Y outs", "joy_pad")
+            sub == 99 -> ControlCalloutMeta("2D X/Y Mod Pad", "drag X/Y pad to send dual continuous modulation CVs", "keys_xy")
+            else -> ControlCalloutMeta("Touch Keyboard", "play chromatic 1V/oct notes + gate on touch/gamepad", "keys_kbd")
+        }
+        else -> ControlCalloutMeta(kind.title, kind.fullName, "other:$targetKind:$sub")
+    }
+
     /** Wraps [text] cleanly onto lines of at most [maxChars] characters for the fixed-width 5x7 Cartridge font. */
     fun wrapText(text: String, maxChars: Int): List<String> {
         val lim = maxChars.coerceAtLeast(10)

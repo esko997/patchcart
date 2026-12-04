@@ -1662,50 +1662,8 @@ class RackPainter(val session: RackSession) {
             return
         }
 
-        // Build numbered callout list for CONTROLS (tab 1) or JACKS (tab 2) with exact live (px, py) on faceplate!
-        data class Callout(val title: String, val desc: String, val pinX: Int, val pinY: Int, val color: Int)
-        val callouts = mutableListOf<Callout>()
-        if (session.guideTab == 1) {
-            // Deduplicate repeated step/pad param descriptions (e.g. 16 cells on CART·4 -> concise summary)
-            val seenTitles = HashSet<String>()
-            for (pIdx in 0 until kind.numParams) {
-                val (pName, pDesc) = ParamFormat.paramMeta(kind, pIdx)
-                val groupKey = pName.replace(Regex("\\d+"), "#")
-                if (kind.numParams > 12 && !seenTitles.add(groupKey)) continue
-                val dialTid = TargetId.pack(TargetId.KIND_DIAL, TargetId.MOD_PREVIEW_SCRATCH, pIdx)
-                var pxPin = previewVp.hits.cxOf(dialTid)
-                var pyPin = previewVp.hits.cyOf(dialTid)
-                if (pxPin == 0 && pyPin == 0) {
-                    // Fallback: look for matching button or step bar (also checks common button ranges!)
-                    val btnTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_PREVIEW_SCRATCH, pIdx)
-                    pxPin = previewVp.hits.cxOf(btnTid); pyPin = previewVp.hits.cyOf(btnTid)
-                }
-                if (pxPin == 0 && pyPin == 0) {
-                    val stepTid = TargetId.pack(TargetId.KIND_SEQ_STEP, TargetId.MOD_PREVIEW_SCRATCH, (pIdx - 5).coerceIn(0, 7))
-                    pxPin = previewVp.hits.cxOf(stepTid); pyPin = previewVp.hits.cyOf(stepTid)
-                }
-                if (pxPin == 0 && pyPin == 0) {
-                    // Last fallback: match sequential button slot 0..12
-                    val bIdx = callouts.size
-                    val btnTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_PREVIEW_SCRATCH, bIdx)
-                    pxPin = previewVp.hits.cxOf(btnTid); pyPin = previewVp.hits.cyOf(btnTid)
-                }
-                callouts += Callout(pName, pDesc, pxPin, pyPin, kind.accentColor())
-            }
-        } else {
-            for (p in 0 until kind.numInputs) {
-                val tid = TargetId.pack(TargetId.KIND_JACK_IN, TargetId.MOD_PREVIEW_SCRATCH, p)
-                val shortLbl = ParamFormat.jackName(kind, p, isOut = false)
-                val (fullName, desc) = ParamFormat.jackMeta(kind, p, isOut = false)
-                callouts += Callout("IN $shortLbl · $fullName", desc, previewVp.jackX[tid] ?: 0, previewVp.jackY[tid] ?: 0, Cart.lane(6))
-            }
-            for (p in 0 until kind.numOutputs) {
-                val tid = TargetId.pack(TargetId.KIND_JACK_OUT, TargetId.MOD_PREVIEW_SCRATCH, p)
-                val shortLbl = ParamFormat.jackName(kind, p, isOut = true)
-                val (fullName, desc) = ParamFormat.jackMeta(kind, p, isOut = true)
-                callouts += Callout("OUT $shortLbl · $fullName", desc, previewVp.jackX[tid] ?: 0, previewVp.jackY[tid] ?: 0, Cart.GOLD)
-            }
-        }
+        // Build numbered callout list for CONTROLS (tab 1) or JACKS (tab 2) directly from live rendered faceplate targets!
+        val callouts = collectGuideCallouts(kind, session.guideTab)
 
         session.guideItemCount = callouts.size
         if (callouts.isEmpty()) return
@@ -1766,6 +1724,73 @@ class RackPainter(val session: RackSession) {
                 vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_GUIDE_ITEM, idx), TargetId.KIND_BTN, bx - 7, by - 7, 15, 15)
             }
         }
+    }
+
+    internal data class GuideCallout(
+        val title: String,
+        val desc: String,
+        val pinX: Int,
+        val pinY: Int,
+        val color: Int,
+        val targetKind: Int,
+        val subIdx: Int,
+    )
+
+    /**
+     * Collects authoritative Blueprint callouts directly from the live rendered `previewVp`
+     * (guaranteed 1:1 pin alignment with actual controls & jacks on the faceplate, zero guessed mappings!).
+     */
+    internal fun collectGuideCallouts(kind: ModuleKind, tab: Int): List<GuideCallout> {
+        val out = mutableListOf<GuideCallout>()
+        if (tab == 1) {
+            val raw = mutableListOf<GuideCallout>()
+            val acc = kind.accentColor()
+            fun probe(tKind: Int, sub: Int) {
+                val tid = TargetId.pack(tKind, TargetId.MOD_PREVIEW_SCRATCH, sub)
+                val cx = previewVp.hits.cxOf(tid)
+                val cy = previewVp.hits.cyOf(tid)
+                if (cx == 0 && cy == 0) return
+                val meta = ModuleGuides.controlMeta(kind, tKind, sub)
+                raw += GuideCallout(meta.title, meta.desc, cx, cy, acc, tKind, sub)
+            }
+            for (pIdx in 0 until kind.numParams) probe(TargetId.KIND_DIAL, pIdx)
+            for (bSub in 0..37) probe(TargetId.KIND_BTN, bSub)
+            if (kind == ModuleKind.SEQ_GRID8) probe(TargetId.KIND_BTN, 100)
+            for (sSub in 0..15) probe(TargetId.KIND_SEQ_STEP, sSub)
+            for (kSub in intArrayOf(5, 0, 98, 99)) probe(TargetId.KIND_KEY, kSub)
+
+            // Order top-to-bottom (14 px visual rows), then left-to-right, and deduplicate grouped multi-pill/pad banks!
+            raw.sortWith(compareBy<GuideCallout> { it.pinY / 14 }.thenBy { it.pinX })
+            val seenGroups = HashSet<String>()
+            for (c in raw) {
+                val grp = ModuleGuides.controlMeta(kind, c.targetKind, c.subIdx).groupKey
+                if (seenGroups.add(grp)) out += c
+            }
+        } else if (tab == 2) {
+            for (p in 0 until kind.numInputs) {
+                val tid = TargetId.pack(TargetId.KIND_JACK_IN, TargetId.MOD_PREVIEW_SCRATCH, p)
+                val jx = previewVp.jackX[tid] ?: continue
+                val jy = previewVp.jackY[tid] ?: continue
+                val shortLbl = ParamFormat.jackName(kind, p, isOut = false)
+                val (fullName, desc) = ParamFormat.jackMeta(kind, p, isOut = false)
+                out += GuideCallout("IN $shortLbl · $fullName", desc, jx, jy, Cart.lane(6), TargetId.KIND_JACK_IN, p)
+            }
+            for (p in 0 until kind.numOutputs) {
+                val tid = TargetId.pack(TargetId.KIND_JACK_OUT, TargetId.MOD_PREVIEW_SCRATCH, p)
+                val jx = previewVp.jackX[tid] ?: continue
+                val jy = previewVp.jackY[tid] ?: continue
+                val shortLbl = ParamFormat.jackName(kind, p, isOut = true)
+                val (fullName, desc) = ParamFormat.jackMeta(kind, p, isOut = true)
+                out += GuideCallout("OUT $shortLbl · $fullName", desc, jx, jy, Cart.GOLD, TargetId.KIND_JACK_OUT, p)
+            }
+        }
+        return out
+    }
+
+    /** Test helper: renders [kind]'s Blueprint faceplate into `previewVp` and returns all live callouts for [tab]. */
+    internal fun auditGuideCalloutsForTest(px: Px, kind: ModuleKind, tab: Int): List<GuideCallout> {
+        renderPreviewFaceplate(px, kind, 20, 20, 10, 10, kind.widthPx + 20, ROW_HEIGHT_3U + 20)
+        return collectGuideCallouts(kind, tab)
     }
 
     private fun drawCables(px: Px, vp: RackViewport, nowMs: Long) {

@@ -4163,7 +4163,8 @@ class RackSession(
                         val cur = choices.options.getOrElse(idx) { "" }
                         setStatus("${m.label} $cur", nowMs, "${choices.title}: $cur · Hold A for list", "${choices.title}: $cur — Tap A to cycle or Hold A to pick")
                     } else {
-                        setStatus("${m.label} BUTTON", nowMs, "${m.label} · ${m.kind.fullName}")
+                        val bm = ModuleGuides.buttonMeta(m.kind, sub)
+                        setStatus("${m.label} ${bm.title.uppercase()}", nowMs, "${m.label} · ${bm.title}: ${bm.desc}")
                     }
                 }
             }
