@@ -61,6 +61,7 @@ object TargetId {
     const val HDR_MOD_UNFOLD = 115 // modId holds the folded module ID!
     const val HDR_DESK = 116
     const val HDR_TUTORIAL_SKIP = 117
+    const val HDR_CANCEL_PATCH = 118
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Performance Switchboard & Mixing Desk virtual module IDs
@@ -266,6 +267,12 @@ class RackSession(
     var dragCableFromTarget: Int = -1
     var dragCableStartX: Int = 0
     var dragCableStartY: Int = 0
+    private var dragCableStartScrollX: Int = 0
+    private var dragCableStartScrollY: Int = 0
+    private var lastAutoPanMs: Long = 0L
+    /** Active edge auto-pan direction while dragging a cable (`-1`, `0`, `+1`) for visual chevrons. */
+    var edgeAutoPanDirX: Int = 0
+    var edgeAutoPanDirY: Int = 0
     var dragPointerX: Int = 0
     var dragPointerY: Int = 0
     var dragPanActive: Boolean = false
@@ -1057,7 +1064,7 @@ class RackSession(
             }
             return
         }
-        cancelActiveTouchDrags()
+        cancelActiveTouchDrags(preserveCableAsPending = true)
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         vp.scrollX = (vp.scrollX - deltaLogicalX).coerceIn(0, vp.maxScrollX)
         vp.scrollY = (vp.scrollY - deltaLogicalY).coerceIn(0, vp.maxScrollY)
@@ -1073,7 +1080,7 @@ class RackSession(
 
     fun onPinchZoom(displayIndex: Int, zoomOutDelta: Int, nowMs: Long) {
         if (menuKind != MenuKind.NONE || zoomOutDelta == 0) return
-        cancelActiveTouchDrags()
+        cancelActiveTouchDrags(preserveCableAsPending = true)
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         val maxSteps = vp.maxZoomOutSteps.coerceAtLeast(2)
         val next = (vp.zoomOutSteps + zoomOutDelta).coerceIn(0, maxSteps)
@@ -1479,9 +1486,14 @@ class RackSession(
         return out
     }
 
-    fun cancelActiveTouchDrags() {
+    fun cancelActiveTouchDrags(preserveCableAsPending: Boolean = false) {
+        if (preserveCableAsPending && dragCableFromTarget > 0 && dragDisplay in viewports.indices) {
+            viewports[dragDisplay].pendingJackId = dragCableFromTarget
+        }
         dragDialTarget = -1
         dragCableFromTarget = -1
+        edgeAutoPanDirX = 0
+        edgeAutoPanDirY = 0
         dragPanActive = false
         dragPadModId = -1
         dragStepModId = -1
@@ -1497,6 +1509,79 @@ class RackSession(
         dialFineActive = false
         dialSideFineRatio = 0f
         dialNotchLabel = ""
+    }
+
+    /**
+     * Smoothly auto-pans the rack viewport whenever the user drags a patch cable close to a screen edge.
+     * Called each animation frame from [RackPainter.draw] so holding near the edge glides smoothly!
+     */
+    fun tickEdgeAutoPan(displayIndex: Int, nowMs: Long) {
+        if (dragCableFromTarget <= 0 || dragDisplay != displayIndex || menuKind != MenuKind.NONE) {
+            if (dragDisplay == displayIndex || dragCableFromTarget <= 0) {
+                edgeAutoPanDirX = 0
+                edgeAutoPanDirY = 0
+            }
+            return
+        }
+        val vp = viewports[displayIndex.coerceIn(0, 1)]
+        if (vp.mode != ViewportMode.RACK) {
+            edgeAutoPanDirX = 0
+            edgeAutoPanDirY = 0
+            return
+        }
+        val dtMs = if (lastAutoPanMs > 0L) (nowMs - lastAutoPanMs).coerceIn(4L, 50L) else 16L
+        lastAutoPanMs = nowMs
+        val scale = dtMs / 16.0f
+
+        val marginX = 34
+        val bottomH = Cart.FOOTER + if (showTouchBar()) RackPainter.TOUCH_BAR_H else 0
+        val topEdge = Cart.HEADER + 24
+        val botEdge = vp.viewH - bottomH - 24
+
+        var vx = 0f
+        if (vp.maxScrollX > 0) {
+            if (dragPointerX < marginX && vp.scrollX > 0) {
+                val t = ((marginX - dragPointerX).toFloat() / marginX).coerceIn(0.25f, 1.0f)
+                vx = -6.5f * t
+            } else if (dragPointerX > vp.viewW - marginX && vp.scrollX < vp.maxScrollX) {
+                val t = ((dragPointerX - (vp.viewW - marginX)).toFloat() / marginX).coerceIn(0.25f, 1.0f)
+                vx = 6.5f * t
+            }
+        }
+        var vy = 0f
+        if (vp.maxScrollY > 0) {
+            if (dragPointerY < topEdge && vp.scrollY > 0) {
+                val t = ((topEdge - dragPointerY).toFloat() / 24f).coerceIn(0.25f, 1.0f)
+                vy = -5.5f * t
+            } else if (dragPointerY > botEdge && vp.scrollY < vp.maxScrollY) {
+                val t = ((dragPointerY - botEdge).toFloat() / 24f).coerceIn(0.25f, 1.0f)
+                vy = 5.5f * t
+            }
+        }
+        val dx = (vx * scale).roundToInt()
+        val dy = (vy * scale).roundToInt()
+        if (dx != 0) vp.scrollX = (vp.scrollX + dx).coerceIn(0, vp.maxScrollX)
+        if (dy != 0) vp.scrollY = (vp.scrollY + dy).coerceIn(0, vp.maxScrollY)
+        edgeAutoPanDirX = when {
+            vx < 0f && vp.scrollX > 0 -> -1
+            vx > 0f && vp.scrollX < vp.maxScrollX -> +1
+            else -> 0
+        }
+        edgeAutoPanDirY = when {
+            vy < 0f && vp.scrollY > 0 -> -1
+            vy > 0f && vp.scrollY < vp.maxScrollY -> +1
+            else -> 0
+        }
+    }
+
+    /** Short human-readable label for a pending tap-to-patch jack (e.g. `VCF·1 [LP]`). */
+    fun pendingJackLabel(vp: RackViewport): String? {
+        val pid = vp.pendingJackId
+        if (pid <= 0) return null
+        val m = doc.moduleById(TargetId.modId(pid)) ?: return null
+        val isOut = TargetId.kind(pid) == TargetId.KIND_JACK_OUT
+        val jn = ParamFormat.jackName(m.kind, TargetId.subIdx(pid), isOut)
+        return "${m.label} [$jn]"
     }
 
     private fun pushUndoSnapshot() {
@@ -2555,8 +2640,8 @@ class RackSession(
         }
 
         if (hit <= 0) {
-            vp.pendingJackId = -1
-            // Check drawn module faceplate rects (kept outside HitMap so D-pad cursor never lands on empty body!)
+            // Do NOT clear vp.pendingJackId here! Keep tap-to-patch alive while 1-finger panning;
+            // only a stationary tap on empty space (handled in onTouchUp) cancels pendingJackId.
             val bodyRect = vp.moduleRects.lastOrNull { lx in it.x until (it.x + it.w) && ly in it.y until (it.y + it.h) }
             if (bodyRect != null) {
                 tapBodyModId = bodyRect.modId
@@ -2735,6 +2820,11 @@ class RackSession(
                     dragCableFromTarget = hit
                     dragCableStartX = lx
                     dragCableStartY = ly
+                    dragCableStartScrollX = vp.scrollX
+                    dragCableStartScrollY = vp.scrollY
+                    lastAutoPanMs = nowMs
+                    edgeAutoPanDirX = 0
+                    edgeAutoPanDirY = 0
                 }
             }
         }
@@ -2983,9 +3073,12 @@ class RackSession(
         }
         if (dragPanActive) {
             dragPanActive = false
-            if (tapBodyModId > 0 && tapBodyDisplay == displayIndex) {
-                val dist = hypot((lx - dragPanStartX).toDouble(), (ly - dragPanStartY).toDouble())
-                if (dist < 6.0) {
+            val dist = hypot((lx - dragPanStartX).toDouble(), (ly - dragPanStartY).toDouble())
+            if (dist < 6.0) {
+                if (vp.pendingJackId > 0) {
+                    vp.pendingJackId = -1
+                    setStatus("PATCH CANCELLED", nowMs)
+                } else if (tapBodyModId > 0 && tapBodyDisplay == displayIndex) {
                     focusModuleById(displayIndex, tapBodyModId, nowMs, recordBreadcrumb = true)
                 }
             }
@@ -3001,13 +3094,17 @@ class RackSession(
         if (dragCableFromTarget > 0) {
             val fromId = dragCableFromTarget
             dragCableFromTarget = -1
+            edgeAutoPanDirX = 0
+            edgeAutoPanDirY = 0
             val dist = hypot((lx - dragCableStartX).toDouble(), (ly - dragCableStartY).toDouble())
-            if (dist < 6.0) {
+            val scrolledDuringDrag = vp.scrollX != dragCableStartScrollX || vp.scrollY != dragCableStartScrollY
+            if (dist < 6.0 && !scrolledDuringDrag) {
                 vp.pendingJackId = fromId
-                setStatus("PICKED JACK · TAP TARGET", nowMs)
+                setStatus("PICKED JACK · PAN & TAP TARGET", nowMs)
             } else {
-                val targetIn = vp.hits.nearest(lx, ly, 16, TargetId.KIND_JACK_IN, fromId)
-                val targetOut = vp.hits.nearest(lx, ly, 16, TargetId.KIND_JACK_OUT, fromId)
+                val snapRadius = if (isTouchDevice) 22 else 16
+                val targetIn = vp.hits.nearest(lx, ly, snapRadius, TargetId.KIND_JACK_IN, fromId)
+                val targetOut = vp.hits.nearest(lx, ly, snapRadius, TargetId.KIND_JACK_OUT, fromId)
                 val target = if (TargetId.kind(fromId) == TargetId.KIND_JACK_OUT) {
                     if (targetIn > 0) targetIn else targetOut
                 } else {
@@ -3061,6 +3158,10 @@ class RackSession(
             sub == TargetId.HDR_DESK -> toggleDeskMode(activeDisplay, nowMs)
             sub == TargetId.HDR_MUTE -> toggleMasterMute(nowMs)
             sub == TargetId.HDR_TUTORIAL_SKIP -> skipTutorial(nowMs)
+            sub == TargetId.HDR_CANCEL_PATCH -> {
+                vp.pendingJackId = -1
+                setStatus("PATCH CANCELLED", nowMs)
+            }
             sub == TargetId.HDR_CANCEL_BIND -> {
                 macroLearnIdx = -1
                 setStatus("MACRO BIND CANCELLED", nowMs)

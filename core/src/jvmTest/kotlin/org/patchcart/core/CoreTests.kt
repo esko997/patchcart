@@ -1489,4 +1489,98 @@ class CoreTests {
         assertEquals("POLYRHYTHM STUDIO", session.doc.name)
         assertEquals(0, session.doc.cables.size)
     }
+
+    @Test
+    fun v100rc2PhoneCrossScreenCableDragAutoPanAndTapPanTapWorkEndToEnd() {
+        val session = RackSession(NullDspBridge, MemoryPatchStorage)
+        session.isTouchDevice = true
+        session.gamepadConnected = false
+        session.startFirstPatchTutorial(10L)
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        val vcoId = session.doc.modules.first { it.kind == ModuleKind.VCO_COMPLEX }.id
+        val vcfId = session.doc.modules.first { it.kind == ModuleKind.VCF_SVF }.id
+        val outId = session.doc.modules.first { it.kind == ModuleKind.OUT_MASTER }.id
+        val vcoSaw = TargetId.pack(TargetId.KIND_JACK_OUT, vcoId, 0)
+        val vcfIn = TargetId.pack(TargetId.KIND_JACK_IN, vcfId, 0)
+        val vcfLp = TargetId.pack(TargetId.KIND_JACK_OUT, vcfId, 0)
+        val outL = TargetId.pack(TargetId.KIND_JACK_IN, outId, 0)
+
+        fun drawPhone(ts: Long) {
+            px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = ts)
+            painter.draw(px, displayIndex = 0, nowMs = ts)
+            px.end()
+        }
+
+        // Portrait phone (px.w = 270): OUT·M is off-screen to the right (maxScrollX > 250)!
+        drawPhone(20L)
+        assertTrue("STUDIO STARTER must overflow horizontally on portrait phone", session.viewports[0].maxScrollX > 250)
+        assertTrue("OUT·M [L] starts off-screen right", session.viewports[0].jackX[outL]!! > session.viewports[0].viewW)
+
+        // Method C: Start dragging cable from VCO·1 [SAW] -> 2-finger pan promotes to pendingJackId (never breaks!) -> tap VCF·1 [IN]!
+        val sX = session.viewports[0].jackX[vcoSaw]!!
+        val sY = session.viewports[0].jackY[vcoSaw]!!
+        session.onTouchDown(0, sX, sY, sX.toFloat(), sY.toFloat(), 22L, isTouch = true)
+        session.onTouchMove(0, sX + 12, sY, (sX + 12).toFloat(), sY.toFloat(), 24L)
+        assertEquals(vcoSaw, session.dragCableFromTarget)
+        session.onTwoFingerPan(0, -10, 0)
+        assertEquals("2-finger pan must promote active cable drag to pendingJackId", vcoSaw, session.viewports[0].pendingJackId)
+        drawPhone(26L)
+        val viX = session.viewports[0].jackX[vcfIn]!!
+        val viY = session.viewports[0].jackY[vcfIn]!!
+        session.onTouchDown(0, viX, viY, viX.toFloat(), viY.toFloat(), 28L, isTouch = true)
+        session.onTouchUp(0, viX, viY, 29L)
+        assertEquals("Step 1 completes after 2-finger pan + tap", 1, session.tutorialStep)
+
+        // Method A: Tap VCF·1 [LP] -> 1-finger pan across screen to OUT·M -> tap OUT·M [L]!
+        drawPhone(30L)
+        val lpX = session.viewports[0].jackX[vcfLp]!!
+        val lpY = session.viewports[0].jackY[vcfLp]!!
+        session.onTouchDown(0, lpX, lpY, lpX.toFloat(), lpY.toFloat(), 32L, isTouch = true)
+        session.onTouchUp(0, lpX, lpY, 33L)
+        assertEquals("Tap picks VCF·1 [LP] as pendingJackId", vcfLp, session.viewports[0].pendingJackId)
+        // Pan right in 2 safe skiff-rail 1-finger drags (above Row 0 at y = Cart.HEADER + 2)
+        val railY = org.cartridgeui.Cart.HEADER + 2
+        repeat(3) { step ->
+            val t = 40L + step * 10L
+            session.onTouchDown(0, 220, railY, 220f, railY.toFloat(), t, isTouch = true)
+            session.onTouchMove(0, 40, railY, 40f, railY.toFloat(), t + 2)
+            session.onTouchUp(0, 40, railY, t + 4)
+            drawPhone(t + 6)
+        }
+        assertEquals("1-finger panning MUST preserve pendingJackId!", vcfLp, session.viewports[0].pendingJackId)
+        val olX = session.viewports[0].jackX[outL]!!
+        val olY = session.viewports[0].jackY[outL]!!
+        assertTrue("OUT·M [L] is now on-screen after panning", olX in 10 until (session.viewports[0].viewW - 10))
+        session.onTouchDown(0, olX, olY, olX.toFloat(), olY.toFloat(), 80L, isTouch = true)
+        session.onTouchUp(0, olX, olY, 81L)
+        assertEquals("Step 2 completes via tap -> 1-finger pan -> tap!", 2, session.tutorialStep)
+        assertEquals(-1, session.viewports[0].pendingJackId)
+
+        // Method B: Drag cable to right screen edge -> edge auto-pan glides scrollX right automatically!
+        session.viewports[0].scrollX = 0
+        drawPhone(90L)
+        val lpX2 = session.viewports[0].jackX[vcfLp]!!
+        val lpY2 = session.viewports[0].jackY[vcfLp]!!
+        session.onTouchDown(0, lpX2, lpY2, lpX2.toFloat(), lpY2.toFloat(), 92L, isTouch = true)
+        // Drag finger near right edge (x = viewW - 8)
+        val edgeX = session.viewports[0].viewW - 8
+        session.onTouchMove(0, edgeX, lpY2, edgeX.toFloat(), lpY2.toFloat(), 94L)
+        for (f in 1..25) {
+            drawPhone(94L + f * 16L)
+        }
+        assertTrue("Holding dragged cable at right edge must auto-pan scrollX > 80 (got ${session.viewports[0].scrollX})", session.viewports[0].scrollX > 80)
+        assertEquals(+1, session.edgeAutoPanDirX)
+        session.onTouchUp(0, edgeX, lpY2, 600L)
+        assertEquals(0, session.edgeAutoPanDirX)
+
+        // Stationary tap on empty rail DOES cancel pendingJackId cleanly!
+        session.viewports[0].scrollX = 0
+        drawPhone(620L)
+        session.viewports[0].pendingJackId = vcfLp
+        session.onTouchDown(0, 200, railY, 200f, railY.toFloat(), 622L, isTouch = true)
+        session.onTouchUp(0, 200, railY, 624L)
+        assertEquals("Stationary tap on empty space cancels pendingJackId", -1, session.viewports[0].pendingJackId)
+    }
 }

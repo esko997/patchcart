@@ -60,6 +60,7 @@ class RackPainter(val session: RackSession) {
         val vp = session.viewports[displayIndex.coerceIn(0, 1)]
         vp.viewW = px.w
         vp.viewH = px.h
+        session.tickEdgeAutoPan(displayIndex, nowMs)
         vp.hits.clear()
         vp.moduleRects.clear()
         vp.rowTops.clear()
@@ -100,8 +101,34 @@ class RackPainter(val session: RackSession) {
                 val jx = vp.jackX[tid]
                 val jy = vp.jackY[tid]
                 if (jx != null && jy != null) {
-                    val r = 9 + pulse * 2
-                    px.corners(jx - r, jy - r, r * 2 + 1, r * 2 + 1, Cart.GOLD)
+                    if (jx in 4..(px.w - 4) && jy in (Cart.HEADER + 4)..(px.h - bottomChromeH() - 4)) {
+                        val r = 9 + pulse * 2
+                        px.corners(jx - r, jy - r, r * 2 + 1, r * 2 + 1, Cart.GOLD)
+                    } else {
+                        // Off-screen tutorial target beacon: show a pulsing edge arrow pointing straight toward it!
+                        val modLbl = session.doc.moduleById(TargetId.modId(tid))?.label ?: "MOD"
+                        val ey = jy.coerceIn(Cart.HEADER + 26, (px.h - bottomChromeH() - 22).coerceAtLeast(Cart.HEADER + 26))
+                        if (jx > px.w - 4) {
+                            val txt = "$modLbl →"
+                            val pw = px.textWidth(txt) + 8
+                            val bx = px.w - pw - 2 - pulse * 2
+                            px.frame(bx, ey - 7, pw, 14, Cart.INK, Cart.GOLD)
+                            px.text(txt, bx + 4, ey - 4, Cart.GOLD)
+                        } else if (jx < 4) {
+                            val txt = "← $modLbl"
+                            val pw = px.textWidth(txt) + 8
+                            val bx = 2 + pulse * 2
+                            px.frame(bx, ey - 7, pw, 14, Cart.INK, Cart.GOLD)
+                            px.text(txt, bx + 4, ey - 4, Cart.GOLD)
+                        } else if (jy > px.h - bottomChromeH() - 4) {
+                            val txt = "↓ $modLbl"
+                            val pw = px.textWidth(txt) + 8
+                            val bx = jx.coerceIn(4, (px.w - pw - 4).coerceAtLeast(4))
+                            val by = px.h - bottomChromeH() - 18 - pulse * 2
+                            px.frame(bx, by, pw, 14, Cart.INK, Cart.GOLD)
+                            px.text(txt, bx + 4, by + 3, Cart.GOLD)
+                        }
+                    }
                 } else if (TargetId.kind(tid) == TargetId.KIND_DIAL) {
                     val mr = vp.moduleRects.firstOrNull { it.modId == TargetId.modId(tid) }
                     if (mr != null) {
@@ -123,6 +150,48 @@ class RackPainter(val session: RackSession) {
                 px.rect(sx, by + 2, 34, 12, Cart.DEEP)
                 px.textCenter("SKIP×", sx + 17, by + 4, Cart.FOG)
                 vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_TUTORIAL_SKIP), TargetId.KIND_HEADER, sx - 2, by, 38, 16)
+            }
+        }
+
+        // Visual edge auto-pan chevrons while dragging a cable toward the viewport border
+        if (session.dragCableFromTarget > 0 && session.dragDisplay == displayIndex && session.menuKind == MenuKind.NONE) {
+            val midY = Cart.HEADER + (px.h - Cart.HEADER - bottomChromeH()) / 2
+            val pulse = ((nowMs / 160L) % 2L).toInt() * 2
+            if (session.edgeAutoPanDirX > 0) {
+                px.frame(px.w - 18 - pulse, midY - 10, 16, 20, Cart.INK, Cart.GOLD)
+                px.textCenter("»", px.w - 10 - pulse, midY - 4, Cart.GOLD)
+            } else if (session.edgeAutoPanDirX < 0) {
+                px.frame(2 + pulse, midY - 10, 16, 20, Cart.INK, Cart.GOLD)
+                px.textCenter("«", 10 + pulse, midY - 4, Cart.GOLD)
+            }
+            if (session.edgeAutoPanDirY > 0) {
+                val by = px.h - bottomChromeH() - 18 - pulse
+                px.frame(px.w / 2 - 12, by, 24, 15, Cart.INK, Cart.GOLD)
+                px.textCenter("▼", px.w / 2, by + 4, Cart.GOLD)
+            } else if (session.edgeAutoPanDirY < 0) {
+                val by = Cart.HEADER + 4 + pulse
+                px.frame(px.w / 2 - 12, by, 24, 15, Cart.INK, Cart.GOLD)
+                px.textCenter("▲", px.w / 2, by + 4, Cart.GOLD)
+            }
+        }
+
+        // Floating pending tap-to-patch pill (stays visible while panning/zooming across wide racks!)
+        if (vp.pendingJackId > 0 && session.menuKind == MenuKind.NONE && vp.mode == ViewportMode.RACK) {
+            val lbl = session.pendingJackLabel(vp)
+            if (lbl != null) {
+                val txt = "CABLE: $lbl → TAP TARGET"
+                val maxW = (px.w - 12).coerceAtLeast(140)
+                val bw = (px.textWidth(txt) + 34).coerceAtMost(maxW)
+                val bx = (px.w - bw) / 2
+                val by = px.h - bottomChromeH() - 18
+                px.frame(bx, by, bw, 15, Cart.INK, Cart.GOLD)
+                val maxC = ((bw - 28) / CartFont.ADVANCE).coerceAtLeast(12)
+                val drawTxt = if (txt.length > maxC) txt.take(maxC - 1) + "…" else txt
+                px.text(drawTxt, bx + 6, by + 4, Cart.GOLD)
+                val cx = bx + bw - 18
+                px.rect(cx, by + 2, 15, 11, Cart.ERROR)
+                px.textCenter("×", cx + 8, by + 4, Cart.WHITE)
+                vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_CANCEL_PATCH), TargetId.KIND_HEADER, cx - 2, by, 20, 16)
             }
         }
 
@@ -1706,8 +1775,12 @@ class RackPainter(val session: RackSession) {
             val x0 = vp.jackX[vp.pendingJackId]
             val y0 = vp.jackY[vp.pendingJackId]
             val col = vp.jackColor[vp.pendingJackId] ?: Cart.GOLD
-            if (x0 != null && y0 != null && vp.focusTargetId > 0) {
-                px.cable(x0, y0, vp.hits.cxOf(vp.focusTargetId), vp.hits.cyOf(vp.focusTargetId), col, 4f, 240, -1f)
+            if (x0 != null && y0 != null && vp.focusTargetId > 0 && vp.focusTargetId != vp.pendingJackId) {
+                val fx = vp.hits.cxOf(vp.focusTargetId)
+                val fy = vp.hits.cyOf(vp.focusTargetId)
+                if (fx > 0 && fy > 0) {
+                    px.cable(x0, y0, fx, fy, col, 4f, 240, -1f)
+                }
             }
         }
     }

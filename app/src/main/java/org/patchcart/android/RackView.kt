@@ -181,7 +181,7 @@ class RackView(
             if (!multiTouchActive || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
                 multiTouchActive = true
                 twoHoldFired = false
-                session.cancelActiveTouchDrags()
+                session.cancelActiveTouchDrags(preserveCableAsPending = true)
                 prevMidX = midX; prevMidY = midY
                 prevPinchDist = dist
                 pinchAccum = 0f
