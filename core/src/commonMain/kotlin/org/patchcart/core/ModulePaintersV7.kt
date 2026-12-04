@@ -144,8 +144,6 @@ internal object ModulePaintersV7 {
         val env = rp.session.telemetry.auxVal(m.id, 0).coerceIn(0f, 1f)
 
         // Visual 8-tap rhythm spacing bar graph!
-        val bx = x + 6; val by = y + 16; val bw = w - 12; val bh = 22
-        px.frame(bx, by, bw, bh, Cart.INK, Cart.SLATE)
         val pats = arrayOf(
             floatArrayOf(0.12f, 0.25f, 0.37f, 0.50f, 0.62f, 0.75f, 0.87f, 0.98f),
             floatArrayOf(0.12f, 0.31f, 0.50f, 0.62f, 0.81f, 0.91f, 0.95f, 0.99f),
@@ -154,6 +152,67 @@ internal object ModulePaintersV7 {
             floatArrayOf(0.04f, 0.10f, 0.18f, 0.29f, 0.43f, 0.60f, 0.79f, 0.98f),
             floatArrayOf(0.12f, 0.25f, 0.37f, 0.50f, 0.62f, 0.75f, 0.87f, 0.98f),
         )
+        if (m.isWideActive()) {
+            // Studio Wide Mode (264 px): large 8-tap timeline + direct 1-tap pattern/mode/tap pills + single roomy dial & jack rows!
+            val bx = x + 6; val by = y + 16; val bw = w - 12; val bh = 44
+            px.frame(bx, by, bw, bh, Cart.INK, if (mode == 2) Cart.lane(6) else acc)
+            for (q in 1..3) {
+                val qx = bx + (bw * q) / 4
+                px.rect(qx, by + 2, 1, bh - 4, Cart.DEEP)
+            }
+            for (t in 0 until 8) {
+                val tx = bx + 6 + (pats[patIdx][t] * (bw - 18)).roundToInt()
+                val active = t < taps
+                val th = if (active) ((1f - t * 0.08f) * (20f + env * 12f)).roundToInt().coerceIn(8, 32) else 4
+                val col = when {
+                    !active -> Cart.BAND
+                    mode == 2 -> Cart.lane(6)
+                    (t and 1) == 0 -> acc
+                    else -> Cart.GOLD
+                }
+                px.rect(tx, by + bh - 10 - th, 6, th, col)
+                if (active) px.rect(tx, by + bh - 10 - th, 6, 2, Cart.WHITE)
+                px.textCenter("${t + 1}", tx + 3, by + bh - 8, if (active) Cart.BONE else Cart.FOG)
+            }
+            px.text(ParamFormat.RAIN8_PATS[patIdx], bx + 4, by + 3, acc)
+            px.textRight("${ParamFormat.RAIN8_MODES[mode]} · ${taps}TP", bx + bw - 4, by + 3, Cart.GOLD)
+
+            // Direct 6 rhythm pattern pills (sub 10..15)
+            val shortPats = arrayOf("EVEN", "EUCL", "BOUN", "ACCL", "DECL", "PING")
+            for (pi in 0 until 6) {
+                rp.drawBtn(px, vp, m.id, 10 + pi, x + 7 + pi * 42, y + 63, 40, 12, shortPats[pi], patIdx == pi, acc)
+            }
+            // Direct 3 engine mode pills (sub 20..22) + 7 direct tap-count pills (sub 30..36)
+            for (mi in 0 until 3) {
+                val mCol = if (mi == 2) Cart.lane(6) else if (mi == 1) Cart.lane(2) else acc
+                rp.drawBtn(px, vp, m.id, 20 + mi, x + 7 + mi * 36, y + 79, 34, 12, ParamFormat.RAIN8_MODES[mi], mode == mi, mCol)
+            }
+            for (ti in 0 until 7) {
+                rp.drawBtn(px, vp, m.id, 30 + ti, x + 123 + ti * 19, y + 79, 17, 12, "${ti + 2}", taps == ti + 2, Cart.GOLD)
+            }
+
+            // Roomy single studio row of 5 large knobs
+            rp.drawDial(px, vp, m.id, 0, "TIME", x + 30,  y + 124, 10, acc, nowMs)
+            rp.drawDial(px, vp, m.id, 1, "FDBK", x + 81,  y + 124, 10, Cart.GOLD, nowMs)
+            rp.drawDial(px, vp, m.id, 2, "PTCH", x + 132, y + 124, 10, Cart.lane(6), nowMs)
+            rp.drawDial(px, vp, m.id, 3, "TILT", x + 183, y + 124, 10, Cart.lane(1), nowMs)
+            rp.drawDial(px, vp, m.id, 4, "MIX",  x + 234, y + 124, 10, Cart.BONE, nowMs)
+
+            // Clean studio jack bay
+            val jy = y + h - 34
+            rp.drawJack(px, vp, m.id, 0, false, "INL",  x + 24,  jy, Cart.lane(0))
+            rp.drawJack(px, vp, m.id, 1, false, "INR",  x + 58,  jy, Cart.lane(0))
+            rp.drawJack(px, vp, m.id, 2, false, "CLK",  x + 92,  jy, Cart.lane(3))
+            rp.drawJack(px, vp, m.id, 3, false, "T.CV", x + 126, jy, acc)
+            rp.drawJack(px, vp, m.id, 4, false, "F.CV", x + 160, jy, Cart.GOLD)
+            px.rect(x + 182, jy - 12, 1, 26, Cart.SLATE)
+            rp.drawJack(px, vp, m.id, 0, true,  "OUTL", x + 204, jy, acc)
+            rp.drawJack(px, vp, m.id, 1, true,  "OUTR", x + 240, jy, acc)
+            return
+        }
+
+        val bx = x + 6; val by = y + 16; val bw = w - 12; val bh = 22
+        px.frame(bx, by, bw, bh, Cart.INK, Cart.SLATE)
         for (t in 0 until taps) {
             val tx = bx + 4 + (pats[patIdx][t] * (bw - 10)).roundToInt()
             val th = ((1f - t * 0.08f) * (10f + env * 7f)).roundToInt().coerceIn(4, 16)

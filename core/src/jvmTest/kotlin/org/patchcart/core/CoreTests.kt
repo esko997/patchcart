@@ -1650,4 +1650,97 @@ class CoreTests {
         session.onTouchUp(0, panX, panY, 683L)
         assertTrue("Second tap exits touchPanMode", !session.touchPanMode)
     }
+
+    @Test
+    fun v100rc6StudioWideModeZeroBleedAndInteractiveControlsWorkAcrossAll8FlagshipModules() {
+        val wideKinds = listOf(
+            ModuleKind.SEQ_GRID8,
+            ModuleKind.FX_RAIN8,
+            ModuleKind.JOY_AXIS,
+            ModuleKind.DRM_BRK8,
+            ModuleKind.OSC_HARM8,
+            ModuleKind.FX_VOC8,
+            ModuleKind.MOD_CURV8,
+            ModuleKind.SCOP_CRT,
+        )
+        assertEquals(8, ModuleKind.entries.count { it.supportsWideMode() })
+
+        // 1. Pixel-exact 0 horizontal bleed audit across ALL 8 Studio Wide Mode modules!
+        val surf = CaptureSurface()
+        val px = Px(surf)
+        for (kind in wideKinds) {
+            val d = PatchDocument(name = "WIDE_${kind.name}").apply {
+                cases += RackCase(0, "WIDE", mutableListOf(RackRow()))
+            }
+            val inst = d.addModuleToRow(kind, 0, 0)
+            val s = RackSession(NullDspBridge, MemoryPatchStorage, d)
+            s.rackAlign = RackAlign.CENTER
+            s.gamepadConnected = true
+            // Toggle Wide Mode via MODULE_EDIT action index 8 (right after FOLD!)
+            s.menuTargetModId = inst.id
+            s.menuKind = MenuKind.MODULE_EDIT
+            s.executeMenuItem(8, 10L)
+            assertTrue("${kind.title} must enter Studio Wide Mode via EDIT", inst.isWideActive())
+            assertEquals(kind.wideWidthPx(), inst.baseWidthPx())
+
+            val p = RackPainter(s)
+            px.begin(1920, 1080, zoomOutSteps = 0, full = true, nowMs = 20L)
+            p.draw(px, displayIndex = 0, nowMs = 20L)
+            px.end()
+
+            val mr = s.viewports[0].moduleRects.first { it.modId == inst.id }
+            assertEquals("${kind.title} drawn width must match wideWidthPx()", kind.wideWidthPx(), mr.w)
+            var bleedPx = 0
+            for (yy in (mr.y + 3)..(mr.y + mr.h - 4)) {
+                val rowOff = yy * surf.lastWidth
+                for (xx in 2 until (surf.lastWidth - 2)) {
+                    if (xx in (mr.x - 1)..(mr.x + mr.w)) continue
+                    if (surf.lastPixels[rowOff + xx] != Cart.NIGHT) bleedPx++
+                }
+            }
+            assertEquals("${kind.title} Studio Wide Mode must have 0 horizontal bleed pixels", 0, bleedPx)
+        }
+
+        // 2. Verify RAIN·8 Wide direct pattern/mode/tap pills, BRK·8 Wide direct kit pills, JOY·1 Wide 140×140 pad, & JSON round-trip!
+        val doc = PatchDocument(name = "WIDE_INTERACT").apply {
+            cases += RackCase(0, "WIDE", mutableListOf(RackRow()))
+        }
+        val rain = doc.addModuleToRow(ModuleKind.FX_RAIN8, 0, 0)
+        val brk = doc.addModuleToRow(ModuleKind.DRM_BRK8, 0, 0)
+        val joy = doc.addModuleToRow(ModuleKind.JOY_AXIS, 0, 0)
+        val session = RackSession(NullDspBridge, MemoryPatchStorage, doc)
+        session.gamepadConnected = true
+        session.toggleWideModule(rain.id, 10L)
+        session.toggleWideModule(brk.id, 12L)
+        session.toggleWideModule(joy.id, 14L)
+        // Wide Mode + CV Expander Wing compose cleanly!
+        session.toggleExpandCvModule(rain.id, 16L)
+        assertTrue(rain.displayWidthPx() > rain.baseWidthPx())
+
+        val painter = RackPainter(session)
+        px.begin(1920, 1080, zoomOutSteps = 2, full = true, nowMs = 20L)
+        painter.draw(px, displayIndex = 0, nowMs = 20L)
+        px.end()
+
+        // Tap RAIN·8 direct pattern pill #3 (ACCL -> sub 13), mode pill FRZ (sub 22), & taps=7 (sub 35)
+        for ((modId, sub) in listOf(rain.id to 13, rain.id to 22, rain.id to 35, brk.id to 12)) {
+            val tid = TargetId.pack(TargetId.KIND_BTN, modId, sub)
+            val tx = session.viewports[0].hits.cxOf(tid)
+            val ty = session.viewports[0].hits.cyOf(tid)
+            assertTrue("Wide direct button ($modId, $sub) must exist in HitMap", tx > 0)
+            session.onTouchDown(0, tx, ty, tx.toFloat(), ty.toFloat(), 30L, isTouch = false)
+            session.onTouchUp(0, tx, ty, 31L)
+        }
+        assertEquals(3f, session.doc.param(rain.id, 5), 0.01f)
+        assertEquals(2f, session.doc.param(rain.id, 7), 0.01f)
+        assertEquals(5f, session.doc.param(rain.id, 6), 0.01f) // 2 + 5 = 7 taps
+        assertEquals(2f, session.doc.param(brk.id, 5), 0.01f)  // APACH kit #2
+
+        // JSON persistence round-trip preserves `wide = true`
+        val raw = session.toJson()
+        val restored = RackSession(NullDspBridge, MemoryPatchStorage)
+        assertTrue(restored.loadJson(raw, 40L))
+        assertTrue("Restored RAIN·8 stays Wide", restored.doc.modules.first { it.kind == ModuleKind.FX_RAIN8 }.isWideActive())
+        assertTrue("Restored JOY·1 stays Wide", restored.doc.modules.first { it.kind == ModuleKind.JOY_AXIS }.isWideActive())
+    }
 }

@@ -2180,6 +2180,28 @@ class RackSession(
         return CvExpanderRegistry.supportsExpander(m.kind)
     }
 
+    fun moduleEditHasWideMode(): Boolean {
+        val m = doc.moduleById(menuTargetModId) ?: return false
+        return m.kind.supportsWideMode()
+    }
+
+    fun toggleWideModule(modId: Int, nowMs: Long) {
+        val m = doc.moduleById(modId) ?: return
+        if (!m.kind.supportsWideMode()) return
+        pushUndoSnapshot()
+        val nextWide = !m.isWideActive()
+        m.wide = nextWide
+        if (nextWide && m.folded) m.folded = false
+        if (m.kind == ModuleKind.SEQ_GRID8) {
+            updateParam(modId, 19, if (nextWide) 2f else 0f, nowMs)
+        }
+        onHapticTick?.invoke(true)
+        setStatus(
+            if (nextWide) "${m.label} → WIDE (${m.kind.wideWidthPx()}PX)" else "${m.label} → COMPACT (${m.kind.widthPx}PX)",
+            nowMs,
+        )
+    }
+
     fun moduleEditTuneActions(): List<TuningHelper.TuneAction> {
         val m = doc.moduleById(menuTargetModId) ?: return emptyList()
         return TuningHelper.editActionsFor(m.kind)
@@ -2192,7 +2214,7 @@ class RackSession(
             1 -> PatchDocument.PREBUILT_SYSTEMS.size + 1 // + NEW BLANK RACK
             else -> 1 + storage.listNamedPatches().size + 8 // SaveNamed + Named + 4 Load + 4 Save
         }
-        MenuKind.MODULE_EDIT -> (if (moduleEditHasExpander()) 10 else 9) + moduleEditTuneActions().size // L, R, Up, Dn, Skiff, Replace, Guide, Fold, [Expand CV], Delete + Auto-Tune!
+        MenuKind.MODULE_EDIT -> 9 + (if (moduleEditHasWideMode()) 1 else 0) + (if (moduleEditHasExpander()) 1 else 0) + moduleEditTuneActions().size
         MenuKind.INFO -> 12 // Theme, Rack Align, Touch Bar, Split View, Knob Loupe, Haptics, Jack Click, Notches, Master Mute, 60s Guide, Undo, Redo
         MenuKind.WELCOME -> 3 // Play Live Patch, 60s First Patch, Start Unpatched
         MenuKind.VALUE_PICKER -> pickerOptions.size
@@ -2318,8 +2340,11 @@ class RackSession(
                 val m = doc.moduleById(mid)
                 val lbl = m?.label ?: "MOD"
                 val tuneActions = moduleEditTuneActions()
+                val hasWide = moduleEditHasWideMode()
                 val hasExp = moduleEditHasExpander()
-                val delIdx = if (hasExp) 9 else 8
+                val wideIdx = if (hasWide) 8 else -1
+                val expIdx = if (hasExp) (if (hasWide) 9 else 8) else -1
+                val delIdx = 8 + (if (hasWide) 1 else 0) + (if (hasExp) 1 else 0)
                 val tuneBase = delIdx + 1
                 when {
                     index == 0 -> { pushUndoSnapshot(); doc.moveModuleInRow(mid, -1); setStatus("MOVED $lbl LEFT", nowMs) }
@@ -2371,7 +2396,13 @@ class RackSession(
                             menuKind = MenuKind.NONE
                         }
                     }
-                    hasExp && index == 8 -> {
+                    hasWide && index == wideIdx -> {
+                        if (m != null) {
+                            toggleWideModule(mid, nowMs)
+                            menuKind = MenuKind.NONE
+                        }
+                    }
+                    hasExp && index == expIdx -> {
                         if (m != null) {
                             toggleExpandCvModule(mid, nowMs)
                             menuKind = MenuKind.NONE
@@ -2812,7 +2843,8 @@ class RackSession(
                     dragPadModId = modId
                     val cx = vp.hits.cxOf(hit); val cy = vp.hits.cyOf(hit)
                     if (sub == 98) {
-                        dragPadX0 = cx - 44; dragPadY0 = cy - 44; dragPadW = 88; dragPadH = 88
+                        val half = if (doc.moduleById(modId)?.isWideActive() == true) 66 else 44
+                        dragPadX0 = cx - half; dragPadY0 = cy - half; dragPadW = half * 2; dragPadH = half * 2
                     } else {
                         dragPadX0 = cx - 26; dragPadY0 = cy - 22; dragPadW = 52; dragPadH = 44
                     }
@@ -2839,7 +2871,7 @@ class RackSession(
                         updateParam(modId, pIdx, norm, nowMs)
                     }
                     ModuleKind.MOD_CURV8 -> {
-                        val halfH = 30
+                        val halfH = if (m.isWideActive()) 36 else 30
                         dragStepModId = modId
                         dragStepRowGroup = 0
                         dragStepCenterY = cy
@@ -2848,7 +2880,7 @@ class RackSession(
                         updateParam(modId, 5 + sub.coerceIn(0, 7), norm, nowMs)
                     }
                     ModuleKind.OSC_HARM8 -> {
-                        val halfH = 27
+                        val halfH = if (m.isWideActive()) 35 else 27
                         dragStepModId = modId
                         dragStepRowGroup = 0
                         dragStepCenterY = cy
@@ -3631,6 +3663,7 @@ class RackSession(
                     sub == 0 -> updateParam(modId, 18, if (doc.param(modId, 18) >= 0.5f) 0f else 1f, nowMs)
                     sub == 1 -> {
                         val next = ((pageMode + 1) % 3).toFloat()
+                        m.wide = (next.toInt() == 2)
                         updateParam(modId, 19, next, nowMs)
                         val lbl = arrayOf("STEPS 1-8", "STEPS 9-16", "ALL 16 WIDE")[next.toInt()]
                         setStatus("${m.label}: $lbl", nowMs)
@@ -3783,10 +3816,13 @@ class RackSession(
             }
             ModuleKind.OSC_FDIV2 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 3).toFloat(), nowMs)
             ModuleKind.CV_ALU8 -> updateParam(modId, 0, ((doc.param(modId, 0).roundToInt() + 1) % 6).toFloat(), nowMs)
-            ModuleKind.FX_RAIN8 -> when (sub) {
-                0 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 6).toFloat(), nowMs)
-                1 -> updateParam(modId, 6, ((doc.param(modId, 6).roundToInt() + 1) % 7).toFloat(), nowMs)
-                2 -> updateParam(modId, 7, ((doc.param(modId, 7).roundToInt() + 1) % 3).toFloat(), nowMs)
+            ModuleKind.FX_RAIN8 -> when {
+                sub == 0 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 6).toFloat(), nowMs)
+                sub == 1 -> updateParam(modId, 6, ((doc.param(modId, 6).roundToInt() + 1) % 7).toFloat(), nowMs)
+                sub == 2 -> updateParam(modId, 7, ((doc.param(modId, 7).roundToInt() + 1) % 3).toFloat(), nowMs)
+                sub in 10..15 -> updateParam(modId, 5, (sub - 10).toFloat(), nowMs) // Wide direct pattern select
+                sub in 20..22 -> updateParam(modId, 7, (sub - 20).toFloat(), nowMs) // Wide direct ECHO/COMB/FRZ
+                sub in 30..36 -> updateParam(modId, 6, (sub - 30).toFloat(), nowMs) // Wide direct 2..8 taps
             }
             ModuleKind.FX_CLUD1 -> updateParam(modId, 5, if (doc.param(modId, 5) >= 0.5f) 0f else 1f, nowMs)
             ModuleKind.FX_GRAN1 -> updateParam(modId, 5, if (doc.param(modId, 5) >= 0.5f) 0f else 1f, nowMs)
@@ -3808,10 +3844,11 @@ class RackSession(
             ModuleKind.OSC_WAVE1 -> updateParam(modId, 4, ((doc.param(modId, 4).roundToInt() + 1) % 8).toFloat(), nowMs)
             ModuleKind.FX_DRIV1 -> updateParam(modId, 4, ((doc.param(modId, 4).roundToInt() + 1) % 4).toFloat(), nowMs)
             ModuleKind.FX_FLNG1 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 4).toFloat(), nowMs)
-            ModuleKind.DRM_BRK8 -> when (sub) {
-                0 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 6).toFloat(), nowMs)
-                1 -> updateParam(modId, 6, if (doc.param(modId, 6) >= 0.5f) 0f else 1f, nowMs)
-                2 -> updateParam(modId, 7, if (doc.param(modId, 7) >= 0.5f) 0f else 1f, nowMs)
+            ModuleKind.DRM_BRK8 -> when {
+                sub == 0 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 6).toFloat(), nowMs)
+                sub == 1 -> updateParam(modId, 6, if (doc.param(modId, 6) >= 0.5f) 0f else 1f, nowMs)
+                sub == 2 -> updateParam(modId, 7, if (doc.param(modId, 7) >= 0.5f) 0f else 1f, nowMs)
+                sub in 10..15 -> updateParam(modId, 5, (sub - 10).toFloat(), nowMs) // Wide direct break kit pills
             }
             ModuleKind.MOD_OCTA8 -> when (sub) {
                 0 -> updateParam(modId, 5, ((doc.param(modId, 5).roundToInt() + 1) % 6).toFloat(), nowMs)

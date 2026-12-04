@@ -41,6 +41,68 @@ internal object ModulePaintersV4 {
         val curX = rp.session.telemetry.auxVal(m.id, 0).coerceIn(-1f, 1f)
         val curY = rp.session.telemetry.auxVal(m.id, 1).coerceIn(-1f, 1f)
 
+        if (m.isWideActive()) {
+            // Studio Wide Mode (236 px): Giant 140×140 standalone tactile X/Y vector pad + right telemetry/control bay!
+            val padS = 140
+            val padX = x + 8
+            val padY = y + 18
+            px.frame(padX, padY, padS, padS, Cart.INK, if (rec) Cart.ERROR else Cart.GOLD)
+            val cx = padX + padS / 2
+            val cy = padY + padS / 2
+            for (g in 1..3) {
+                val off = (padS * g) / 4
+                px.rect(padX + off, padY + 3, 1, padS - 6, Cart.DEEP)
+                px.rect(padX + 3, padY + off, padS - 6, 1, Cart.DEEP)
+            }
+            px.rect(cx, padY + 3, 1, padS - 6, Cart.BAND)
+            px.rect(padX + 3, cy, padS - 6, 1, Cart.BAND)
+            px.ring(cx, cy, 32, Cart.DEEP)
+            px.ring(cx, cy, 58, Cart.DEEP)
+            px.textCenter("N", cx, padY + 4, Cart.lane(0))
+            px.textCenter("S", cx, padY + padS - 11, Cart.lane(1))
+            px.text("W", padX + 4, cy - 3, Cart.lane(2))
+            px.textRight("E", padX + padS - 4, cy - 3, Cart.lane(3))
+
+            val dotX = cx + (curX * 60f).roundToInt()
+            val dotY = cy - (curY * 60f).roundToInt()
+            px.line(cx, cy, dotX, dotY, Cart.lane(6), 1)
+            px.disc(dotX, dotY, 5, if (rec) Cart.ERROR else Cart.GOLD)
+            px.disc(dotX, dotY, 2, Cart.WHITE)
+            if (!rp.isLayoutOnly) vp.hits.add(TargetId.pack(TargetId.KIND_KEY, m.id, 98), TargetId.KIND_KEY, padX, padY, padS, padS, cx, cy)
+
+            // Right telemetry & controls column (x+154..x+228)
+            val rx = x + 154
+            val rw = 74
+            px.frame(rx, y + 18, rw, 48, Cart.INK, Cart.SLATE)
+            val rad = kotlin.math.hypot(curX.toDouble(), curY.toDouble()).toFloat().coerceIn(0f, 1f)
+            fun axisBar(lbl: String, v01: Float, by: Int, col: Int) {
+                px.text(lbl, rx + 4, by, col)
+                px.rect(rx + 18, by + 1, rw - 23, 6, Cart.DEEP)
+                val fw = (v01.coerceIn(0f, 1f) * (rw - 23)).roundToInt()
+                if (fw > 0) px.rect(rx + 18, by + 1, fw, 6, col)
+            }
+            axisBar("X", (curX + 1f) * 0.5f, y + 23, Cart.lane(6))
+            axisBar("Y", (curY + 1f) * 0.5f, y + 37, Cart.lane(0))
+            axisBar("R", rad,                 y + 51, Cart.GOLD)
+
+            rp.drawBtn(px, vp, m.id, 0, rx,      y + 72, 35, 14, if (rec) "●REC" else "REC", rec, Cart.ERROR)
+            rp.drawBtn(px, vp, m.id, 1, rx + 38, y + 72, 36, 14, if (loop) "LOOP" else "1-SH", loop, Cart.GOLD)
+            rp.drawDial(px, vp, m.id, 4, "SPD", rx + rw / 2, y + 112, 9, Cart.lane(6), nowMs)
+            rp.drawJack(px, vp, m.id, 0, false, "XCV", rx + 18, y + 150, Cart.lane(4))
+            rp.drawJack(px, vp, m.id, 1, false, "YCV", rx + 56, y + 150, Cart.lane(4))
+
+            // Clean bottom 7-output strip
+            val jy = y + h - 26
+            rp.drawJack(px, vp, m.id, 0, true, "N",   x + 22,  jy, Cart.lane(0))
+            rp.drawJack(px, vp, m.id, 1, true, "S",   x + 54,  jy, Cart.lane(1))
+            rp.drawJack(px, vp, m.id, 2, true, "E",   x + 86,  jy, Cart.lane(3))
+            rp.drawJack(px, vp, m.id, 3, true, "W",   x + 118, jy, Cart.lane(2))
+            rp.drawJack(px, vp, m.id, 4, true, "RAD", x + 150, jy, Cart.GOLD)
+            rp.drawJack(px, vp, m.id, 5, true, "X±",  x + 182, jy, Cart.lane(6))
+            rp.drawJack(px, vp, m.id, 6, true, "Y±",  x + 214, jy, Cart.lane(6))
+            return
+        }
+
         // Interactive 92x92 2D Vector Joystick Pad!
         val padS = 92
         val padX = x + (w - padS) / 2

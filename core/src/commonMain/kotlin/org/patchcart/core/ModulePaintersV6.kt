@@ -536,12 +536,65 @@ internal object ModulePaintersV6 {
 
     // ---- 75. CURV·8 — 8-Stage Drawable Motion / Automation Sequencer ----
     private fun drawModCurv8(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
+        val wide = m.isWideActive()
         val acc = Cart.lane(5)
         val loop = rp.session.doc.param(m.id, 2) >= 0.5f
         val bipolar = rp.session.doc.param(m.id, 3) >= 0.5f
         val len = rp.session.doc.param(m.id, 4).roundToInt().coerceIn(1, 8)
         val smooth = rp.session.doc.param(m.id, 1).coerceIn(0f, 1f)
         val curStep = rp.session.telemetry.auxVal(m.id, 0).roundToInt().coerceIn(0, 7)
+
+        if (wide) {
+            rp.drawBtn(px, vp, m.id, 0, x + 7,   y + 16, 56, 13, if (loop) "LOOP" else "1-SH", loop, acc)
+            rp.drawBtn(px, vp, m.id, 1, x + 67,  y + 16, 52, 13, if (bipolar) "±5V" else "0-5V", bipolar, Cart.lane(6))
+            rp.drawBtn(px, vp, m.id, 2, x + 123, y + 16, 52, 13, "LEN:$len", true, Cart.GOLD)
+            px.textRight("STG ${curStep + 1}/$len", x + w - 8, y + 19, Cart.GOLD)
+
+            // Giant 8-Stage Draggable Motion Curve Editor (30px wide bars × 84px tall!)
+            val gx0 = x + 7
+            val gy0 = y + 33
+            val barW = 30
+            val gap = 2
+            val barH = 82
+            var prevCx = 0
+            var prevCy = 0
+            for (i in 0 until 8) {
+                val sx = gx0 + i * (barW + gap)
+                val tid = TargetId.pack(TargetId.KIND_SEQ_STEP, m.id, i)
+                val foc = rp.isFocused(vp, tid)
+                val v = rp.session.doc.param(m.id, 5 + i).coerceIn(0f, 1f)
+                val active = i < len
+                val playing = i == curStep
+
+                px.frame(sx, gy0, barW, barH, if (playing) Cart.SLATE else Cart.INK, if (foc) Cart.GOLD else if (playing) Cart.WHITE else Cart.SLATE)
+                val fh = (v * (barH - 14)).roundToInt().coerceAtLeast(3)
+                val topY = gy0 + barH - 11 - fh
+                px.rect(sx + 3, topY, barW - 6, fh, if (!active) Cart.DEEP else if (playing) Cart.GOLD else Cart.mix(acc, Cart.INK, 0.35f))
+                px.rect(sx + 3, topY, barW - 6, 3, if (playing) Cart.WHITE else acc)
+                px.textCenter("${i + 1}", sx + barW / 2, gy0 + barH - 9, if (playing) Cart.GOLD else Cart.FOG)
+
+                val cx = sx + barW / 2
+                if (i > 0 && active && smooth > 0.1f) {
+                    px.line(prevCx, prevCy, cx, topY, Cart.GOLD, 1)
+                }
+                prevCx = cx; prevCy = topY
+
+                if (foc) px.cursor(sx - 1, gy0 - 1, barW + 2, barH + 2, rp.session.heldAdjust)
+                if (!rp.isLayoutOnly) vp.hits.add(tid, TargetId.KIND_SEQ_STEP, sx, gy0, barW, barH)
+            }
+
+            // Roomy bottom studio layout: 2 big dials left, 5 clean jacks right
+            rp.drawDial(px, vp, m.id, 0, "RATE", x + 36, y + 162, 10, acc, nowMs)
+            rp.drawDial(px, vp, m.id, 1, "SMTH", x + 84, y + 162, 10, Cart.GOLD, nowMs)
+            px.rect(x + 114, y + 132, 1, 78, Cart.SLATE)
+
+            rp.drawJack(px, vp, m.id, 0, false, "CLK", x + 140, y + 150, Cart.lane(3))
+            rp.drawJack(px, vp, m.id, 1, false, "RST", x + 188, y + 150, Cart.FOG)
+            rp.drawJack(px, vp, m.id, 2, false, "SMT", x + 236, y + 150, Cart.GOLD)
+            rp.drawJack(px, vp, m.id, 0, true,  "CV",  x + 164, y + 194, acc)
+            rp.drawJack(px, vp, m.id, 1, true,  "EOC", x + 216, y + 194, Cart.lane(2))
+            return
+        }
 
         rp.drawBtn(px, vp, m.id, 0, x + 6,  y + 16, 46, 12, if (loop) "LOOP" else "1-SH", loop, acc)
         rp.drawBtn(px, vp, m.id, 1, x + 55, y + 16, 42, 12, if (bipolar) "±5V" else "0-5V", bipolar, Cart.lane(6))

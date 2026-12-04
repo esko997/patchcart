@@ -250,8 +250,9 @@ internal object ModulePaintersV2 {
         val crtA = rp.session.telemetry.crtA
         val crtB = rp.session.telemetry.crtB
 
-        // Big recessed Cartridge CRT screen (122 × 104 px!)
-        val sx = x + 6; val sy = y + 16; val sw = w - 12; val sh = 104
+        // Big recessed Cartridge CRT screen (compact 122×104 or Studio Wide 244×132!)
+        val wide = m.isWideActive()
+        val sx = x + 6; val sy = y + 16; val sw = w - 12; val sh = if (wide) 130 else 104
         px.frame(sx, sy, sw, sh, Cart.INK, Cart.lane(6))
         val midX = sx + sw / 2
         val midY = sy + sh / 2
@@ -311,7 +312,21 @@ internal object ModulePaintersV2 {
         px.text("A:${vppA}V", sx + 4, sy + sh - 9, Cart.lane(0))
         px.textRight("B:${vppB}V", sx + sw - 4, sy + sh - 9, Cart.lane(2))
 
-        // Mode & Trig buttons + Time/Gain dials
+        // Mode & Trig buttons + Time/Gain dials + Jacks
+        if (wide) {
+            rp.drawBtn(px, vp, m.id, 0, x + 8, y + 154, 62, 14, if (xyMode) "X-Y LISS" else "T-Y DUAL", xyMode, Cart.GOLD)
+            rp.drawBtn(px, vp, m.id, 1, x + 8, y + 174, 62, 14, if (trigOn) "TRG:RISE" else "FREE RUN", trigOn, Cart.lane(6))
+
+            rp.drawDial(px, vp, m.id, 0, "TIME", x + 98,  y + 176, 9, Cart.lane(6), nowMs)
+            rp.drawDial(px, vp, m.id, 1, "GAIN", x + 134, y + 176, 9, Cart.lane(0), nowMs)
+
+            rp.drawJack(px, vp, m.id, 0, false, "IN A", x + 176, y + 166, Cart.lane(0))
+            rp.drawJack(px, vp, m.id, 1, false, "IN B", x + 218, y + 166, Cart.lane(2))
+            rp.drawJack(px, vp, m.id, 0, true,  "TH A", x + 176, y + 200, Cart.FOG)
+            rp.drawJack(px, vp, m.id, 1, true,  "TH B", x + 218, y + 200, Cart.FOG)
+            return
+        }
+
         rp.drawBtn(px, vp, m.id, 0, x + 7,  y + 124, 58, 13, if (xyMode) "X-Y LISS" else "T-Y DUAL", xyMode, Cart.GOLD)
         rp.drawBtn(px, vp, m.id, 1, x + 69, y + 124, 58, 13, if (trigOn) "TRG:RISE" else "FREE RUN", trigOn, Cart.lane(6))
 

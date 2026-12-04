@@ -143,6 +143,21 @@ enum class ModuleKind(
         A151_SWITCH, A156_QUANT, A170_SLEW, ADD_PREC, COMP_RECT, POL_SCALE, XFAD_2, BOOL_4, MTX_3, SHFT_4, CV_PROG4, CV_CHRD3, CV_SH2, CV_ALU8, CV_TOOL6 -> Cart.BONE
         else -> Cart.lane(accentLane)
     }
+
+    /** Optional "Studio Wide Mode" width for curated complex/visual modules (`0` = compact-only). */
+    fun wideWidthPx(): Int = when (this) {
+        SEQ_GRID8 -> 348
+        FX_RAIN8  -> 264
+        JOY_AXIS  -> 236
+        DRM_BRK8  -> 280
+        OSC_HARM8 -> 256
+        FX_VOC8   -> 252
+        MOD_CURV8 -> 268
+        SCOP_CRT  -> 256
+        else -> 0
+    }
+
+    fun supportsWideMode(): Boolean = wideWidthPx() > 0
 }
 
 @Serializable
@@ -153,16 +168,19 @@ data class ModuleInstance(
     val label: String = kind.title,
     var folded: Boolean = false,
     var expanded: Boolean = false,
+    var wide: Boolean = false,
     val cvAtten: MutableMap<Int, Float> = mutableMapOf(),
 ) {
     fun cvAttenValue(paramIdx: Int): Float = cvAtten[paramIdx] ?: CvExpanderRegistry.DEFAULT_ATTEN
 
-    /** Base faceplate width (supports optional wide 16-step mode on GRID·8!). */
-    fun baseWidthPx(): Int = if (kind == ModuleKind.SEQ_GRID8 && (params.getOrNull(19)?.roundToInt() ?: 0) >= 2) {
-        348
-    } else {
-        kind.widthPx
+    /** True when this module is currently rendered in Studio Wide Mode. */
+    fun isWideActive(): Boolean = when {
+        kind == ModuleKind.SEQ_GRID8 -> wide || (params.getOrNull(19)?.roundToInt() ?: 0) >= 2
+        else -> wide && kind.supportsWideMode()
     }
+
+    /** Base faceplate width (supports optional Studio Wide Mode on curated flagship modules!). */
+    fun baseWidthPx(): Int = if (isWideActive()) kind.wideWidthPx() else kind.widthPx
 
     fun displayWidthPx(): Int = when {
         folded -> FOLDED_WIDTH_PX

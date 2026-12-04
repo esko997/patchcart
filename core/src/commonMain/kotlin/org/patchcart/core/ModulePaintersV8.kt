@@ -341,8 +341,9 @@ internal object ModulePaintersV8 {
 
     // ---- 91. HARM·8 — 8-Harmonic Additive Drawbar Oscillator ----
     private fun drawOscHarm8(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
+        val wide = m.isWideActive()
         // 8 Interactive Drawbar sliders (params 4..11 via KIND_SEQ_STEP sub 0..7!)
-        val gx = x + 6; val gy = y + 16; val gw = w - 12; val gh = 68
+        val gx = x + 6; val gy = y + 16; val gw = w - 12; val gh = if (wide) 84 else 68
         px.frame(gx, gy, gw, gh, Cart.INK, Cart.SLATE)
         val colW = (gw - 4) / 8
         val barAreaH = gh - 14
@@ -353,13 +354,32 @@ internal object ModulePaintersV8 {
             val foc = rp.isFocused(vp, tid)
             val fillH = (v * barAreaH).roundToInt()
             val barCol = if (i % 2 == 0) Cart.lane(0) else Cart.GOLD
-            px.rect(bx + 2, gy + 3, colW - 4, barAreaH, Cart.DEEP)
+            val padIn = if (wide) 4 else 2
+            px.rect(bx + padIn, gy + 3, colW - padIn * 2, barAreaH, Cart.DEEP)
             if (fillH > 0) {
-                px.rect(bx + 2, gy + 3 + (barAreaH - fillH), colW - 4, fillH, if (foc) Cart.WHITE else barCol)
+                val fy = gy + 3 + (barAreaH - fillH)
+                px.rect(bx + padIn, fy, colW - padIn * 2, fillH, if (foc) Cart.WHITE else barCol)
+                if (wide) px.rect(bx + padIn, fy, colW - padIn * 2, 3, Cart.WHITE) // tactile drawbar handle cap!
             }
-            px.textCenter("${i + 1}", bx + colW / 2, gy + gh - 9, if (foc) Cart.GOLD else Cart.FOG)
+            px.textCenter(if (wide) "${i + 1}×" else "${i + 1}", bx + colW / 2, gy + gh - 9, if (foc) Cart.GOLD else Cart.FOG)
             if (foc) px.corners(bx, gy + 1, colW, gh - 2, Cart.GOLD)
             vp.hits.add(tid, TargetId.KIND_SEQ_STEP, bx, gy + 2, colW, gh - 4, bx + colW / 2, gy + 3 + barAreaH / 2)
+        }
+
+        if (wide) {
+            rp.drawDial(px, vp, m.id, 0, "FREQ", x + 36,  y + 132, 9, Cart.lane(0), nowMs)
+            rp.drawDial(px, vp, m.id, 1, "TILT", x + 98,  y + 132, 9, Cart.GOLD, nowMs)
+            rp.drawDial(px, vp, m.id, 2, "O/E",  x + 160, y + 132, 9, Cart.lane(6), nowMs)
+            rp.drawDial(px, vp, m.id, 3, "DET",  x + 220, y + 132, 9, Cart.lane(2), nowMs)
+
+            val jy = y + h - 34
+            rp.drawJack(px, vp, m.id, 0, false, "V/O", x + 28,  jy, Cart.lane(1))
+            rp.drawJack(px, vp, m.id, 1, false, "TLT", x + 68,  jy, Cart.GOLD)
+            rp.drawJack(px, vp, m.id, 2, false, "O/E", x + 108, jy, Cart.lane(6))
+            px.rect(x + 134, jy - 12, 1, 26, Cart.SLATE)
+            rp.drawJack(px, vp, m.id, 0, true,  "ALL", x + 168, jy, Cart.lane(0))
+            rp.drawJack(px, vp, m.id, 1, true,  "EVN", x + 218, jy, Cart.GOLD)
+            return
         }
 
         val xs4 = col4(x, w)
@@ -379,28 +399,48 @@ internal object ModulePaintersV8 {
 
     // ---- 92. VOC·8 — 8-Band Analog Filter-Bank Vocoder ----
     private fun drawFxVoc8(rp: RackPainter, px: Px, vp: RackViewport, m: ModuleInstance, x: Int, y: Int, w: Int, h: Int, nowMs: Long) {
+        val wide = m.isWideActive()
         val p0 = rp.session.telemetry.auxVal(m.id, 0).roundToInt()
         val p1 = rp.session.telemetry.auxVal(m.id, 1).roundToInt()
 
-        // Live 8-Band Spectrum Analyzer OLED
-        val sx = x + 6; val sy = y + 16; val sw = w - 12; val sh = 46
+        // Live 8-Band Spectrum Analyzer OLED (compact 46px or Studio Wide 68px w/ freq labels!)
+        val sx = x + 6; val sy = y + 16; val sw = w - 12; val sh = if (wide) 68 else 46
         px.frame(sx, sy, sw, sh, Cart.INK, Cart.lane(6))
         val colW = (sw - 6) / 8
+        val bandHz = arrayOf("120", "250", "450", "800", "1.4K", "2.4K", "4K", "6K")
         for (b in 0 until 8) {
             val nib = if (b < 4) (p0 ushr (b * 4)) and 0xF else (p1 ushr ((b - 4) * 4)) and 0xF
             val norm = nib / 15f
-            val bh = (norm * (sh - 12)).roundToInt()
+            val bh = (norm * (sh - 13)).roundToInt()
             val bx = sx + 3 + b * colW
-            px.rect(bx + 1, sy + 3, colW - 2, sh - 12, Cart.DEEP)
+            val padIn = if (wide) 3 else 1
+            px.rect(bx + padIn, sy + 3, colW - padIn * 2, sh - 13, Cart.DEEP)
             if (bh > 0) {
                 val col = when {
                     norm > 0.8f -> Cart.ERROR
                     norm > 0.5f -> Cart.GOLD
                     else -> if (b % 2 == 0) Cart.lane(6) else Cart.lane(0)
                 }
-                px.rect(bx + 1, sy + 3 + (sh - 12 - bh), colW - 2, bh, col)
+                px.rect(bx + padIn, sy + 3 + (sh - 13 - bh), colW - padIn * 2, bh, col)
             }
-            px.textCenter("${b + 1}", bx + colW / 2, sy + sh - 8, Cart.FOG)
+            px.textCenter(if (wide) bandHz[b] else "${b + 1}", bx + colW / 2, sy + sh - 8, Cart.FOG)
+        }
+
+        if (wide) {
+            rp.drawDial(px, vp, m.id, 0, "SHFT", x + 28,  y + 118, 9, Cart.GOLD, nowMs)
+            rp.drawDial(px, vp, m.id, 1, "REL",  x + 77,  y + 118, 9, Cart.lane(6), nowMs)
+            rp.drawDial(px, vp, m.id, 2, "SIBL", x + 126, y + 118, 9, Cart.BONE, nowMs)
+            rp.drawDial(px, vp, m.id, 3, "Q",    x + 175, y + 118, 9, Cart.lane(6), nowMs)
+            rp.drawDial(px, vp, m.id, 4, "MIX",  x + 224, y + 118, 9, Cart.lane(0), nowMs)
+
+            val jy = y + h - 34
+            rp.drawJack(px, vp, m.id, 0, false, "MOD",  x + 28,  jy, Cart.lane(3))
+            rp.drawJack(px, vp, m.id, 1, false, "CAR",  x + 68,  jy, Cart.lane(0))
+            rp.drawJack(px, vp, m.id, 2, false, "SHF",  x + 108, jy, Cart.GOLD)
+            px.rect(x + 134, jy - 12, 1, 26, Cart.SLATE)
+            rp.drawJack(px, vp, m.id, 0, true,  "OD.L", x + 168, jy, Cart.lane(6))
+            rp.drawJack(px, vp, m.id, 1, true,  "EV.R", x + 216, jy, Cart.lane(6))
+            return
         }
 
         val xs3 = col3(x, w)

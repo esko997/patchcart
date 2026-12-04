@@ -1409,6 +1409,14 @@ class RackPainter(val session: RackSession) {
                 "? MODULE GUIDE (ANNOTATED BLUEPRINT)" to Cart.GOLD,
                 foldLbl to Cart.lane(5),
             )
+            if (editMod != null && editMod.kind.supportsWideMode()) {
+                val wLbl = if (editMod.isWideActive()) {
+                    "⇔ COMPACT FACEPLATE (${editMod.kind.widthPx}PX)"
+                } else {
+                    "⇔ WIDE STUDIO MODE (${editMod.kind.wideWidthPx()}PX)"
+                }
+                actions += (wLbl to Cart.lane(6))
+            }
             if (expSlots.isNotEmpty() && editMod != null) {
                 val expLbl = if (editMod.expanded) "⊟ COLLAPSE CV EXPANDER WING" else "⊞ EXPAND CV WING (${expSlots.size} CV JACKS)"
                 actions += (expLbl to Cart.GOLD)

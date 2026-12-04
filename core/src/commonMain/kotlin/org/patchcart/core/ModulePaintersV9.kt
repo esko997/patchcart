@@ -33,6 +33,58 @@ internal object ModulePaintersV9 {
         val curSlice = rp.session.telemetry.auxVal(m.id, 0).roundToInt().coerceIn(0, 15)
         val stutOn = rp.session.telemetry.auxVal(m.id, 1) >= 0.5f
 
+        if (m.isWideActive()) {
+            // Studio Wide Mode (280 px): Giant 16-slice transient ribbon + direct 6-kit selector pills + roomy dials & jack bay!
+            val sx = x + 6; val sy = y + 16; val sw = w - 12; val sh = 46
+            px.frame(sx, sy, sw, sh, Cart.INK, if (stutOn) Cart.ERROR else Cart.lane(3))
+            val sliceW = (sw - 4) / 16
+            for (i in 0 until 16) {
+                val bx = sx + 2 + i * sliceW
+                val active = i == curSlice
+                if (active) px.rect(bx, sy + 2, sliceW, sh - 12, if (stutOn) Cart.ERROR else Cart.GOLD)
+                val amp = when {
+                    i == 0 || i == 4 || i == 10 || i == 12 -> 14
+                    i == 2 || i == 6 || i == 8 || i == 14 -> 9
+                    else -> 5
+                }
+                val midY = sy + (sh - 10) / 2 + 2
+                val barCol = if (active) Cart.ON_ACCENT else if (i % 4 == 0) Cart.lane(3) else Cart.lane(6)
+                px.rect(bx + 2, midY - amp, (sliceW - 4).coerceAtLeast(3), amp * 2, barCol)
+                if (i > 0) px.rect(bx, sy + 2, 1, sh - 4, if (i % 4 == 0) Cart.SLATE else Cart.BAND)
+                px.textCenter("${i + 1}", bx + sliceW / 2, sy + sh - 8, if (active) Cart.GOLD else Cart.FOG)
+            }
+
+            // Direct 6-kit selector pills (sub 10..15)
+            val shortKits = arrayOf("BROTH", "THINK", "APACH", "HOTPT", "ELCTR", "LIVE")
+            for (ki in 0 until 6) {
+                rp.drawBtn(px, vp, m.id, 10 + ki, x + 9 + ki * 44, y + 66, 42, 13, shortKits[ki], kit == ki, Cart.lane(3))
+            }
+
+            // Transport REV/RUN + 5 spacious studio dials
+            rp.drawBtn(px, vp, m.id, 1, x + 8, y + 88,  36, 14, "REV", rev, Cart.lane(2))
+            rp.drawBtn(px, vp, m.id, 2, x + 8, y + 106, 36, 14, "RUN", run, Cart.lane(0))
+
+            rp.drawDial(px, vp, m.id, 0, "BPM",  x + 70,  y + 114, 9, Cart.lane(3), nowMs)
+            rp.drawDial(px, vp, m.id, 1, "PTCH", x + 116, y + 114, 9, Cart.GOLD, nowMs)
+            rp.drawDial(px, vp, m.id, 2, "STUT", x + 162, y + 114, 9, Cart.ERROR, nowMs)
+            rp.drawDial(px, vp, m.id, 3, "DEC",  x + 208, y + 114, 9, Cart.lane(2), nowMs)
+            rp.drawDial(px, vp, m.id, 4, "12B",  x + 254, y + 114, 9, Cart.lane(7), nowMs)
+
+            // Clean single horizontal studio jack bay (9 jacks)
+            val jy = y + h - 34
+            rp.drawJack(px, vp, m.id, 0, false, "CLK",  x + 20,  jy, Cart.lane(3))
+            rp.drawJack(px, vp, m.id, 1, false, "RST",  x + 49,  jy, Cart.lane(3))
+            rp.drawJack(px, vp, m.id, 2, false, "SLC",  x + 78,  jy, Cart.GOLD)
+            rp.drawJack(px, vp, m.id, 3, false, "V/O",  x + 107, jy, Cart.lane(1))
+            rp.drawJack(px, vp, m.id, 4, false, "STT",  x + 136, jy, Cart.ERROR)
+            rp.drawJack(px, vp, m.id, 5, false, "CAP",  x + 165, jy, Cart.lane(7))
+            px.rect(x + 182, jy - 12, 1, 26, Cart.SLATE)
+            rp.drawJack(px, vp, m.id, 0, true,  "OUTL", x + 198, jy, Cart.lane(3))
+            rp.drawJack(px, vp, m.id, 1, true,  "OUTR", x + 228, jy, Cart.lane(3))
+            rp.drawJack(px, vp, m.id, 2, true,  "TRG",  x + 258, jy, Cart.GOLD)
+            return
+        }
+
         // 16-Slice Breakbeat Waveform + Live Playhead Display
         val sx = x + 6; val sy = y + 16; val sw = w - 12; val sh = 28
         px.frame(sx, sy, sw, sh, Cart.INK, if (stutOn) Cart.ERROR else Cart.lane(3))
