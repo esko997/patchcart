@@ -66,6 +66,15 @@ fun main(args: Array<String>) {
         session.dualDisplayActive = session.splitViewMode == org.patchcart.core.SplitViewMode.ON
         if (!session.dualDisplayActive) session.activeDisplay = 0
     }
+    session.onCopyToClipboard = { _, text -> SDL_SetClipboardText(text) }
+    session.onReadFromClipboard = {
+        val ptr = SDL_GetClipboardText()
+        if (ptr != null) {
+            val s = ptr.toKString()
+            SDL_free(ptr)
+            s
+        } else null
+    }
     if (quitAfterMs == null) {
         if (!session.restoreAutosaveIfPresent(0L)) {
             session.maybeShowWelcome(0L)

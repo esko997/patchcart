@@ -5,6 +5,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.Presentation
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -158,6 +160,23 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         }
         session.onSharePatch = { name, json -> sharePatchJson(name, json) }
         session.onImportPatchRequested = { launchPatchImportPicker() }
+        session.onCopyToClipboard = { label, text ->
+            try {
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("PatchCart Patch: $label", text))
+                cm != null
+            } catch (_: Exception) {
+                false
+            }
+        }
+        session.onReadFromClipboard = {
+            try {
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+            } catch (_: Exception) {
+                null
+            }
+        }
         session.onShareWavTake = { fn -> shareWavTake(fn) }
         session.onExportWavTake = { fn -> exportWavTakeToMusic(fn) }
         session.onSplitViewChanged = { runOnUiThread { applySplitLayout() } }

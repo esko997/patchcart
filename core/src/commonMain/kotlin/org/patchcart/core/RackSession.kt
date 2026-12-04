@@ -64,6 +64,7 @@ object TargetId {
     const val HDR_CANCEL_PATCH = 118
     const val HDR_LOCK = 119
     const val HDR_PAN_MODE = 120
+    const val HDR_ORGANIZE = 121
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Performance Switchboard & Mixing Desk virtual module IDs
@@ -89,8 +90,10 @@ object TargetId {
     const val MOD_MENU_PATCH_IMPORT = 0xFF0C
     const val MOD_MENU_WAV_SHARE    = 0xFF0D
     const val MOD_MENU_WAV_EXPORT   = 0xFF0E
-    const val MOD_MENU_GUIDE_WIDE   = 0xFF0F
     const val MOD_MENU_PATCH_TAB    = 0xFF0F
+    const val MOD_MENU_GUIDE_WIDE   = 0xFF10
+    const val MOD_MENU_PATCH_COPY   = 0xFF11
+    const val MOD_MENU_PATCH_PASTE  = 0xFF12
     const val MOD_PREVIEW_SCRATCH = 0xFD00
 
     fun pack(kind: Int, modId: Int, subIdx: Int): Int =
@@ -245,6 +248,8 @@ class RackSession(
     var onRequestTextInput: ((title: String, initial: String, hint: String, onResult: (String) -> Unit) -> Unit)? = null
     var onSharePatch: ((name: String, json: String) -> Unit)? = null
     var onImportPatchRequested: (() -> Unit)? = null
+    var onCopyToClipboard: ((label: String, text: String) -> Boolean)? = null
+    var onReadFromClipboard: (() -> String?)? = null
     var onShareWavTake: ((fileName: String) -> Unit)? = null
     var onExportWavTake: ((fileName: String) -> Unit)? = null
     var onSplitViewChanged: (() -> Unit)? = null
@@ -1184,6 +1189,8 @@ class RackSession(
     fun onTouchLongPress(displayIndex: Int, lx: Int, ly: Int, nowMs: Long, allowModuleEdit: Boolean = true): Boolean {
         if (menuKind != MenuKind.NONE || touchPanMode) return false
         val vp = viewports[displayIndex.coerceIn(0, 1)]
+        val bottomChromeH = Cart.FOOTER + if (showTouchBar()) RackPainter.TOUCH_BAR_H else 0
+        if (ly < Cart.HEADER || ly >= vp.viewH - bottomChromeH) return false
         val hit = vp.hits.at(lx, ly)
         if (hit > 0) {
             val kind = TargetId.kind(hit)
@@ -1232,6 +1239,8 @@ class RackSession(
         if (menuKind != MenuKind.NONE || touchPanMode) return false
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         if (vp.mode != ViewportMode.RACK) return false
+        val bottomChromeH = Cart.FOOTER + if (showTouchBar()) RackPainter.TOUCH_BAR_H else 0
+        if (midLy < Cart.HEADER || midLy >= vp.viewH - bottomChromeH) return false
         val bodyRect = vp.moduleRects.lastOrNull { midLx in it.x until (it.x + it.w) && midLy in it.y until (it.y + it.h) }
         val modId = bodyRect?.modId ?: focusedModIdForViewport(vp)
         val m = doc.moduleById(modId) ?: return false
@@ -2318,7 +2327,7 @@ class RackSession(
             else -> 1 + storage.listNamedPatches().size + 8 // SaveNamed + Named + 4 Load + 4 Save
         }
         MenuKind.MODULE_EDIT -> 9 + (if (moduleEditHasWideMode()) 1 else 0) + (if (moduleEditHasExpander()) 1 else 0) + moduleEditTuneActions().size
-        MenuKind.INFO -> 13 // Theme, Rack Align, Touch Bar, Split View, Knob Loupe, Haptics, Jack Click, Notches, Legacy Mods, Master Mute, 60s Guide, Undo, Redo
+        MenuKind.INFO -> 14 // Theme, Rack Align, Touch Bar, Split View, Knob Loupe, Haptics, Jack Click, Notches, Legacy Mods, Master Mute, 60s Guide, Undo, Redo, Organize Rack
         MenuKind.WELCOME -> 3 // Play Live Patch, 60s First Patch, Start Unpatched
         MenuKind.VALUE_PICKER -> pickerOptions.size
         MenuKind.MODULE_JUMP -> allModulesForJump().size
@@ -2556,6 +2565,7 @@ class RackSession(
                     10 -> startFirstPatchTutorial(nowMs)
                     11 -> { menuKind = MenuKind.NONE; undo(nowMs) }
                     12 -> { menuKind = MenuKind.NONE; redo(nowMs) }
+                    13 -> { menuKind = MenuKind.NONE; organizeActiveCase(nowMs) }
                 }
             }
             MenuKind.WELCOME -> {
@@ -2666,6 +2676,21 @@ class RackSession(
             }
             TargetId.MOD_MENU_PATCH_IMPORT -> {
                 onImportPatchRequested?.invoke()
+            }
+            TargetId.MOD_MENU_PATCH_COPY -> {
+                if (sub == 0) {
+                    copyPatchToClipboard(doc.name.ifBlank { "PATCHCART" }, toJson(), nowMs)
+                } else {
+                    val named = storage.listNamedPatches()
+                    val nm = named.getOrNull(sub - 1)
+                    val raw = if (nm != null) storage.loadNamedPatch(nm) else null
+                    if (nm != null && raw != null) {
+                        copyPatchToClipboard(nm, raw, nowMs)
+                    }
+                }
+            }
+            TargetId.MOD_MENU_PATCH_PASTE -> {
+                pastePatchFromClipboard(nowMs)
             }
             TargetId.MOD_MENU_WAV_SHARE -> {
                 diagnostics.wavTakes.getOrNull(sub)?.let { fn ->
@@ -2797,6 +2822,16 @@ class RackSession(
             menuTouchStartScroll = if (menuScrollOffset >= 0) menuScrollOffset else menuLastComputedStart
             menuTouchDragged = false
             menuTouchSwipedCat = false
+            return
+        }
+
+        // Top bar & bottom chrome (Touch Bar / Footer) ALWAYS own clicks inside their bounds —
+        // never fall through to scrolled-under rack modules, dials, jacks, or panning!
+        val bottomChromeH = Cart.FOOTER + if (showTouchBar()) RackPainter.TOUCH_BAR_H else 0
+        if (ly < Cart.HEADER || ly >= vp.viewH - bottomChromeH) {
+            if (hit > 0 && TargetId.kind(hit) == TargetId.KIND_HEADER && TargetId.modId(hit) == 0) {
+                invokeHeaderAction(vp, 0, TargetId.subIdx(hit), nowMs)
+            }
             return
         }
 
@@ -3377,6 +3412,7 @@ class RackSession(
             sub == TargetId.HDR_MUTE -> toggleMasterMute(nowMs)
             sub == TargetId.HDR_LOCK -> toggleRackLock(nowMs)
             sub == TargetId.HDR_PAN_MODE -> toggleTouchPanMode(nowMs)
+            sub == TargetId.HDR_ORGANIZE -> organizeActiveCase(nowMs)
             sub == TargetId.HDR_TUTORIAL_SKIP -> skipTutorial(nowMs)
             sub == TargetId.HDR_CANCEL_PATCH -> {
                 vp.pendingJackId = -1
@@ -4204,6 +4240,64 @@ class RackSession(
         }
     }
 
+    fun copyPatchToClipboard(name: String, json: String, nowMs: Long): Boolean {
+        val cb = onCopyToClipboard
+        if (cb == null) {
+            setStatus("CLIPBOARD UNAVAILABLE", nowMs)
+            return false
+        }
+        val ok = cb(name, json)
+        if (ok) {
+            onHapticTick?.invoke(false)
+            setStatus("COPIED $name JSON (${json.length} B)", nowMs, "COPIED $name PATCH JSON TO CLIPBOARD (${json.length} BYTES)")
+        } else {
+            setStatus("CLIPBOARD COPY FAILED", nowMs)
+        }
+        return ok
+    }
+
+    fun pastePatchFromClipboard(nowMs: Long): Boolean {
+        val raw = onReadFromClipboard?.invoke()?.trim()
+        if (raw.isNullOrEmpty()) {
+            setStatus("CLIPBOARD EMPTY", nowMs)
+            return false
+        }
+        val ok = loadJson(raw, nowMs)
+        if (ok) {
+            menuKind = MenuKind.NONE
+            onHapticTick?.invoke(true)
+            setStatus("PASTED PATCH: ${doc.name}", nowMs)
+        } else {
+            setStatus("CLIPBOARD HAS NO VALID PATCH JSON", nowMs)
+        }
+        return ok
+    }
+
+    fun organizeActiveCase(nowMs: Long): RackOrganizer.OrganizeResult {
+        val vp = activeViewport()
+        val ci = vp.caseIndex.coerceIn(0, doc.cases.lastIndex.coerceAtLeast(0))
+        val c = doc.cases.getOrNull(ci) ?: return RackOrganizer.OrganizeResult(false, 0, 0, 0, 0, emptyList())
+        val res = RackOrganizer.computeOptimalLayout(doc, ci)
+        if (!res.changed) {
+            setStatus("RACK ALREADY OPTIMAL", nowMs, "ORGN · RACK ALREADY OPTIMIZED FOR SHORTEST CABLES")
+            return res
+        }
+        pushUndoSnapshot()
+        for (ri in c.rows.indices) {
+            c.rows[ri].moduleIds.clear()
+            c.rows[ri].moduleIds.addAll(res.newRows.getOrElse(ri) { emptyList() })
+        }
+        onHapticTick?.invoke(true)
+        val msg = if (res.beforeWirePx > 0 && res.afterWirePx < res.beforeWirePx) {
+            val pct = (((res.beforeWirePx - res.afterWirePx) * 100f) / res.beforeWirePx).roundToInt()
+            "ORGN: WIRE -$pct% (${res.beforeWirePx}→${res.afterWirePx}PX)"
+        } else {
+            "ORGN: SORTED SIGNAL FLOW"
+        }
+        setStatus(msg, nowMs, "$msg · UNDO (L2+X / CTRL+Z) TO REVERT")
+        return res
+    }
+
     private fun describeTarget(id: Int, nowMs: Long) {
         val modId = TargetId.modId(id)
         val sub = TargetId.subIdx(id)
@@ -4263,6 +4357,7 @@ class RackSession(
                 sub == TargetId.HDR_PERF -> "MACR · Macro dials & live switchboard"
                 sub == TargetId.HDR_DESK -> "DESK · 16-Ch Mixing Console, 3-Band EQ, Comp & WAV Rec (F4)"
                 sub == TargetId.HDR_MUTE -> if (masterMuted) "MUTE ON · Tap or L3 to unmute audio" else "MUTE · Kill all sound output (L3)"
+                sub == TargetId.HDR_ORGANIZE -> "ORGN · Auto-arrange modules for shortest cables & signal flow (Undoable)"
                 sub == TargetId.HDR_ZOOM -> "ZOOM · Step integer pixel magnification"
                 sub == TargetId.HDR_INFO -> "CONF · Theme, Align, Haptics, Audio & WAV takes"
                 sub == TargetId.HDR_HELP -> "HELP · Keybinds & touch gestures"

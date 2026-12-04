@@ -71,7 +71,6 @@ class RackPainter(val session: RackSession) {
         px.rect(0, 0, px.w, px.h, Cart.NIGHT)
 
         val case = session.doc.cases.getOrNull(vp.caseIndex) ?: session.doc.cases.firstOrNull()
-        drawHeader(px, vp, case)
 
         when (vp.mode) {
             ViewportMode.OVERVIEW -> drawOverview(px, vp)
@@ -79,6 +78,9 @@ class RackPainter(val session: RackSession) {
             ViewportMode.DESK -> drawDeskView(px, vp, nowMs)
             ViewportMode.RACK -> if (case != null) drawRackCase(px, vp, case, nowMs)
         }
+
+        // Draw top bar AFTER rack/desk/perform so header pixels AND header HitMap boxes ALWAYS sit on top of scrolled modules!
+        drawHeader(px, vp, case)
 
         // Macro learn mode pulsing top banner (when picking a target dial in the rack)
         if (session.macroLearnIdx >= 0 && session.menuKind == MenuKind.NONE) {
@@ -284,6 +286,9 @@ class RackPainter(val session: RackSession) {
         hdrChip("?", TargetId.HDR_HELP, session.menuKind == MenuKind.HELP, Cart.GOLD)
         if (!compactTouchHeader) hdrChip("CONF", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
         hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
+        if (!compactTouchHeader && px.w >= 420 && vp.mode == ViewportMode.RACK) {
+            hdrChip("ORGN", TargetId.HDR_ORGANIZE, false, Cart.lane(4))
+        }
         hdrChip("LCK", TargetId.HDR_LOCK, session.rackLocked, Cart.GOLD)
         hdrChip("MUTE", TargetId.HDR_MUTE, session.masterMuted, Cart.ERROR)
         if (!compactTouchHeader) {
@@ -1271,7 +1276,36 @@ class RackPainter(val session: RackSession) {
                 vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_TAB, ti), TargetId.KIND_BTN, tx, y, tabW, 14)
                 tx += tabW + 3
             }
-            y += 17
+            y += 16
+
+            // Instant Patch Transfer toolbar (always visible on every PATCHES tab!)
+            val transferBtns = ArrayList<Triple<String, Int, Int>>(4) // (label, modTargetId, accentColor)
+            val narrowModal = mw < 280
+            if (session.onCopyToClipboard != null) {
+                transferBtns += Triple(if (narrowModal) "COPY" else "COPY JSON", TargetId.MOD_MENU_PATCH_COPY, Cart.lane(6))
+            }
+            if (session.onReadFromClipboard != null) {
+                transferBtns += Triple(if (narrowModal) "PASTE" else "PASTE JSON", TargetId.MOD_MENU_PATCH_PASTE, Cart.GOLD)
+            }
+            if (session.onSharePatch != null) {
+                transferBtns += Triple(if (narrowModal) "SHARE" else "↗ SHARE", TargetId.MOD_MENU_PATCH_SHARE, Cart.lane(1))
+            }
+            if (session.onImportPatchRequested != null) {
+                transferBtns += Triple(if (narrowModal) "FILE" else "↙ FILE", TargetId.MOD_MENU_PATCH_IMPORT, Cart.lane(4))
+            }
+            if (transferBtns.isNotEmpty()) {
+                val n = transferBtns.size
+                val gap = 3
+                val bw = (mw - 12 - gap * (n - 1)) / n
+                var bx = mx + 6
+                for ((lbl, modTgt, col) in transferBtns) {
+                    px.frame(bx, y, bw, 13, Cart.DEEP, col)
+                    px.textCenter(lbl, bx + bw / 2, y + 3, col)
+                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, modTgt, 0), TargetId.KIND_BTN, bx, y, bw, 14)
+                    bx += bw + gap
+                }
+                y += 16
+            }
 
             when (session.patchMenuTab.coerceIn(0, 2)) {
                 0 -> {
@@ -1327,21 +1361,6 @@ class RackPainter(val session: RackSession) {
                     drawMenuScrollbar(px, mx + mw - 8, listTopY, visible * rowStep - 2, total, visible, start)
                 }
                 else -> {
-                    if (session.onSharePatch != null || session.onImportPatchRequested != null) {
-                        val btnW = (mw - 18) / 2
-                        if (session.onSharePatch != null) {
-                            px.frame(mx + 6, y, btnW, 13, Cart.DEEP, Cart.lane(6))
-                            px.textCenter("↗ SHARE CURRENT", mx + 6 + btnW / 2, y + 3, Cart.lane(6))
-                            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_SHARE, 0), TargetId.KIND_BTN, mx + 6, y, btnW, 14)
-                        }
-                        if (session.onImportPatchRequested != null) {
-                            val ix = mx + 12 + btnW
-                            px.frame(ix, y, btnW, 13, Cart.DEEP, Cart.GOLD)
-                            px.textCenter("↙ IMPORT JSON", ix + btnW / 2, y + 3, Cart.GOLD)
-                            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_IMPORT, 0), TargetId.KIND_BTN, ix, y, btnW, 14)
-                        }
-                        y += 16
-                    }
                     val named = session.storage.listNamedPatches()
                     val draftHint = if (session.patchNameDraft.isBlank()) {
                         if (session.onRequestTextInput != null) "+ SAVE NAMED PATCH (TAP TO NAME)" else "+ SAVE NAMED PATCH (TYPE NAME)"
@@ -1365,10 +1384,12 @@ class RackPainter(val session: RackSession) {
                     val listTopY = y
                     val scrollPad = if (rows.size > visible) 6 else 0
                     val canShareNamed = session.onSharePatch != null
+                    val canCopyNamed = session.onCopyToClipboard != null
+                    val actionBtnCount = 1 + (if (canShareNamed) 1 else 0) + (if (canCopyNamed) 1 else 0)
                     for (idx in start until minOf(rows.size, start + visible)) {
                         val (lbl, col, namedIdx) = rows[idx]
                         val sel = idx == session.menuCursor
-                        val rightBtnsW = if (namedIdx >= 0) (if (canShareNamed) 38 else 18) else 0
+                        val rightBtnsW = if (namedIdx >= 0) actionBtnCount * 18 + 2 else 0
                         val rowW = mw - 12 - rightBtnsW - scrollPad
                         px.rect(mx + 6, y, rowW, rowH, if (sel) Cart.SLATE else Cart.NIGHT)
                         if (sel) px.corners(mx + 5, y - 1, rowW + 2, rowH + 2, Cart.GOLD)
@@ -1377,16 +1398,22 @@ class RackPainter(val session: RackSession) {
                         px.text(drawLbl, mx + 12, y + (rowH - 7) / 2, if (sel) Cart.WHITE else col)
                         vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_ITEM, idx), TargetId.KIND_BTN, mx + 6, y, rowW, rowH)
                         if (namedIdx >= 0) {
-                            val dx = mx + mw - 22 - scrollPad
+                            var bx = mx + mw - 22 - scrollPad
+                            px.rect(bx, y, 16, rowH, Cart.DEEP)
+                            px.textCenter("×", bx + 8, y + (rowH - 7) / 2, Cart.ERROR)
+                            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_NAMED_DEL, namedIdx), TargetId.KIND_BTN, bx, y, 16, rowH)
                             if (canShareNamed) {
-                                val sxBtn = dx - 18
-                                px.rect(sxBtn, y, 16, rowH, Cart.DEEP)
-                                px.textCenter("↗", sxBtn + 8, y + (rowH - 7) / 2, Cart.lane(6))
-                                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_SHARE, namedIdx + 1), TargetId.KIND_BTN, sxBtn, y, 16, rowH)
+                                bx -= 18
+                                px.rect(bx, y, 16, rowH, Cart.DEEP)
+                                px.textCenter("↗", bx + 8, y + (rowH - 7) / 2, Cart.lane(1))
+                                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_SHARE, namedIdx + 1), TargetId.KIND_BTN, bx, y, 16, rowH)
                             }
-                            px.rect(dx, y, 16, rowH, Cart.DEEP)
-                            px.textCenter("×", dx + 8, y + (rowH - 7) / 2, Cart.ERROR)
-                            vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_NAMED_DEL, namedIdx), TargetId.KIND_BTN, dx, y, 16, rowH)
+                            if (canCopyNamed) {
+                                bx -= 18
+                                px.rect(bx, y, 16, rowH, Cart.DEEP)
+                                px.textCenter("C", bx + 8, y + (rowH - 7) / 2, Cart.lane(6))
+                                vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_COPY, namedIdx + 1), TargetId.KIND_BTN, bx, y, 16, rowH)
+                            }
                         }
                         y += rowStep
                     }
@@ -1548,6 +1575,7 @@ class RackPainter(val session: RackSession) {
                 "⚡ 60s FIRST PATCH GUIDE (5 STEPS)" to Cart.GOLD,
                 "UNDO LAST EDIT (L2+X)" to Cart.BONE,
                 "REDO EDIT (L2+Y)" to Cart.lane(1),
+                "ORGANIZE RACK (SHORTEST CABLES)" to Cart.lane(4),
             )
             val rowStep = 13
             val visible = ((my + mh - 24 - y) / rowStep).coerceAtLeast(5)

@@ -2022,4 +2022,150 @@ class CoreTests {
         }
         px.end()
     }
+
+    @Test
+    fun topBarScrolledClickThroughClipboardRoundTripAndOrgnCableOptimizer() {
+        // 1. Regression test: Top bar clicks MUST win over scrolled-under modules when zoomed in & scrolled down!
+        val doc = PatchDocument(name = "SCROLL_HEADER_TEST").apply {
+            cases += RackCase(0, "MAIN", mutableListOf(RackRow(), RackRow()))
+        }
+        val m0 = doc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 0)
+        val m1 = doc.addModuleToRow(ModuleKind.VCF_SVF, 0, 0)
+        val m2 = doc.addModuleToRow(ModuleKind.ENV_ADSR, 0, 0)
+        val m3 = doc.addModuleToRow(ModuleKind.DLY_BBD, 0, 0)
+        val m4 = doc.addModuleToRow(ModuleKind.SEQ_8, 0, 0)
+        val m5 = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0)
+        doc.addModuleToRow(ModuleKind.VCO_TZFM, 0, 1)
+        doc.addModuleToRow(ModuleKind.VCF_LADDER, 0, 1)
+        doc.addModuleToRow(ModuleKind.REV_SPRING, 0, 1)
+
+        val session = RackSession(NullDspBridge, MemoryPatchStorage, doc)
+        session.touchBarMode = TouchBarMode.OFF // Desktop / PC mode
+        val painter = RackPainter(session)
+        val px = Px(CaptureSurface())
+
+        // Render once at zoomed-in 1280x800 (logical 640x400), then scroll DOWN so row 0 sits behind y < Cart.HEADER!
+        px.begin(1280, 800, zoomOutSteps = 0, full = true, nowMs = 10L)
+        painter.draw(px, displayIndex = 0, nowMs = 10L)
+        px.end()
+        assertTrue("2-row rack must be vertically scrollable", session.viewports[0].maxScrollY > 40)
+        session.viewports[0].scrollY = session.viewports[0].maxScrollY.coerceAtLeast(100)
+
+        px.begin(1280, 800, zoomOutSteps = 0, full = true, nowMs = 20L)
+        painter.draw(px, displayIndex = 0, nowMs = 20L)
+        px.end()
+
+        // Click MACR in top bar: MUST switch to PERFORM mode, NOT hit any scrolled-up module underneath!
+        val macrTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_PERF)
+        val macrX = session.viewports[0].hits.cxOf(macrTid)
+        val macrY = session.viewports[0].hits.cyOf(macrTid)
+        assertTrue("MACR chip must exist in top bar", macrX > 0 && macrY in 0 until Cart.HEADER)
+        val hitAtMacr = session.viewports[0].hits.at(macrX, macrY)
+        assertEquals("HitMap.at(MACR) must return MACR header target, not scrolled-under module", macrTid, hitAtMacr)
+        session.onTouchDown(0, macrX, macrY, macrX.toFloat(), macrY.toFloat(), 30L, isTouch = false)
+        session.onTouchUp(0, macrX, macrY, 31L)
+        assertEquals(ViewportMode.PERFORM, session.viewports[0].mode)
+        // Return to RACK mode & verify right-click in top bar never opens MODULE_EDIT for a scrolled-under module
+        session.togglePerformMode(0, 32L)
+        assertEquals(ViewportMode.RACK, session.viewports[0].mode)
+        assertTrue("Right-click in top bar must be ignored", !session.onTouchLongPress(0, 20, 6, 35L, allowModuleEdit = true))
+        assertEquals(MenuKind.NONE, session.menuKind)
+
+        // 2. Patch Clipboard Copy & Paste round-trip + PATCHES tab switch regression (MOD_MENU_PATCH_TAB != MOD_MENU_GUIDE_WIDE)
+        var clipboard = ""
+        session.onCopyToClipboard = { _, text -> clipboard = text; true }
+        session.onReadFromClipboard = { clipboard }
+
+        session.openMenu(MenuKind.PATCHES, 40L)
+        px.begin(1280, 800, zoomOutSteps = 0, full = true, nowMs = 45L)
+        painter.draw(px, displayIndex = 0, nowMs = 45L)
+        px.end()
+
+        // Click MY SAVES tab (sub=2) and verify patchMenuTab switches cleanly!
+        val tab2Tid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_TAB, 2)
+        val t2x = session.viewports[0].hits.cxOf(tab2Tid)
+        val t2y = session.viewports[0].hits.cyOf(tab2Tid)
+        assertTrue("MY SAVES tab must exist", t2x > 0)
+        session.onTouchDown(0, t2x, t2y, t2x.toFloat(), t2y.toFloat(), 46L, isTouch = false)
+        session.onTouchUp(0, t2x, t2y, 47L)
+        assertEquals(2, session.patchMenuTab)
+
+        // Click COPY JSON button in PATCHES toolbar
+        val copyTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_COPY, 0)
+        val cpx = session.viewports[0].hits.cxOf(copyTid)
+        val cpy = session.viewports[0].hits.cyOf(copyTid)
+        assertTrue("COPY JSON button must exist", cpx > 0)
+        session.onTouchDown(0, cpx, cpy, cpx.toFloat(), cpy.toFloat(), 50L, isTouch = false)
+        session.onTouchUp(0, cpx, cpy, 51L)
+        assertTrue("Clipboard must hold valid PatchCart JSON", clipboard.contains("SCROLL_HEADER_TEST") && clipboard.contains("VCO_COMPLEX"))
+
+        // Switch to a blank skiff, then click PASTE JSON to restore exact patch!
+        session.newBlankPatch(55L)
+        assertEquals("BLANK SKIFF", session.doc.name)
+        session.openMenu(MenuKind.PATCHES, 56L)
+        px.begin(1280, 800, zoomOutSteps = 0, full = true, nowMs = 57L)
+        painter.draw(px, displayIndex = 0, nowMs = 57L)
+        px.end()
+        val pasteTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_PASTE, 0)
+        val psx = session.viewports[0].hits.cxOf(pasteTid)
+        val psy = session.viewports[0].hits.cyOf(pasteTid)
+        assertTrue("PASTE JSON button must exist", psx > 0)
+        session.onTouchDown(0, psx, psy, psx.toFloat(), psy.toFloat(), 60L, isTouch = false)
+        session.onTouchUp(0, psx, psy, 61L)
+        assertEquals("SCROLL_HEADER_TEST", session.doc.name)
+        assertEquals(MenuKind.NONE, session.menuKind)
+
+        // 3. ORGN Cable-Optimizing Rack Organizer (shortens messy cables, keeps every module/cable intact, undoable!)
+        val messyDoc = PatchDocument(name = "MESSY_PATCH").apply {
+            cases += RackCase(0, "MAIN", mutableListOf(RackRow(), RackRow()))
+        }
+        // Deliberately scrambled layout: OUT_M at far left of row 0, SEQ_8 at far right of row 1, crisscrossing everything!
+        val outM = messyDoc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0)
+        val vcf1 = messyDoc.addModuleToRow(ModuleKind.VCF_SVF, 0, 0)
+        val env1 = messyDoc.addModuleToRow(ModuleKind.ENV_ADSR, 0, 0)
+        val dly1 = messyDoc.addModuleToRow(ModuleKind.DLY_BBD, 0, 0)
+        val vco1 = messyDoc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 1)
+        val rev1 = messyDoc.addModuleToRow(ModuleKind.REV_SPRING, 0, 1)
+        val lfo1 = messyDoc.addModuleToRow(ModuleKind.LFO_NOISE, 0, 1)
+        val seq1 = messyDoc.addModuleToRow(ModuleKind.SEQ_8, 0, 1)
+        // Patch a clean signal chain: SEQ -> VCO -> VCF -> DLY -> REV -> OUT, plus SEQ->ENV->VCF & LFO->VCF
+        fun wire(fm: Int, fp: Int, tm: Int, tp: Int) {
+            messyDoc.cables += PatchCable(messyDoc.nextCableId++, fm, fp, tm, tp, 0)
+        }
+        wire(seq1.id, 0, vco1.id, 0)
+        wire(seq1.id, 1, env1.id, 0)
+        wire(vco1.id, 0, vcf1.id, 0)
+        wire(env1.id, 0, vcf1.id, 1)
+        wire(lfo1.id, 0, vcf1.id, 2)
+        wire(vcf1.id, 0, dly1.id, 0)
+        wire(dly1.id, 0, rev1.id, 0)
+        wire(rev1.id, 0, outM.id, 0)
+        wire(rev1.id, 1, outM.id, 1)
+
+        val origRow0 = messyDoc.cases[0].rows[0].moduleIds.toList()
+        val origRow1 = messyDoc.cases[0].rows[1].moduleIds.toList()
+        val orgnSess = RackSession(NullDspBridge, MemoryPatchStorage, messyDoc)
+        orgnSess.touchBarMode = TouchBarMode.OFF
+        val orgnPainter = RackPainter(orgnSess)
+        px.begin(1280, 800, zoomOutSteps = 0, full = true, nowMs = 70L)
+        orgnPainter.draw(px, displayIndex = 0, nowMs = 70L)
+        px.end()
+
+        // Verify ORGN button is rendered in top bar and clicking it improves cable length!
+        val orgnTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_ORGANIZE)
+        assertTrue("ORGN header button must exist", orgnSess.viewports[0].hits.cxOf(orgnTid) > 0)
+        val res = orgnSess.organizeActiveCase(80L)
+        assertTrue("ORGN must rearrange scrambled rack", res.changed)
+        assertTrue(
+            "ORGN must reduce total cable length (${res.beforeWirePx} -> ${res.afterWirePx})",
+            res.afterWirePx < res.beforeWirePx,
+        )
+        assertEquals(8, orgnSess.doc.cases[0].rows.sumOf { it.moduleIds.size })
+        assertEquals(9, orgnSess.doc.cables.size)
+
+        // Undo reverts exact pre-ORGN module positions!
+        orgnSess.undo(90L)
+        assertEquals(origRow0, orgnSess.doc.cases[0].rows[0].moduleIds)
+        assertEquals(origRow1, orgnSess.doc.cases[0].rows[1].moduleIds)
+    }
 }
