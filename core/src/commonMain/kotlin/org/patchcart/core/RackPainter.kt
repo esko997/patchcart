@@ -92,8 +92,8 @@ class RackPainter(val session: RackSession) {
             px.rect(cx, by + 2, 38, 11, Cart.ERROR)
             px.textCenter("CANCEL", cx + 19, by + 4, Cart.WHITE)
             vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_CANCEL_BIND), TargetId.KIND_HEADER, cx - 2, by, 42, 15)
-        } else if (session.tutorialStep in 0..3 && session.menuKind == MenuKind.NONE && vp.mode == ViewportMode.RACK) {
-            // Interactive 4-step "60s First Patch" spotlight beacons + top guidance pill
+        } else if (session.tutorialStep in 0..4 && session.menuKind == MenuKind.NONE && vp.mode == ViewportMode.RACK) {
+            // Interactive 5-step "60s First Patch" spotlight beacons + top guidance pill
             val pulse = ((nowMs / 220L) % 2L).toInt()
             val (srcId, dstId) = session.tutorialBeaconTargets()
             for (tid in intArrayOf(srcId, dstId)) {
@@ -134,6 +134,13 @@ class RackPainter(val session: RackSession) {
                     if (mr != null) {
                         val r = 1 + pulse
                         px.corners(mr.x - r, mr.y - r, mr.w + r * 2, mr.h + r * 2, Cart.GOLD)
+                    }
+                } else if (TargetId.kind(tid) == TargetId.KIND_HEADER) {
+                    val hx = vp.hits.cxOf(tid)
+                    val hy = vp.hits.cyOf(tid)
+                    if (hx > 0 && hy > 0) {
+                        val rw = 26 + pulse * 2
+                        px.corners(hx - rw / 2, 1, rw, Cart.HEADER - 2, Cart.GOLD)
                     }
                 }
             }
@@ -269,6 +276,7 @@ class RackPainter(val session: RackSession) {
         hdrChip("?", TargetId.HDR_HELP, session.menuKind == MenuKind.HELP, Cart.GOLD)
         if (!compactTouchHeader) hdrChip("CONF", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
         hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
+        hdrChip("LCK", TargetId.HDR_LOCK, session.rackLocked, Cart.GOLD)
         hdrChip("MUTE", TargetId.HDR_MUTE, session.masterMuted, Cart.ERROR)
         if (!compactTouchHeader) {
             hdrChip("DESK", TargetId.HDR_DESK, vp.mode == ViewportMode.DESK, Cart.GOLD)
@@ -1216,7 +1224,7 @@ class RackPainter(val session: RackSession) {
             y += 14
             val cards = arrayOf(
                 Triple("▶ PLAY A LIVE PATCH", "LOAD STUDIO DESK JAM · INSTANT MUSIC", Cart.lane(0)),
-                Triple("⚡ 60s FIRST PATCH (4 STEPS)", "PATCH YOUR FIRST SYNTH VOICE IN 4 STEPS", Cart.GOLD),
+                Triple("⚡ 60s FIRST PATCH (5 STEPS)", "PATCH YOUR FIRST SYNTH & LOCK THE RACK", Cart.GOLD),
                 Triple("☐ START UNPATCHED", "CLEAN STUDIO STARTER SKIFF · ZERO CABLES", Cart.BONE),
             )
             val cardH = 34
@@ -1511,7 +1519,7 @@ class RackPainter(val session: RackSession) {
                 "JACK CLICK SFX: ${if (session.jackClickEnabled) "ON" else "OFF"}" to Cart.lane(4),
                 "PITCH & CENTER NOTCHES: ${if (session.detentsEnabled) "ON" else "OFF"}" to Cart.lane(0),
                 (if (session.masterMuted) "MASTER MUTE: ON (L3 TO UNMUTE)" else "MASTER MUTE: LIVE (L3 TO SILENCE)") to Cart.ERROR,
-                "⚡ 60s FIRST PATCH GUIDE (4 STEPS)" to Cart.GOLD,
+                "⚡ 60s FIRST PATCH GUIDE (5 STEPS)" to Cart.GOLD,
                 "UNDO LAST EDIT (L2+X)" to Cart.BONE,
                 "REDO EDIT (L2+Y)" to Cart.lane(1),
             )

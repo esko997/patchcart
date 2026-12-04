@@ -62,6 +62,7 @@ object TargetId {
     const val HDR_DESK = 116
     const val HDR_TUTORIAL_SKIP = 117
     const val HDR_CANCEL_PATCH = 118
+    const val HDR_LOCK = 119
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Performance Switchboard & Mixing Desk virtual module IDs
@@ -161,8 +162,10 @@ class RackSession(
     var hapticStrength: HapticStrength = HapticStrength.CRISP
     var splitViewMode: SplitViewMode = SplitViewMode.AUTO
     var jackClickEnabled: Boolean = true
+    /** When true, module positions are locked against accidental title-bar drag-to-reorder (dragging title bar pans cleanly instead). */
+    var rackLocked: Boolean = false
     var welcomeSeen: Boolean = false
-    /** Interactive 4-step "60s First Patch" spotlight (`-1` = inactive, `0..3` = active step). */
+    /** Interactive 5-step "60s First Patch" spotlight (`-1` = inactive, `0..4` = active step). */
     var tutorialStep: Int = -1
     /** Active tab in `MenuKind.PATCHES` (`0 = PRESETS`, `1 = SYSTEMS`, `2 = MY SAVES`). */
     var patchMenuTab: Int = 0
@@ -340,6 +343,7 @@ class RackSession(
             it.name.equals(storage.loadStringPref("split_view", "AUTO"), ignoreCase = true)
         } ?: SplitViewMode.AUTO
         jackClickEnabled = storage.loadBoolPref("jack_click", true)
+        rackLocked = storage.loadBoolPref("rack_locked", false)
         welcomeSeen = storage.loadBoolPref("welcome_seen", false)
         dsp.syncFullPatch(doc)
     }
@@ -412,6 +416,26 @@ class RackSession(
         setStatus("JACK CLICK: ${if (jackClickEnabled) "ON" else "OFF"}", nowMs)
     }
 
+    fun toggleRackLock(nowMs: Long) {
+        rackLocked = !rackLocked
+        storage.saveBoolPref("rack_locked", rackLocked)
+        onHapticTick?.invoke(true)
+        if (tutorialStep == 4) {
+            tutorialStep = -1
+            setStatus(
+                "★ FIRST PATCH COMPLETE!",
+                nowMs,
+                "★ FIRST PATCH COMPLETE · TAP LCK ANYTIME TO MOVE MODS",
+            )
+            return
+        }
+        setStatus(
+            if (rackLocked) "RACK LOCKED (NO DRAG)" else "RACK UNLOCKED (DRAG TITLE)",
+            nowMs,
+            if (rackLocked) "MOD POSITIONS LOCKED · Tap LCK to unlock" else "MOD POSITIONS UNLOCKED · Drag title bars to reorder",
+        )
+    }
+
     /** Shows the first-run Welcome Card once if no autosave exists and the user has not dismissed it yet. */
     fun maybeShowWelcome(nowMs: Long): Boolean {
         if (welcomeSeen || storage.loadAutosave() != null) return false
@@ -429,14 +453,14 @@ class RackSession(
         setStatus("STUDIO STARTER READY", nowMs)
     }
 
-    /** Launches the gentle 4-step interactive "60s First Patch" spotlight on STUDIO STARTER. */
+    /** Launches the gentle 5-step interactive "60s First Patch" spotlight on STUDIO STARTER. */
     fun startFirstPatchTutorial(nowMs: Long) {
         welcomeSeen = true
         storage.saveBoolPref("welcome_seen", true)
         loadPrebuiltSystem(0, nowMs) // STUDIO STARTER (UNPATCHED)
         tutorialStep = 0
         menuKind = MenuKind.NONE
-        setStatus("60s FIRST PATCH · STEP 1/4", nowMs, "STEP 1/4: PLUG VCO·1 [SAW] → VCF·1 [IN]")
+        setStatus("60s FIRST PATCH · STEP 1/5", nowMs, "STEP 1/5: PLUG VCO·1 [SAW] → VCF·1 [IN]")
     }
 
     fun skipTutorial(nowMs: Long) {
@@ -447,16 +471,17 @@ class RackSession(
     }
 
     fun tutorialBannerText(): String? = when (tutorialStep) {
-        0 -> "1/4: PLUG VCO·1 [SAW] → VCF·1 [IN]"
-        1 -> "2/4: PLUG VCF·1 [LP] → OUT·M [L]"
-        2 -> "3/4: TURN VCF·1 [CUTOFF] KNOB"
-        3 -> "4/4: PLUG LFO·1 [SIN] → VCF·1 [FM]"
+        0 -> "1/5: PLUG VCO·1 [SAW] → VCF·1 [IN]"
+        1 -> "2/5: PLUG VCF·1 [LP] → OUT·M [L]"
+        2 -> "3/5: TURN VCF·1 [CUTOFF] KNOB"
+        3 -> "4/5: PLUG LFO·1 [SIN] → VCF·1 [FM]"
+        4 -> "5/5: TAP [LCK] IN TOP BAR TO LOCK MODS"
         else -> null
     }
 
-    /** Returns `(sourceTargetId, destTargetId)` for pulsing gold beacon rings during the 4-step guide. */
+    /** Returns `(sourceTargetId, destTargetId)` for pulsing gold beacon rings during the 5-step guide. */
     fun tutorialBeaconTargets(): Pair<Int, Int> {
-        if (tutorialStep !in 0..3) return -1 to -1
+        if (tutorialStep !in 0..4) return -1 to -1
         val vco = doc.modules.firstOrNull { it.kind == ModuleKind.VCO_COMPLEX }?.id ?: -1
         val vcf = doc.modules.firstOrNull { it.kind == ModuleKind.VCF_SVF }?.id ?: -1
         val outM = doc.modules.firstOrNull { it.kind == ModuleKind.OUT_MASTER }?.id ?: -1
@@ -469,6 +494,7 @@ class RackSession(
             2 -> (if (vcf > 0) TargetId.pack(TargetId.KIND_DIAL, vcf, 0) else -1) to -1
             3 -> (if (lfo > 0) TargetId.pack(TargetId.KIND_JACK_OUT, lfo, 0) else -1) to
                 (if (vcf > 0) TargetId.pack(TargetId.KIND_JACK_IN, vcf, 2) else -1)
+            4 -> TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_LOCK) to -1
             else -> -1 to -1
         }
     }
@@ -481,17 +507,17 @@ class RackSession(
             0 -> if (fromKind == ModuleKind.VCO_COMPLEX && toKind == ModuleKind.VCF_SVF) {
                 tutorialStep = 1
                 onHapticTick?.invoke(true)
-                setStatus("NICE! STEP 2/4: VCF·1 [LP] → OUT·M [L]", nowMs)
+                setStatus("NICE! STEP 2/5: VCF·1 [LP] → OUT·M [L]", nowMs)
             }
             1 -> if (fromKind == ModuleKind.VCF_SVF && toKind == ModuleKind.OUT_MASTER) {
                 tutorialStep = 2
                 onHapticTick?.invoke(true)
-                setStatus("SOUND LIVE! STEP 3/4: TURN VCF·1 CUTOFF", nowMs)
+                setStatus("SOUND LIVE! STEP 3/5: TURN VCF·1 CUTOFF", nowMs)
             }
             3 -> if (fromKind == ModuleKind.LFO_NOISE && toKind == ModuleKind.VCF_SVF) {
-                tutorialStep = -1
+                tutorialStep = 4
                 onHapticTick?.invoke(true)
-                setStatus("★ FIRST PATCH COMPLETE! TRY +MOD OR PATCHES", nowMs)
+                setStatus("ALIVE! STEP 5/5: TAP [LCK] TO LOCK MODS", nowMs)
             }
         }
     }
@@ -502,7 +528,7 @@ class RackSession(
         if (m.kind == ModuleKind.VCF_SVF && paramIdx == 0) {
             tutorialStep = 3
             onHapticTick?.invoke(true)
-            setStatus("GREAT SWEEP! STEP 4/4: LFO·1 → VCF·1 [FM]", nowMs)
+            setStatus("GREAT SWEEP! STEP 4/5: LFO·1 → VCF·1 [FM]", nowMs)
         }
     }
 
@@ -2880,6 +2906,20 @@ class RackSession(
         if (dragModPendingId > 0) {
             val dist = hypot((lx - dragModStartX).toDouble(), (ly - dragModStartY).toDouble())
             if (dist >= 7.0) {
+                if (rackLocked) {
+                    // When locked, dragging a title bar safely pans the rack instead of moving the module!
+                    val vp = viewports[displayIndex]
+                    dragModPendingId = -1
+                    dragModPendingWasFolded = false
+                    dragPanActive = true
+                    dragPanStartX = dragModStartX
+                    dragPanStartY = dragModStartY
+                    dragPanStartScrollX = vp.scrollX
+                    dragPanStartScrollY = vp.scrollY
+                    vp.scrollX = (dragPanStartScrollX - (lx - dragPanStartX)).coerceIn(0, vp.maxScrollX)
+                    vp.scrollY = (dragPanStartScrollY - (ly - dragPanStartY)).coerceIn(0, vp.maxScrollY)
+                    return
+                }
                 dragModId = dragModPendingId
                 dragModPendingId = -1
                 onHapticTick?.invoke(false)
@@ -3157,6 +3197,7 @@ class RackSession(
             sub == TargetId.HDR_PERF -> togglePerformMode(activeDisplay, nowMs)
             sub == TargetId.HDR_DESK -> toggleDeskMode(activeDisplay, nowMs)
             sub == TargetId.HDR_MUTE -> toggleMasterMute(nowMs)
+            sub == TargetId.HDR_LOCK -> toggleRackLock(nowMs)
             sub == TargetId.HDR_TUTORIAL_SKIP -> skipTutorial(nowMs)
             sub == TargetId.HDR_CANCEL_PATCH -> {
                 vp.pendingJackId = -1

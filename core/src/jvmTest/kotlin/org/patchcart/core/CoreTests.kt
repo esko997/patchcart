@@ -1456,10 +1456,38 @@ class CoreTests {
         session.updateParam(vcfId, 0, 0.72f, 35L)
         assertEquals(3, session.tutorialStep)
 
-        // Step 3 -> complete (-1): LFO·1 [SIN] -> VCF·1 [FM]
+        // Step 3 -> Step 4 (Lock Rack): LFO·1 [SIN] -> VCF·1 [FM]
         drawAndPatch(lfoId, 0, vcfId, 2, 40L)
-        assertEquals(-1, session.tutorialStep)
+        assertEquals(4, session.tutorialStep)
         assertEquals(3, clicks.size)
+
+        // Step 4 -> complete (-1): Tap [LCK] chip in top bar to lock module positions!
+        px.begin(1920, 1080, zoomOutSteps = 2, full = true, nowMs = 45L)
+        painter.draw(px, displayIndex = 0, nowMs = 45L)
+        px.end()
+        val lckTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_LOCK)
+        val lckX = session.viewports[0].hits.cxOf(lckTid)
+        val lckY = session.viewports[0].hits.cyOf(lckTid)
+        assertTrue("LCK header chip must be tappable", lckX > 0)
+        session.onTouchDown(0, lckX, lckY, lckX.toFloat(), lckY.toFloat(), 46L, isTouch = true)
+        session.onTouchUp(0, lckX, lckY, 47L)
+        assertTrue("Tapping LCK locks module positions", session.rackLocked)
+        assertTrue("rack_locked pref persists", freshStorage.loadBoolPref("rack_locked", false))
+        assertEquals("Step 5 completes 60s First Patch guide!", -1, session.tutorialStep)
+
+        // While locked, dragging a module title bar must NOT reorder — it safely pans instead!
+        val beforeRow0 = session.doc.cases[0].rows[0].moduleIds.toList()
+        val titleTid = TargetId.pack(TargetId.KIND_HEADER, vcoId, TargetId.HDR_MOD_TITLE)
+        val tx = session.viewports[0].hits.cxOf(titleTid)
+        val ty = session.viewports[0].hits.cyOf(titleTid)
+        session.onTouchDown(0, tx, ty, tx.toFloat(), ty.toFloat(), 48L, isTouch = true)
+        session.onTouchMove(0, tx + 140, ty, (tx + 140).toFloat(), ty.toFloat(), 49L)
+        assertEquals("Locked rack must never start dragModId", -1, session.dragModId)
+        session.onTouchUp(0, tx + 140, ty, 50L)
+        assertEquals("Locked rack keeps exact module order", beforeRow0, session.doc.cases[0].rows[0].moduleIds)
+        // Unlock cleanly for rest of test
+        session.toggleRackLock(50L)
+        assertTrue(!session.rackLocked)
 
         // 3. SPLIT VIEW + JACK CLICK toggles in CONF & 3-tab PATCHES navigation!
         var splitCallbacks = 0
