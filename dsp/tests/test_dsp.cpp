@@ -1145,8 +1145,7 @@ int main() {
 
         std::vector<float> ebuf(256 * 2, 0.0f);
         for (int b = 0; b < 80; ++b) espEng.render(ebuf.data(), 256);
-        EngineTelemetry etel{};
-        espEng.readTelemetry(etel);
+        const EngineTelemetry etel = espEng.readTelemetry();
         float detHz = 0.0f;
         for (int m = 0; m < etel.moduleCount; ++m) {
             if (etel.modules[m].moduleId == esp) detHz = etel.modules[m].aux[2];

@@ -1787,7 +1787,7 @@ class CoreTests {
 
         // 2. R3 (switchDisplayOrCase) inside +MOD opens MODULE_GUIDE for the highlighted module,
         //    and pressing R3 or B returns cleanly to +MOD preserving menuCursor!
-        session.openMenu(MenuKind.ADD_MODULE, 25L)
+        assertEquals(MenuKind.ADD_MODULE, session.menuKind)
         session.menuCategory = ModuleCategory.SEQ.ordinal
         val seqMods = session.modulesInMenuCategory()
         val stagIdx = seqMods.indexOf(ModuleKind.SEQ_STAG8)
