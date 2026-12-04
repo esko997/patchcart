@@ -22,18 +22,6 @@ inline float randBip(uint32_t& s) noexcept {
     return rand01(s) * 2.0f - 1.0f;
 }
 
-inline float polyBlep(float t, float dt) noexcept {
-    if (dt <= 1e-7f) return 0.0f;
-    if (t < dt) {
-        const float x = t / dt;
-        return x + x - x * x - 1.0f;
-    } else if (t > 1.0f - dt) {
-        const float x = (t - 1.0f) / dt;
-        return x * x + x + x + 1.0f;
-    }
-    return 0.0f;
-}
-
 // 16 musical scales (matching QNT·2 / CART·4 / TURG·1 / MARK·1)
 inline int quantizeSemi16(int semi, int scaleIdx, int rootKey = 0) noexcept {
     static constexpr uint16_t MASKS[16] = {
