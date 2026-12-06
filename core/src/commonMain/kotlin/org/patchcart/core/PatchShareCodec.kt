@@ -113,7 +113,7 @@ object PatchShareCodec {
                 val modsInRow = row.moduleIds.mapNotNull { doc.moduleById(it) }
                 w.varint(modsInRow.size)
                 for (m in modsInRow) {
-                    w.varint(m.kind.dspId)
+                    w.varint(m.kind.nativeId)
                     val defs = doc.defaultParamsFor(m.kind)
                     val diffs = ArrayList<Pair<Int, Float>>()
                     for (p in m.params.indices) {
@@ -277,7 +277,7 @@ object PatchShareCodec {
         }
         val name = r.str()
         val doc = PatchDocument(name = name)
-        val kindByDspId = ModuleKind.entries.associateBy { it.dspId }
+        val kindByDspId = ModuleKind.entries.associateBy { it.nativeId }
         val compactToId = ArrayList<Int>(32)
 
         val caseCount = r.varint().coerceIn(0, 16)
