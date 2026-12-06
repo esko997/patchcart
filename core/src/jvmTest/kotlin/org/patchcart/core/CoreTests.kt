@@ -2090,16 +2090,29 @@ class CoreTests {
         session.onTouchUp(0, t2x, t2y, 47L)
         assertEquals(2, session.patchMenuTab)
 
-        // Click COPY JSON button in PATCHES toolbar
+        // Click COPY CODE button in PATCHES toolbar -> compact PC1: share code!
         val copyTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_COPY, 0)
         val cpx = session.viewports[0].hits.cxOf(copyTid)
         val cpy = session.viewports[0].hits.cyOf(copyTid)
-        assertTrue("COPY JSON button must exist", cpx > 0)
+        assertTrue("COPY CODE button must exist", cpx > 0)
         session.onTouchDown(0, cpx, cpy, cpx.toFloat(), cpy.toFloat(), 50L, isTouch = false)
         session.onTouchUp(0, cpx, cpy, 51L)
-        assertTrue("Clipboard must hold valid PatchCart JSON", clipboard.contains("SCROLL_HEADER_TEST") && clipboard.contains("VCO_COMPLEX"))
+        assertTrue("COPY CODE must emit PC1: share code", clipboard.startsWith(PatchShareCodec.PREFIX))
+        val rawJsonLen = session.toJson().length
+        assertTrue("PC1 share code (${clipboard.length}) must be dramatically shorter than JSON ($rawJsonLen)", clipboard.length * 4 < rawJsonLen)
 
-        // Switch to a blank skiff, then click PASTE JSON to restore exact patch!
+        // Click COPY JSON button -> full readable JSON!
+        val copyJsonTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_COPY_JSON, 0)
+        val cjx = session.viewports[0].hits.cxOf(copyJsonTid)
+        val cjy = session.viewports[0].hits.cyOf(copyJsonTid)
+        assertTrue("COPY JSON button must exist", cjx > 0)
+        var savedCode = clipboard
+        session.onTouchDown(0, cjx, cjy, cjx.toFloat(), cjy.toFloat(), 52L, isTouch = false)
+        session.onTouchUp(0, cjx, cjy, 53L)
+        assertTrue("COPY JSON must hold readable PatchCart JSON", clipboard.contains("SCROLL_HEADER_TEST") && clipboard.contains("VCO_COMPLEX"))
+
+        // Switch to a blank skiff, then PASTE compact PC1 code (even with chat line-wrapping!) to restore exact patch!
+        clipboard = savedCode.chunked(40).joinToString("\n")
         session.newBlankPatch(55L)
         assertEquals("BLANK SKIFF", session.doc.name)
         session.openMenu(MenuKind.PATCHES, 56L)
@@ -2109,11 +2122,12 @@ class CoreTests {
         val pasteTid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_PATCH_PASTE, 0)
         val psx = session.viewports[0].hits.cxOf(pasteTid)
         val psy = session.viewports[0].hits.cyOf(pasteTid)
-        assertTrue("PASTE JSON button must exist", psx > 0)
+        assertTrue("PASTE button must exist", psx > 0)
         session.onTouchDown(0, psx, psy, psx.toFloat(), psy.toFloat(), 60L, isTouch = false)
         session.onTouchUp(0, psx, psy, 61L)
         assertEquals("SCROLL_HEADER_TEST", session.doc.name)
         assertEquals(MenuKind.NONE, session.menuKind)
+        assertEquals(9, session.doc.modules.size)
 
         // 3. ORGN Cable-Optimizing Rack Organizer (shortens messy cables, keeps every module/cable intact, undoable!)
         val messyDoc = PatchDocument(name = "MESSY_PATCH").apply {
@@ -2167,5 +2181,64 @@ class CoreTests {
         orgnSess.undo(90L)
         assertEquals(origRow0, orgnSess.doc.cases[0].rows[0].moduleIds)
         assertEquals(origRow1, orgnSess.doc.cases[0].rows[1].moduleIds)
+
+        // 4. Universal Yellow CV Modulation Rim Dots (built-in native CV jacks + CV Expander jacks across all 113 modules)
+        for (k in ModuleKind.entries) {
+            for (lnk in NativeCvMap.linksFor(k)) {
+                assertTrue("${k.title} native CV inPort ${lnk.inPort} out of bounds (${k.numInputs})", lnk.inPort in 0 until k.numInputs)
+                assertTrue("${k.title} native CV paramIdx ${lnk.paramIdx} out of bounds (${k.numParams})", lnk.paramIdx in 0 until k.numParams)
+                if (lnk.attenParamIdx >= 0) {
+                    assertTrue("${k.title} native CV attenParamIdx ${lnk.attenParamIdx} out of bounds", lnk.attenParamIdx in 0 until k.numParams)
+                }
+            }
+        }
+        val cvDoc = PatchDocument(name = "CV_DOT_TEST").apply {
+            cases += RackCase(0, "MAIN", mutableListOf(RackRow()))
+        }
+        val lfo = cvDoc.addModuleToRow(ModuleKind.LFO_NOISE, 0, 0)
+        val vco = cvDoc.addModuleToRow(ModuleKind.VCO_COMPLEX, 0, 0)
+        val vcf = cvDoc.addModuleToRow(ModuleKind.VCF_SVF, 0, 0)
+        cvDoc.setParam(vcf.id, 2, 0.8f) // ENV AMT = 80%
+        // Native CV: LFO OUT A -> VCF CV (inPort 1 -> modulates Cutoff param 0!)
+        cvDoc.cables += PatchCable(cvDoc.nextCableId++, lfo.id, 0, vcf.id, 1, 0)
+        // Native Pitch CV: LFO OUT A -> VCO V/OCT (inPort 0 -> modulates Pitch param 0!)
+        cvDoc.cables += PatchCable(cvDoc.nextCableId++, lfo.id, 0, vco.id, 0, 1)
+        // CV Expander: LFO OUT A -> VCF RES expander (64 + 1)
+        cvDoc.cables += PatchCable(cvDoc.nextCableId++, lfo.id, 0, vcf.id, CvExpanderRegistry.CV_PORT_BASE + 1, 2)
+        val cvSess = RackSession(NullDspBridge, MemoryPatchStorage, cvDoc)
+        cvSess.telemetry.outPeaks[lfo.id][0] = 4.0f
+        cvSess.telemetry.inPeaks[vcf.id][1] = 4.0f
+        cvSess.telemetry.inPeaks[vco.id][0] = 2.0f
+
+        val vcfCutDelta = cvSess.liveKnobModDelta(vcf.id, 0)
+        assertTrue("Native VCF CV jack must drive Cutoff modulation dot", vcfCutDelta != null && vcfCutDelta > 0.30f && vcfCutDelta < 0.34f)
+        val vcoPitchDelta = cvSess.liveKnobModDelta(vco.id, 0)
+        assertTrue("Native VCO V/OCT jack must drive Pitch modulation dot", vcoPitchDelta != null && vcoPitchDelta > 0.48f && vcoPitchDelta < 0.52f)
+        val vcfResDelta = cvSess.liveKnobModDelta(vcf.id, 1)
+        assertTrue("CV Expander jack must still drive Resonance modulation dot", vcfResDelta != null && vcfResDelta > 0.25f)
+        assertEquals(null, cvSess.liveKnobModDelta(vcf.id, 4)) // unpatched Drive knob has no dot!
+
+        // 5. Compact PC1: Share Code lossless round-trip across ALL 5 Featured Presets + CRC corruption detection!
+        for ((idx, entry) in PatchDocument.FEATURED_PRESETS.withIndex()) {
+            val s = RackSession(NullDspBridge, MemoryPatchStorage)
+            s.loadFeaturedPreset(idx, 100L)
+            val fullJson = s.toJson()
+            val code = s.toShareCode()
+            assertTrue("${entry.name} PC1 code must start with PC1:", code.startsWith(PatchShareCodec.PREFIX))
+            assertTrue(
+                "${entry.name} PC1 (${code.length} ch) must be at least 4x smaller than JSON (${fullJson.length} ch)",
+                code.length * 4 < fullJson.length,
+            )
+            val decoded = PatchShareCodec.decode(code)
+            assertTrue("${entry.name} PC1 decode must succeed", decoded != null)
+            assertEquals(s.doc.name, decoded!!.name)
+            assertEquals(s.doc.modules.size, decoded.modules.size)
+            assertEquals(s.doc.cables.size, decoded.cables.size)
+            assertEquals(s.doc.desk.visibleChannels, decoded.desk.visibleChannels)
+            assertEquals(s.doc.desk.masterGain, decoded.desk.masterGain, 0.001f)
+            // Corrupting a single character must be rejected by CRC-16!
+            val badChar = if (code.last() == 'A') 'B' else 'A'
+            assertEquals(null, PatchShareCodec.decode(code.dropLast(1) + badChar))
+        }
     }
 }

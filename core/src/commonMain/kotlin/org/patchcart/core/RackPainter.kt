@@ -890,8 +890,8 @@ class RackPainter(val session: RackSession) {
         val held = foc && session.heldAdjust
         val v = session.doc.param(modId, paramIdx)
         px.dial(cx, cy, r, v, accent, foc, held, session.flashAmount(modId, paramIdx, nowMs))
-        // Live CV Expander modulation rim indicator dot when this knob is actively CV-modulated!
-        val modDelta = session.liveCvExpanderModDelta(modId, paramIdx)
+        // Live CV modulation rim indicator dot (for BOTH built-in CV jacks & bolted-on CV Expander jacks!)
+        val modDelta = session.liveKnobModDelta(modId, paramIdx)
         if (modDelta != null) {
             val eff = (v + modDelta).coerceIn(0f, 1f)
             val rad = (135.0 + eff * 270.0) * PI / 180.0
@@ -1279,16 +1279,17 @@ class RackPainter(val session: RackSession) {
             y += 16
 
             // Instant Patch Transfer toolbar (always visible on every PATCHES tab!)
-            val transferBtns = ArrayList<Triple<String, Int, Int>>(4) // (label, modTargetId, accentColor)
-            val narrowModal = mw < 280
+            val transferBtns = ArrayList<Triple<String, Int, Int>>(5) // (label, modTargetId, accentColor)
+            val narrowModal = mw < 310
             if (session.onCopyToClipboard != null) {
-                transferBtns += Triple(if (narrowModal) "COPY" else "COPY JSON", TargetId.MOD_MENU_PATCH_COPY, Cart.lane(6))
+                transferBtns += Triple(if (narrowModal) "COPY" else "COPY CODE", TargetId.MOD_MENU_PATCH_COPY, Cart.lane(6))
+                transferBtns += Triple(if (narrowModal) "JSON" else "COPY JSON", TargetId.MOD_MENU_PATCH_COPY_JSON, Cart.BONE)
             }
             if (session.onReadFromClipboard != null) {
-                transferBtns += Triple(if (narrowModal) "PASTE" else "PASTE JSON", TargetId.MOD_MENU_PATCH_PASTE, Cart.GOLD)
+                transferBtns += Triple("PASTE", TargetId.MOD_MENU_PATCH_PASTE, Cart.GOLD)
             }
             if (session.onSharePatch != null) {
-                transferBtns += Triple(if (narrowModal) "SHARE" else "↗ SHARE", TargetId.MOD_MENU_PATCH_SHARE, Cart.lane(1))
+                transferBtns += Triple(if (narrowModal) "SHR" else "↗ SHARE", TargetId.MOD_MENU_PATCH_SHARE, Cart.lane(1))
             }
             if (session.onImportPatchRequested != null) {
                 transferBtns += Triple(if (narrowModal) "FILE" else "↙ FILE", TargetId.MOD_MENU_PATCH_IMPORT, Cart.lane(4))

@@ -53,6 +53,13 @@ internal object ModulePaintersV10 {
             px.rect(bx + 2, fy, (bw - 4).coerceAtLeast(2), fillH, if (foc) Cart.WHITE else if (active) Cart.GOLD else fillCol)
             px.rect(bx + 2, fy, (bw - 4).coerceAtLeast(2), 2, Cart.WHITE)
         }
+        val modDelta = rp.session.liveKnobModDelta(modId, paramIdx)
+        if (modDelta != null) {
+            val eff = (v + modDelta).coerceIn(0f, 1f)
+            val my = by + 1 + (barH - (eff * barH).roundToInt().coerceIn(0, barH))
+            px.rect(bx + 1, (my - 1).coerceIn(by + 1, by + barH - 1), (bw - 2).coerceAtLeast(2), 3, Cart.GOLD)
+            px.rect(bx + 2, my.coerceIn(by + 1, by + barH), (bw - 4).coerceAtLeast(2), 1, Cart.WHITE)
+        }
         px.textCenter(label, bx + bw / 2, by + bh - 9, if (foc || active) Cart.GOLD else Cart.FOG)
         if (foc) px.corners(bx, by, bw, bh, Cart.GOLD)
         vp.hits.add(tid, TargetId.KIND_DIAL, bx, by, bw, bh, bx + bw / 2, by + barH / 2)

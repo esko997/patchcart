@@ -94,6 +94,7 @@ object TargetId {
     const val MOD_MENU_GUIDE_WIDE   = 0xFF10
     const val MOD_MENU_PATCH_COPY   = 0xFF11
     const val MOD_MENU_PATCH_PASTE  = 0xFF12
+    const val MOD_MENU_PATCH_COPY_JSON = 0xFF13
     const val MOD_PREVIEW_SCRATCH = 0xFD00
 
     fun pack(kind: Int, modId: Int, subIdx: Int): Int =
@@ -1061,21 +1062,60 @@ class RackSession(
     }
 
     /** Returns live CV Expander modulation delta for `(modId, paramIdx)`, or `null` if no expander cable targets it. */
-    fun liveCvExpanderModDelta(modId: Int, paramIdx: Int): Float? {
-        val targetPort = CvExpanderRegistry.CV_PORT_BASE + paramIdx
+    /**
+     * Returns the combined live CV modulation offset (`-1..+1`) currently modulating `(modId, paramIdx)`
+     * from EITHER built-in faceplate CV jacks (`NativeCvMap`) OR bolted-on CV Expander jacks (`>= 64`),
+     * or `null` when no CV cable is patched to this knob.
+     */
+    fun liveKnobModDelta(modId: Int, paramIdx: Int): Float? {
         var hit = false
-        var sumV = 0f
+        var delta = 0f
+
+        // 1. Bolted-on CV Expander port (`64 + paramIdx`)
+        val expPort = CvExpanderRegistry.CV_PORT_BASE + paramIdx
+        var expSumV = 0f
+        var expHit = false
         for (cb in doc.cables) {
-            if (cb.toModule == modId && cb.toPort == targetPort) {
-                hit = true
-                sumV += telemetry.outPeak(cb.fromModule, cb.fromPort)
+            if (cb.toModule == modId && cb.toPort == expPort) {
+                expHit = true
+                expSumV += telemetry.outPeak(cb.fromModule, cb.fromPort)
             }
         }
-        if (!hit) return null
-        val att = doc.cvAtten(modId, paramIdx)
-        val depth = (att - 0.5f) * 2f
-        return (sumV * 0.1f) * depth
+        if (expHit) {
+            hit = true
+            val depth = (doc.cvAtten(modId, paramIdx) - 0.5f) * 2f
+            delta += (expSumV * 0.1f) * depth
+        }
+
+        // 2. Built-in native faceplate CV input jacks mapped to this knob!
+        val mod = doc.moduleById(modId)
+        if (mod != null) {
+            val links = NativeCvMap.linksFor(mod.kind)
+            for (i in links.indices) {
+                val lnk = links[i]
+                if (lnk.paramIdx != paramIdx) continue
+                var nativeHit = false
+                var fallbackSumV = 0f
+                for (cb in doc.cables) {
+                    if (cb.toModule == modId && cb.toPort == lnk.inPort) {
+                        nativeHit = true
+                        fallbackSumV += telemetry.outPeak(cb.fromModule, cb.fromPort)
+                    }
+                }
+                if (nativeHit) {
+                    hit = true
+                    val liveIn = telemetry.inPeak(modId, lnk.inPort)
+                    val v = if (liveIn != 0f) liveIn else fallbackSumV
+                    val atten = if (lnk.attenParamIdx >= 0) doc.param(modId, lnk.attenParamIdx) else 1f
+                    delta += v * lnk.scale * atten
+                }
+            }
+        }
+
+        return if (hit) delta else null
     }
+
+    fun liveCvExpanderModDelta(modId: Int, paramIdx: Int): Float? = liveKnobModDelta(modId, paramIdx)
 
     fun openMenu(kind: MenuKind, nowMs: Long) {
         helpOverlayHeld = false
@@ -2679,15 +2719,20 @@ class RackSession(
             }
             TargetId.MOD_MENU_PATCH_COPY -> {
                 if (sub == 0) {
-                    copyPatchToClipboard(doc.name.ifBlank { "PATCHCART" }, toJson(), nowMs)
+                    copyPatchToClipboard(doc.name.ifBlank { "PATCHCART" }, toShareCode(), nowMs, isCompactCode = true)
                 } else {
                     val named = storage.listNamedPatches()
                     val nm = named.getOrNull(sub - 1)
                     val raw = if (nm != null) storage.loadNamedPatch(nm) else null
                     if (nm != null && raw != null) {
-                        copyPatchToClipboard(nm, raw, nowMs)
+                        val parsed = parsePatchDocument(raw)
+                        val payload = if (parsed != null) PatchShareCodec.encode(parsed) else raw
+                        copyPatchToClipboard(nm, payload, nowMs, isCompactCode = parsed != null)
                     }
                 }
+            }
+            TargetId.MOD_MENU_PATCH_COPY_JSON -> {
+                copyPatchToClipboard(doc.name.ifBlank { "PATCHCART" }, toJson(), nowMs, isCompactCode = false)
             }
             TargetId.MOD_MENU_PATCH_PASTE -> {
                 pastePatchFromClipboard(nowMs)
@@ -4240,16 +4285,17 @@ class RackSession(
         }
     }
 
-    fun copyPatchToClipboard(name: String, json: String, nowMs: Long): Boolean {
+    fun copyPatchToClipboard(name: String, payload: String, nowMs: Long, isCompactCode: Boolean = true): Boolean {
         val cb = onCopyToClipboard
         if (cb == null) {
             setStatus("CLIPBOARD UNAVAILABLE", nowMs)
             return false
         }
-        val ok = cb(name, json)
+        val ok = cb(name, payload)
         if (ok) {
             onHapticTick?.invoke(false)
-            setStatus("COPIED $name JSON (${json.length} B)", nowMs, "COPIED $name PATCH JSON TO CLIPBOARD (${json.length} BYTES)")
+            val kindLbl = if (isCompactCode) "CODE" else "JSON"
+            setStatus("COPIED $kindLbl (${payload.length} CH)", nowMs, "COPIED $name $kindLbl TO CLIPBOARD (${payload.length} CHARS)")
         } else {
             setStatus("CLIPBOARD COPY FAILED", nowMs)
         }
@@ -4268,7 +4314,7 @@ class RackSession(
             onHapticTick?.invoke(true)
             setStatus("PASTED PATCH: ${doc.name}", nowMs)
         } else {
-            setStatus("CLIPBOARD HAS NO VALID PATCH JSON", nowMs)
+            setStatus("CLIPBOARD HAS NO VALID PATCH", nowMs)
         }
         return ok
     }
@@ -4474,6 +4520,20 @@ class RackSession(
 
     fun toJson(): String = json.encodeToString(doc)
 
+    /** Returns an ultra-compact compressed `PC1:...` share code for easy pasting on chat/web. */
+    fun toShareCode(): String = PatchShareCodec.encode(doc)
+
+    private fun parsePatchDocument(raw: String): PatchDocument? {
+        if (PatchShareCodec.isShareCode(raw)) {
+            return PatchShareCodec.decode(raw)
+        }
+        return try {
+            json.decodeFromString<PatchDocument>(raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Atomically persists the active rack as an autosave snapshot (called on pause / exit). */
     fun saveAutosaveNow(): Boolean = storage.saveAutosave(toJson())
 
@@ -4487,10 +4547,8 @@ class RackSession(
     }
 
     fun loadJson(raw: String, nowMs: Long): Boolean {
-        val parsed = try {
-            json.decodeFromString<PatchDocument>(raw)
-        } catch (_: Exception) {
-            setStatus("CORRUPT PATCH FILE", nowMs, "Could not read patch JSON · kept current rack")
+        val parsed = parsePatchDocument(raw) ?: run {
+            setStatus("CORRUPT PATCH FILE", nowMs, "Could not read patch code or JSON · kept current rack")
             return false
         }
         // Harden loaded document against older/partial patches (empty skiffs/rows, padded params, dangling refs)
