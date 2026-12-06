@@ -5,7 +5,7 @@
 A 113-module pixel-art Eurorack synthesizer for **Android** (phones, tablets, foldables, dual-screen handhelds) and **Linux `x86_64` AppImage**, built on [cartridge-ui](https://github.com/esko997/cartridge-ui) with a pure C++20 DSP engine (`±5 V` audio, `1 V/oct` pitch, audio-rate modulation everywhere, 100% offline).
 
 - **Docs & Quick Start Guide:** [esko997.github.io/patchcart](https://esko997.github.io/patchcart/)
-- **Downloads (Latest Release `v1.1.2`, `main` at `v1.2.0-dev`):** [GitHub Releases](https://github.com/esko997/patchcart/releases/latest) (Android APK & Linux `x86_64` AppImage)
+- **Downloads (`v1.2.0`):** [GitHub Releases](https://github.com/esko997/patchcart/releases/latest) (Android APK & Linux `x86_64` AppImage)
 
 ---
 
@@ -24,11 +24,11 @@ A 113-module pixel-art Eurorack synthesizer for **Android** (phones, tablets, fo
 ## Highlights
 
 - **113 Brand-Clean Modules:** Analog/TZFM/PD/TZPM/quad/wavetable/drawbar/centroid/dual-ring oscillators (`RING·2`), vintage OTA (`OTA·2`) & diode/ladder filters, overdriving analog mixer (`CP3·3`), 4-corner vector morph pad (`MRPH·4`), 4-lane probability & scene sequencer (`PROB·4`), dual-playhead `LANE·8`, 16-slice breakbeat chopper (`BRK·8`), 4-track varispeed looper (`LOOP·4`), stage pulse-count (`STAG·8`) & stochastic dice (`DICE·1`) sequencers, 4-voice chord voice-leading (`VOIC·4`), pitch-to-CV extractor (`ESP·1`), 16 musical scales, and deep VC FX.
-- **Bolted-On CV Expander Wings:** Expose modulation jacks + per-jack bipolar attenuverters for un-CV'd knobs from `EDIT` while keeping default faceplates compact.
-- **Studio Wide Mode & Folding:** Fold utilities to `28 px` spines or expand 14 flagship modules (`LANE·8`, `GRID·8`, `STAG·8`, `DICE·1`, `LOOP·4`, `MRPH·4`, `PROB·4`, `RAIN·8`, `JOY·1`, `BRK·8`, `HARM·8`, `VOC·8`, `CURV·8`, `SCOP·2`) into wide studio layouts — complete with dedicated Wide Blueprint Guides (`G` / `X`).
+- **Bolted-On CV Expander Wings & Universal Modulation Dots:** Expose modulation jacks + per-jack bipolar attenuverters for un-CV'd knobs from `EDIT` while keeping default faceplates compact; every CV-modulated knob across all 113 modules shows a live yellow rim dot.
+- **Studio Wide Mode, Folding & `ORGN` Auto-Organizer:** Fold utilities to `28 px` spines, expand 14 flagship modules (`LANE·8`, `GRID·8`, `STAG·8`, `DICE·1`, `LOOP·4`, `MRPH·4`, `PROB·4`, `RAIN·8`, `JOY·1`, `BRK·8`, `HARM·8`, `VOC·8`, `CURV·8`, `SCOP·2`) into wide studio layouts with dedicated Wide Blueprint Guides (`G` / `X`), or tap `ORGN` to auto-arrange racks for shortest cables (undoable).
 - **Dedicated 16-Ch Mixing Desk (`DESK`):** Drop `DSK·4` into any rack for console EQ, comp, Aux A/B FX loops, Master Bus Glue, and 24-bit WAV recording.
 - **Built for Touch, Gamepads & Desktop:** 2× Magnified Knob Loupe, thumb `PAN` mode, top-bar `LCK` lock, edge auto-panning cables, dual-screen & tablet Split View, and built-in Blueprint Guides (`G`).
-- **Offline & Self-Contained:** Autosave/restore, JSON patch share/import, WAV export (`Music/PatchCart/` on Android, `~/.local/share/PatchCart/takes/` on Linux), zero telemetry, no `INTERNET` permission.
+- **Offline & Self-Contained:** Autosave/restore, ultra-compact `PC1:` clipboard share codes + `.patchcart.json` export/import, WAV export (`Music/PatchCart/` on Android, `~/.local/share/PatchCart/takes/` on Linux), zero telemetry, no `INTERNET` permission.
 
 ---
 

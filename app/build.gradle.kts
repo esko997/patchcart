@@ -30,8 +30,8 @@ android {
         applicationId = "org.patchcart"
         minSdk = 28
         targetSdk = 36
-        versionCode = 34
-        versionName = "1.2.0-dev"
+        versionCode = 35
+        versionName = "1.2.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
