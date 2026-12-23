@@ -1,0 +1,415 @@
+{
+    "name": "RACK PILOT",
+    "cases": [
+        {
+            "id": 0,
+            "name": "PILOT",
+            "rows": [
+                {
+                    "moduleIds": [
+                        1,
+                        2,
+                        3,
+                        4
+                    ]
+                },
+                {
+                    "moduleIds": [
+                        5,
+                        6,
+                        7
+                    ]
+                }
+            ]
+        },
+        {
+            "id": 1,
+            "name": "MOTION",
+            "rows": [
+                {
+                    "moduleIds": [
+                        8,
+                        9
+                    ]
+                },
+                {
+                    "moduleIds": [
+                        10,
+                        11,
+                        12
+                    ]
+                }
+            ]
+        }
+    ],
+    "modules": [
+        {
+            "id": 1,
+            "kind": "SEQ_8",
+            "params": [
+                0.44444445,
+                1.0,
+                0.0,
+                3.0,
+                7.0,
+                10.0,
+                12.0,
+                7.0,
+                5.0,
+                3.0,
+                1.0,
+                1.0,
+                0.0,
+                1.0,
+                1.0,
+                0.0,
+                1.0,
+                1.0
+            ]
+        },
+        {
+            "id": 2,
+            "kind": "MIDI_SEND",
+            "params": [
+                0.0,
+                0.007874,
+                0.582677,
+                0.086614,
+                0.559055,
+                0.5
+            ]
+        },
+        {
+            "id": 3,
+            "kind": "VOX_ACID",
+            "params": [
+                0.25,
+                0.32,
+                0.68,
+                0.72,
+                0.38,
+                0.35,
+                0.0
+            ]
+        },
+        {
+            "id": 4,
+            "kind": "OUT_MASTER",
+            "params": [
+                0.76
+            ]
+        },
+        {
+            "id": 5,
+            "kind": "MIDI_SYNC",
+            "params": [
+                0.5,
+                0.6,
+                1.0,
+                1.0
+            ]
+        },
+        {
+            "id": 6,
+            "kind": "MOD_MOVE",
+            "params": [
+                0.0,
+                0.25,
+                0.5,
+                0.0,
+                0.5,
+                0.5,
+                0.5,
+                0.5
+            ]
+        },
+        {
+            "id": 7,
+            "kind": "MIDI_IN",
+            "params": [
+                0.0,
+                0.007874,
+                0.582677,
+                0.083333
+            ]
+        },
+        {
+            "id": 8,
+            "kind": "CV_SCENE",
+            "params": [
+                0.0,
+                0.0
+            ]
+        },
+        {
+            "id": 9,
+            "kind": "CV_CALC",
+            "params": [
+                0.0,
+                0.0,
+                0.0,
+                0.5,
+                0.5
+            ]
+        },
+        {
+            "id": 10,
+            "kind": "FX_SAMPLE",
+            "params": [
+                0.0,
+                1.0,
+                0.5,
+                0.0,
+                0.0,
+                0.0
+            ]
+        },
+        {
+            "id": 11,
+            "kind": "FX_GRAIN",
+            "params": [
+                0.5,
+                0.4,
+                0.5,
+                0.2,
+                0.5,
+                0.6
+            ]
+        },
+        {
+            "id": 12,
+            "kind": "FX_IR",
+            "params": [
+                0.5,
+                1.0,
+                0.5
+            ]
+        }
+    ],
+    "cables": [
+        {
+            "id": 1,
+            "fromModule": 5,
+            "fromPort": 0,
+            "toModule": 1,
+            "toPort": 0,
+            "colorLane": 2
+        },
+        {
+            "id": 2,
+            "fromModule": 5,
+            "fromPort": 2,
+            "toModule": 1,
+            "toPort": 1,
+            "colorLane": 1
+        },
+        {
+            "id": 3,
+            "fromModule": 1,
+            "fromPort": 0,
+            "toModule": 3,
+            "toPort": 0
+        },
+        {
+            "id": 4,
+            "fromModule": 1,
+            "fromPort": 0,
+            "toModule": 2,
+            "toPort": 0
+        },
+        {
+            "id": 5,
+            "fromModule": 1,
+            "fromPort": 1,
+            "toModule": 3,
+            "toPort": 1,
+            "colorLane": 1
+        },
+        {
+            "id": 6,
+            "fromModule": 1,
+            "fromPort": 1,
+            "toModule": 2,
+            "toPort": 1,
+            "colorLane": 1
+        },
+        {
+            "id": 7,
+            "fromModule": 3,
+            "fromPort": 0,
+            "toModule": 4,
+            "toPort": 0,
+            "colorLane": 3
+        },
+        {
+            "id": 8,
+            "fromModule": 3,
+            "fromPort": 1,
+            "toModule": 2,
+            "toPort": 4,
+            "colorLane": 4
+        },
+        {
+            "id": 9,
+            "fromModule": 6,
+            "fromPort": 0,
+            "toModule": 2,
+            "toPort": 3,
+            "colorLane": 5
+        }
+    ],
+    "nextModuleId": 13,
+    "nextCableId": 10,
+    "macros": [
+        {
+            "name": "CUTOFF",
+            "value": 0.32,
+            "bindings": [
+                {
+                    "modId": 3,
+                    "paramIdx": 1
+                }
+            ]
+        },
+        {
+            "name": "RESO",
+            "value": 0.68,
+            "bindings": [
+                {
+                    "modId": 3,
+                    "paramIdx": 2
+                }
+            ]
+        },
+        {
+            "name": "ENV",
+            "value": 0.72,
+            "bindings": [
+                {
+                    "modId": 3,
+                    "paramIdx": 3
+                }
+            ]
+        },
+        {
+            "name": "DECAY",
+            "value": 0.38,
+            "bindings": [
+                {
+                    "modId": 3,
+                    "paramIdx": 4
+                }
+            ]
+        },
+        {
+            "name": "DRIVE",
+            "value": 0.35,
+            "bindings": [
+                {
+                    "modId": 3,
+                    "paramIdx": 5
+                }
+            ]
+        },
+        {
+            "name": "VOLUME",
+            "value": 0.76,
+            "bindings": [
+                {
+                    "modId": 4,
+                    "paramIdx": 0
+                }
+            ]
+        }
+    ],
+    "scenes": {
+        "0": {
+            "macros": [
+                0.32,
+                0.68,
+                0.72,
+                0.38,
+                0.35,
+                0.76
+            ],
+            "mutes": 0
+        },
+        "1": {
+            "macros": [
+                0.22285715,
+                0.34428573,
+                0.33142856,
+                0.68,
+                0.2257143,
+                0.72
+            ],
+            "mutes": 0
+        },
+        "2": {
+            "macros": [
+                0.3057143,
+                0.40857142,
+                0.42285714,
+                0.18,
+                0.3114286,
+                0.72
+            ],
+            "mutes": 0
+        },
+        "3": {
+            "macros": [
+                0.38857144,
+                0.47285715,
+                0.5142857,
+                0.68,
+                0.3971429,
+                0.72
+            ],
+            "mutes": 0
+        },
+        "4": {
+            "macros": [
+                0.47142857,
+                0.5371429,
+                0.60571426,
+                0.18,
+                0.48285717,
+                0.72
+            ],
+            "mutes": 0
+        },
+        "5": {
+            "macros": [
+                0.5542857,
+                0.60142857,
+                0.69714284,
+                0.68,
+                0.56857145,
+                0.72
+            ],
+            "mutes": 0
+        },
+        "6": {
+            "macros": [
+                0.63714284,
+                0.66571426,
+                0.7885714,
+                0.18,
+                0.6542857,
+                0.72
+            ],
+            "mutes": 0
+        },
+        "7": {
+            "macros": [
+                0.71999997,
+                0.73,
+                0.88,
+                0.68,
+                0.74,
+                0.72
+            ],
+            "mutes": 0
+        }
+    }
+}

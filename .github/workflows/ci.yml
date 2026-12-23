@@ -16,7 +16,9 @@ jobs:
           cmake -S dsp -B dsp/build -DCMAKE_BUILD_TYPE=Release
           cmake --build dsp/build --parallel 4
       - name: Run DSP tests and benchmarks
-        run: (cd dsp/build && ./patchcart_dsp_test)
+        run: (cd dsp/build && ./patchcart_dsp_test && ./patchcart_live_test)
+      - name: Check offline renders, samples, scenes and stems
+        run: python3 cli/test_render.py
 
   android-and-core:
     runs-on: ubuntu-24.04
@@ -48,6 +50,11 @@ jobs:
           PATCHCART_KEY_ALIAS: ${{ secrets.PATCHCART_KEY_ALIAS }}
           PATCHCART_KEY_PASSWORD: ${{ secrets.PATCHCART_KEY_PASSWORD }}
         run: ./gradlew --no-daemon --max-workers=2 :core:jvmTest :app:assembleBeta :app:bundleRelease
+      - name: Check exported catalog for clipping, silence and stale CLI examples
+        run: |
+          cmake -S dsp -B dsp/build -DPATCHCART_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build dsp/build --parallel 2 --target patchcart_render
+          python3 cli/test_catalog.py
       - name: Verify 16 KB ELF page alignment & uncompressed jniLibs
         run: |
           set -euo pipefail

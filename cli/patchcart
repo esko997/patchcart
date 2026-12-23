@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""PatchCart headless frontend. Uses the same DSP and module IDs as the rack."""
+import argparse
+from contextlib import ExitStack
+import json
+import math
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import wave
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+WORKER = HERE / "patchcart_render"
+if not WORKER.exists():
+    WORKER = ROOT / "dsp/build/patchcart_render"
+MODEL = ROOT / "core/src/commonMain/kotlin/org/patchcart/core/RackModel.kt"
+INDEX = HERE / "modules.json"
+
+
+def module_index():
+    """Source builds use the shared Kotlin catalog. Packages freeze it next to the worker."""
+    if INDEX.exists():
+        return json.loads(INDEX.read_text(encoding="utf8"))
+    pattern = r"^    ([A-Z][A-Z_0-9]+)\((\d+),.*?ModuleCategory\.(\w+),"
+    return {key: (int(idx), category) for key, idx, category
+            in re.findall(pattern, MODEL.read_text(encoding="utf8"), re.M)}
+
+
+KINDS = module_index()
+CHANNEL = "gain pan mute solo eqLow eqMid eqHigh comp sendA sendB stereoLink".split()
+MASTER = "masterGain masterComp auxRetA auxRetB".split()
+
+
+def number(value):
+    f = float(value)
+    if not math.isfinite(f):
+        raise ValueError("non-finite parameter")
+    return f
+
+
+def apply_scene(doc, slot):
+    target = doc.get("scenes", {}).get(str(slot - 1))
+    if target is None:
+        raise ValueError(f"no scene in slot {slot}")
+    modules = {m["id"]: m for m in doc["modules"]}
+    mask = doc.get("sceneMask", 127)
+    for i, macro in enumerate(doc.get("macros", [])[:6]):
+        if not mask & (1 << i):
+            continue
+        v = number(target["macros"][i])
+        for b in macro.get("bindings", []):
+            m = modules.get(b["modId"])
+            if not m or m["kind"] == "REC_WAV":
+                continue
+            lo, hi = number(b.get("min", 0)), number(b.get("max", 1))
+            m["params"][b["paramIdx"]] = max(0, min(1, lo + v * (hi - lo)))
+    if mask & 64:
+        channels = doc.setdefault("desk", {}).setdefault("channels", [])
+        while len(channels) < 16:
+            channels.append({})
+        for i, channel in enumerate(channels[:16]):
+            channel["mute"] = bool(target["mutes"] & (1 << i))
+
+
+def commands(doc):
+    ids = set()
+    for module in doc["modules"]:
+        mid = int(module["id"])
+        if mid in ids or not 1 <= mid < 0xfe00:
+            raise ValueError("invalid or duplicate module ID")
+        ids.add(mid)
+        kind = module["kind"]
+        native, category = KINDS[kind]
+        source = category in ("OSC", "VOX", "DRUM", "SEQ") or kind in (
+            "NOIS_SH", "LFO_NOISE", "FX_GRAIN", "FX_SAMPLE", "KEYS_PAD", "MIDI_SYNC")
+        yield "m", mid, native, int(source)
+        for i, value in enumerate(module["params"]):
+            yield "p", mid, i, number(value)
+        for i, value in module.get("cvAtten", {}).items():
+            yield "a", mid, int(i), number(value)
+    for cable in doc.get("cables", []):
+        yield "c", *(int(cable[k]) for k in ("fromModule", "fromPort", "toModule", "toPort"))
+    desk = doc.get("desk", {})
+    for i, channel in enumerate(desk.get("channels", [])):
+        for j, key in enumerate(CHANNEL):
+            if key in channel:
+                yield "d", i, j, number(channel[key])
+    for j, key in enumerate(MASTER):
+        if key in desk:
+            yield "g", 0, j, number(desk[key])
+
+
+def load_patch(args):
+    doc = json.loads(args.patch.read_text(encoding="utf8"))
+    if args.scene:
+        apply_scene(doc, args.scene)
+    return doc
+
+
+def inspect(args):
+    """Describe the initial routing. CV modulation can change settings after playback starts."""
+    doc = load_patch(args)
+    modules = doc["modules"]
+    cables = doc.get("cables", [])
+    patched = {(c["toModule"], c["toPort"]) for c in cables}
+    sources = {c["fromModule"] for c in cables}
+    report = dict(name=doc.get("name", args.patch.stem), modules=len(modules), cables=len(cables),
+                  scenes=sorted(int(k)+1 for k in doc.get("scenes", {})), midi=[], assets=[])
+    for m in modules:
+        mid, kind, params = m["id"], m["kind"], m["params"]
+
+        def dial(i, maximum):
+            return int(.5 + maximum * max(0, min(1, number(params[i]))))
+
+        if kind == "MIDI_SEND":
+            ccs = [dial(1+i, 127) for i in range(4) if (mid, i+3) in patched and dial(1+i, 127) < 120]
+            report["midi"].append(dict(id=mid, role="out", channel=1+dial(0, 15),
+                                       notes=(mid, 1) in patched, cc=ccs))
+        elif kind == "MIDI_IN":
+            report["midi"].append(dict(id=mid, role="in", channel=1+dial(0, 15)))
+        elif kind == "MIDI_SYNC":
+            sync = dict(id=mid, role="clock-out" if dial(2, 1) else "clock-in")
+            if dial(2, 1):
+                sync.update(bpm=round(40 + 160*number(params[0]), 3),
+                            run="gate" if (mid, 0) in patched else bool(dial(3, 1)))
+            report["midi"].append(sync)
+        if mid in sources and kind in ("FX_SAMPLE", "FX_GRAIN", "FX_IR"):
+            report["assets"].append(dict(id=mid, option="--ir" if kind == "FX_IR" else "--sample"))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+
+
+class MidiFile:
+    """Streaming single-track SMF, 960 ticks per quarter, one tempo per render."""
+
+    def __init__(self, stream, rate, doc):
+        self.stream, self.rate = stream, rate
+        self.active = set()
+        self.tick = 0
+        bpm = 120
+        for m in doc["modules"]:
+            if m["kind"] == "MIDI_SYNC" and len(m["params"]) >= 3 and number(m["params"][2]) >= .5:
+                bpm = 40 + 160 * max(0, min(1, number(m["params"][0])))
+                break
+        self.tempo = round(60_000_000 / bpm)
+        stream.write(struct.pack(">4sIHHH4sI", b"MThd", 6, 0, 1, 960, b"MTrk", 0))
+        stream.write(b"\x00\xff\x51\x03" + self.tempo.to_bytes(3, "big"))
+
+    def write(self, frame, event):
+        target = round(frame * 960_000_000 / (self.rate * self.tempo))
+        delta = target - self.tick
+        self.tick = target
+        if not 0 <= delta < 1 << 28:
+            raise ValueError("invalid MIDI event time")
+        vlq = bytearray([delta & 127])
+        while delta > 127:
+            delta >>= 7
+            vlq.append(128 | (delta & 127))
+        self.stream.write(vlq[::-1] + bytes(event))
+
+    def read_block(self, source, frame):
+        header = source.read(2)
+        if len(header) != 2:
+            raise ValueError("missing MIDI block")
+        size = int.from_bytes(header, "little") * 4
+        if not size:
+            return
+        events = source.read(size)
+        if len(events) != size:
+            raise ValueError("incomplete MIDI block")
+        # Different SEND modules run in graph order. Preserve equal-time order.
+        for offset, status, a, b in sorted(struct.iter_unpack("4B", events), key=lambda e: e[0]):
+            key = status & 15, a
+            if status & 240 == 0x90 and b:
+                self.active.add(key)
+            elif status & 240 in (0x80, 0x90):
+                self.active.discard(key)
+            self.write(frame + offset, (status, a, b))
+
+    def finish(self, frame):
+        for channel, note in sorted(self.active):
+            self.write(frame, (0x80 | channel, note, 0))
+        self.write(frame, (0xff, 0x2f, 0))
+        size = self.stream.tell() - 22
+        self.stream.seek(18)
+        self.stream.write(size.to_bytes(4, "big"))
+
+
+def render(args):
+    stems = sorted(set(args.stems))
+    dry = round(args.duration * args.sample_rate)
+    frames = dry + round(args.tail * args.sample_rate)
+    if args.tail < 0 or not 0 < dry <= frames <= (2**32 - 37) // 6 or not 0 <= args.seed < 2**32:
+        raise ValueError("duration exceeds WAV limits or seed outside uint32")
+    mask = sum(1 << (i-1) for i in stems)
+    doc = load_patch(args)
+    connected = {c["fromModule"] for c in doc.get("cables", [])}
+    used = {m["kind"] for m in doc["modules"] if m["id"] in connected}
+    if not args.sample and used.intersection({"FX_SAMPLE", "FX_GRAIN"}):
+        print("No --sample supplied. Sample voices are silent.", file=sys.stderr)
+    if not args.ir and "FX_IR" in used:
+        print("No --ir supplied. IR passes dry audio.", file=sys.stderr)
+    setup = [f"{args.sample_rate} {frames} {dry} {args.seed} {mask} {int(args.midi is not None)} {int(args.stats)}"]
+    setup.extend(" ".join(map(str, cmd)) for cmd in commands(doc))
+    paths = [args.output] + [args.output.with_suffix(f".ch{i:02}.wav") for i in stems]
+    created = []
+    try:
+        with ExitStack() as stack:
+            writers = []
+            for i, path in enumerate(paths):
+                stream = stack.enter_context(path.open("xb"))
+                created.append(path)
+                writer = stack.enter_context(wave.open(stream, "wb"))
+                writer.setparams((1 if i else 2, 3, args.sample_rate, frames, "NONE", ""))
+                writers.append(writer)
+            midi = None
+            if args.midi:
+                stream = stack.enter_context(args.midi.open("xb"))
+                paths.append(args.midi)
+                created.append(args.midi)
+                midi = MidiFile(stream, args.sample_rate, doc)
+            worker = [args.worker, args.sample or "", args.ir or ""]
+            with subprocess.Popen(worker, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+                proc.stdin.write(("\n".join(setup) + "\n!\n").encode())
+                proc.stdin.close()
+                frame = 0
+                while frames:
+                    n = min(32, frames)
+                    data = proc.stdout.read(n * (6 + 3 * len(stems)))
+                    if len(data) != n * (6 + 3 * len(stems)):
+                        raise ValueError("DSP rejected patch or stopped early. Check module IDs and cables.")
+                    writers[0].writeframesraw(data[:6*n])
+                    for i, writer in enumerate(writers[1:], 2):
+                        writer.writeframesraw(data[i*3*n:(i+1)*3*n])
+                    if midi:
+                        midi.read_block(proc.stdout, frame)
+                    frame += n
+                    frames -= n
+                if args.stats:
+                    peak, rms, clips = proc.stdout.readline().split()
+                    stats = dict(frames=frame, sample_rate=args.sample_rate, peak=number(peak), rms=number(rms),
+                                 clipped_samples=int(clips), silent=number(peak) < .5/8388607,
+                                 files=[str(p) for p in paths])
+                if proc.wait():
+                    raise ValueError("render failed")
+                if midi:
+                    midi.finish(dry)
+    except BaseException:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+    if args.stats:
+        print(json.dumps(stats))
+    else:
+        print(*paths, sep="\n")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(required=True)
+    info = sub.add_parser("inspect", help="show scenes, connected MIDI routes and asset needs as JSON")
+    info.add_argument("patch", type=Path)
+    info.add_argument("--scene", type=int, choices=range(1, 9))
+    info.set_defaults(action=inspect)
+    p = sub.add_parser("render", help="render a JSON patch to 24-bit PCM")
+    p.add_argument("patch", type=Path)
+    p.add_argument("--duration", type=float, default=10)
+    p.add_argument("--tail", type=float, default=0, help="extra seconds with generators muted")
+    p.add_argument("--sample", type=Path, help="PCM WAV for SMP and GRAIN")
+    p.add_argument("--ir", type=Path, help="short PCM impulse for IR")
+    p.add_argument("--scene", type=int, choices=range(1, 9), help="start with this scene recalled")
+    p.add_argument("--sample-rate", type=int, choices=(44100, 48000, 96000), default=48000)
+    p.add_argument("--seed", type=int, default=0, help="zero keeps factory RNG states")
+    p.add_argument("--stems", type=int, nargs="+", choices=range(1, 17), default=[])
+    p.add_argument("--stats", action="store_true", help="print stereo mix levels and clip count as JSON")
+    p.add_argument("--midi", type=Path, help="also write SEND notes and CCs to a Standard MIDI File")
+    p.add_argument("--output", "-o", type=Path, required=True)
+    p.add_argument("--worker", type=Path, default=WORKER)
+    p.set_defaults(action=render)
+    opts = parser.parse_args()
+    try:
+        opts.action(opts)
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, OSError) as exc:
+        parser.error(str(exc))
