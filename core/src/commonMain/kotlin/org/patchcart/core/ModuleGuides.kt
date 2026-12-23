@@ -575,6 +575,15 @@ object ModuleGuides {
             "Push CH 1–3 and DRV hot to glue oscillators or drums with classic even-harmonic asymmetric punch; dial FEED for resonant warm thickening.",
             "Patch two detuned VCOs + a sub into IN 1–3, crank DRV past 60% in ASYM CP3 mode, and send +OUT into OTA·2 or LAD·4 for monumental vintage mono bass!",
         )
+        ModuleKind.MIDI_IN -> ModuleGuideEntry("Play a rack voice from a MIDI keyboard with pitch bend, pressure and two controller lanes.", "Connect MIDI in CONF. Channel 1 listens to the last held key, restoring the previous held note on release.", "Patch V/OCT to pitch, GATE to ENV and velocity to a VCA. CC A and B default to 1 and 74.")
+        ModuleKind.MIDI_SYNC -> ModuleGuideEntry("Receive a MIDI transport or drive external gear with a 24-pulse clock.", "Receive 24 PPQN MIDI, divide it, or enable SEND for an internal clock. RUN and RST accept gates.", "For external sync leave SEND off. Patch CLK and RST to sequencers. Enable just one clock sender.")
+        ModuleKind.MIDI_SEND -> ModuleGuideEntry("Send a note, velocity and four independent MIDI controller streams to an external instrument.", "Convert pitch and gate to one MIDI voice. Route four voltages to selectable CC numbers.", "Choose a MIDI destination in CONF. Patch 0–10 V into A–D. Use PANIC to release held notes.")
+        ModuleKind.FX_SAMPLE -> ModuleGuideEntry("Play a stereo sample forward or backward as a whole or as one of sixteen slices.", "Load a WAV in the take library. Patch a trigger and 1 V/oct pitch, or enable LOOP.", "Use the START and END window with SLICE for rhythmic cuts. Reverse playback with REV.")
+        ModuleKind.MOD_MOVE -> ModuleGuideEntry("Capture four moving controls together and loop the gesture at a new speed.", "Arm REC and draw on the four dials or connect CV to record movement. Disarm to loop.", "Send a clock to RST for phrase sync. Change speed and reverse playback after recording.")
+        ModuleKind.FX_GRAIN -> ModuleGuideEntry("Layer small, overlapping fragments of a sample to build a stereo texture.", "Load a WAV from the take library. Overlap windowed grains from the selected position.", "Sweep POS with MOVE and modulate pitch. SPRAY scatters starts, WIDTH spreads the cloud.")
+        ModuleKind.CV_SCENE -> ModuleGuideEntry("Recall eight sets of macro positions and desk mutes with gates or CV.", "Trigger one of eight saved performance snapshots by voltage or advance with NEXT.", "Store snapshots in MACR first. SEL spans 0–10 V. TRIG fires the chosen slot.")
+        ModuleKind.FX_IR -> ModuleGuideEntry("Use the start of a sample as a short filter impulse to color an audio signal.", "Load an impulse from the library for direct short FIR convolution. Use it for cabinet and resonant colors.", "Start with a short click or percussive WAV. LENGTH controls the first 1–512 taps.")
+        ModuleKind.CV_CALC -> ModuleGuideEntry("Combine four inputs into a two-stage formula and output both polarities.", "Build (A op B) op (C op D). Choose add, subtract, multiply, divide, min, max or difference.", "Feed four modulation sources. JOIN combines the two terms. Trim GAIN and BIAS to fit a destination.")
         ModuleKind.OSC_RING2 -> ModuleGuideEntry(
             "Screaming dual ring-mod VCO pairing VCO 1 (Tri/Saw/PW/Noise) and VCO 2 (Saw/Sqr/Narrow/Ring) with switchable Analog 4Q or Digital XOR Ring-Mod, Cross-FM, and Hard Sync!",
             "Tune VCO 2 with T2 + OCT, flip RING between smooth 4Q and snarling XOR, and sweep BAL + X-MOD for aggressive metallic leads and roaring industrial bass.",
@@ -602,6 +611,10 @@ object ModuleGuides {
         fun p(paramIdx: Int, group: String = "p:$paramIdx"): ControlCalloutMeta {
             val (t, d) = ParamFormat.paramMeta(kind, paramIdx)
             return ControlCalloutMeta(t, d, group)
+        }
+        if (kind in livePanels) {
+            if (sub == LOAD_WAV) return ControlCalloutMeta("Load WAV", "Choose 16- or 24-bit PCM audio.", "btn:$sub")
+            return p(sub)
         }
         return when (kind) {
             ModuleKind.BUS_6       -> p(0)

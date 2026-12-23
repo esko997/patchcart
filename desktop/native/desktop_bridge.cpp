@@ -1,6 +1,7 @@
 #include "desktop_bridge.h"
 
 #include "patchcart/engine.hpp"
+#include "midi_port.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -21,6 +22,7 @@ constexpr int SAMPLE_RATE = 48000;
 constexpr int RENDER_CHUNK_FRAMES = 256;
 
 std::unique_ptr<patchcart::Engine> g_engine;
+DesktopMidi g_midi;
 SDL_AudioStream* g_outStream = nullptr;
 SDL_AudioStream* g_micStream = nullptr;
 std::atomic<int> g_xruns{0};
@@ -81,6 +83,20 @@ void SDLCALL audioMicCallback(void* /*userdata*/, SDL_AudioStream* stream, int a
 
 extern "C" {
 
+int pc_toggle_midi() { return g_engine ? g_midi.toggle(g_engine->midi) : -1; }
+void pc_panic() { g_midi.stop(true); }
+int pc_load_sample(const char* path, int impulse) { return path && g_engine && g_engine->loadSample(path, impulse); }
+int pc_live_event(int scene) {
+    if (!g_engine) return 0;
+    auto& m = g_engine->midi;
+    return scene ? m.sceneRequest.exchange(0) : m.nextCC();
+}
+void pc_take_command(const char* name, int op, int first, int last) {
+    if (g_engine) g_engine->takeCommand(name,op,first,last);
+}
+void pc_take_info(float* out) {
+    if (g_engine) g_engine->takeInfo(out);
+}
 void pc_init(const char* rec_dir) {
     if (!g_engine) {
         g_engine = std::make_unique<patchcart::Engine>(static_cast<float>(SAMPLE_RATE));
@@ -91,6 +107,7 @@ void pc_init(const char* rec_dir) {
 }
 
 void pc_shutdown(void) {
+    g_midi.stop();
     pc_set_mic_enabled(0);
     pc_stop_audio();
     pc_release_texture();
@@ -200,31 +217,8 @@ void pc_commit(void) {
 }
 
 void pc_read_telemetry(float* out_buf, int max_floats) {
-    if (!out_buf || max_floats < 220 || !g_engine) return;
-    const patchcart::EngineTelemetry t = g_engine->readTelemetry();
-
-    out_buf[0] = t.masterPeakL;
-    out_buf[1] = t.masterPeakR;
-    out_buf[2] = g_cpuLoadPct.load(std::memory_order_relaxed);
-    const int maxMods = std::min(static_cast<int>(t.moduleCount), (max_floats - 220) / 37);
-    out_buf[3] = static_cast<float>(maxMods);
-    for (int i = 0; i < 64; ++i) out_buf[4 + i] = t.scope[i];
-    for (int i = 0; i < 64; ++i) out_buf[68 + i] = t.crtA[i];
-    for (int i = 0; i < 64; ++i) out_buf[132 + i] = t.crtB[i];
-    for (int i = 0; i < 6; ++i) out_buf[196 + i] = t.busPeak[i];
-    for (int i = 0; i < 16; ++i) out_buf[202 + i] = t.deskPeak[i];
-    out_buf[218] = t.deskMasterPeakL;
-    out_buf[219] = t.deskMasterPeakR;
-
-    int off = 220;
-    for (int m = 0; m < maxMods; ++m) {
-        const auto& mt = t.modules[m];
-        out_buf[off] = static_cast<float>(mt.moduleId);
-        for (int p = 0; p < 16; ++p) out_buf[off + 1 + p] = mt.inPeak[p];
-        for (int p = 0; p < 16; ++p) out_buf[off + 17 + p] = mt.outPeak[p];
-        for (int a = 0; a < 4; ++a) out_buf[off + 33 + a] = mt.aux[a];
-        off += 37;
-    }
+    if (g_engine && g_engine->packTelemetry(out_buf, max_floats))
+        out_buf[2] = g_cpuLoadPct.load(std::memory_order_relaxed);
 }
 
 void pc_read_diagnostics(int* out4) {
@@ -256,18 +250,13 @@ int pc_list_wav_takes(const char* rec_dir, char* out_buf, int max_bytes) {
         std::string tail = name.substr(name.size() - 4);
         for (char& c : tail) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
         if (tail != ".wav") continue;
-        std::string full = std::string(rec_dir) + "/" + name;
-        struct stat st{};
-        long kb = 1;
-        if (stat(full.c_str(), &st) == 0) {
-            kb = std::max(1L, static_cast<long>(st.st_size / 1024));
-        }
-        char line[320];
-        std::snprintf(line, sizeof(line), "%s (%ld KB)\n", name.c_str(), kb);
-        if (static_cast<int>(acc.size() + std::strlen(line) + 1) >= max_bytes) break;
-        acc += line;
+        struct stat info{};
+        if (stat((std::string(rec_dir) + "/" + name).c_str(), &info) ||
+            !S_ISREG(info.st_mode) || info.st_size <= 44) continue;
+        if (name.find('\n') == std::string::npos) acc += name + "\n";
     }
     closedir(d);
+    if (acc.size() >= size_t(max_bytes)) return -int(acc.size()+1);
     std::memcpy(out_buf, acc.data(), acc.size());
     out_buf[acc.size()] = '\0';
     return static_cast<int>(acc.size());

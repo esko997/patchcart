@@ -15,8 +15,13 @@ import kotlin.math.roundToInt
  * Kotlin/Native Linux desktop [DspBridge] calling libpatchcart_dsp + SDL3 audio via `pcnative` cinterop.
  */
 class DesktopDsp(private val recordDirPath: String) : DspBridge {
-    private val rawTelemetry = FloatArray(220 + 128 * 37)
+    private val rawTelemetry = FloatArray(222 + 128 * 37)
     private val rawDiag = IntArray(4)
+
+    override fun liveEvent(scene: Boolean): Int = pc_live_event(if (scene) 1 else 0)
+    override fun loadSample(path: String, impulse: Boolean): Boolean = pc_load_sample(path, if (impulse) 1 else 0) != 0
+    override fun takeCommand(name: String, op: Int, first: Int, last: Int) = pc_take_command(name,op,first,last)
+    override fun takeInfo(data: FloatArray) = data.usePinned { pc_take_info(it.addressOf(0)) }
 
     fun initAndStart(): Boolean {
         pc_init(recordDirPath)
@@ -106,13 +111,17 @@ class DesktopDsp(private val recordDirPath: String) : DspBridge {
         out.deskMasterPeakL = rawTelemetry[218]
         out.deskMasterPeakR = rawTelemetry[219]
 
+        out.beginFrame()
+        out.takeStatus = rawTelemetry[220 + 37 * mCount].toInt()
+        out.midiBar = rawTelemetry[221 + 37 * mCount].toInt()
         var off = 220
         for (m in 0 until mCount) {
             val id = rawTelemetry[off].roundToInt()
-            if (id in out.inPeaks.indices) {
-                for (p in 0 until 16) out.inPeaks[id][p] = rawTelemetry[off + 1 + p]
-                for (p in 0 until 16) out.outPeaks[id][p] = rawTelemetry[off + 17 + p]
-                for (a in 0 until 4) out.aux[id][a] = rawTelemetry[off + 33 + a]
+            if (id > 0) {
+                out.register(id, m)
+                for (p in 0 until 16) out.inPeaks[m][p] = rawTelemetry[off + 1 + p]
+                for (p in 0 until 16) out.outPeaks[m][p] = rawTelemetry[off + 17 + p]
+                for (a in 0 until 4) out.aux[m][a] = rawTelemetry[off + 33 + a]
             }
             off += 37
         }
@@ -128,10 +137,14 @@ class DesktopDsp(private val recordDirPath: String) : DspBridge {
         out.xRunCount = rawDiag[3]
         out.recordDir = recordDirPath
         out.wavTakes = memScoped {
-            val buf = allocArray<ByteVar>(4096)
-            val n = pc_list_wav_takes(recordDirPath, buf, 4096)
+            var buf = allocArray<ByteVar>(4096)
+            var n = pc_list_wav_takes(recordDirPath, buf, 4096)
+            if (n < 0) {
+                buf = allocArray<ByteVar>(-n)
+                n = pc_list_wav_takes(recordDirPath, buf, -n)
+            }
             if (n <= 0) emptyList()
-            else buf.toKString().lines().filter { it.isNotBlank() }
+            else buf.toKString().lines().filter { it.isNotBlank() }.sortedDescending()
         }
     }
 }

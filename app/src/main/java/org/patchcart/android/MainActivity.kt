@@ -50,6 +50,7 @@ import kotlin.math.abs
  */
 class MainActivity : Activity(), DisplayManager.DisplayListener {
 
+    private lateinit var midi: MidiHost
     private lateinit var dsp: NativeDsp
     private lateinit var session: RackSession
     private lateinit var painter: RackPainter
@@ -118,6 +119,9 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 audioPausedByFocus = true
+                midi.disconnect()
+                session.disarmRecording()
+                if (session.library) session.closeLibrary()
                 dsp.stopAudio()
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
@@ -140,6 +144,18 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         dsp.setRecordingDir(recDir.absolutePath)
 
         session = RackSession(dsp, AndroidPatchStorage(this))
+        midi = MidiHost(this, dsp, session)
+        session.onMidi = { midi.choose() }
+        session.onPanic = { midi.disconnect(panic = true) }
+        session.onSample = { name, impulse ->
+            if (name == null) {
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "audio/*"
+                }, if (impulse) REQ_IR else REQ_SAMPLE)
+            } else loadSample(File(recDir,name), null, impulse)
+        }
         session.isTouchDevice = true
         val startMs = SystemClock.uptimeMillis()
         if (!session.restoreAutosaveIfPresent(startMs)) {
@@ -281,7 +297,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
             val slug = name.trim().uppercase().replace(Regex("[^A-Z0-9_-]+"), "_").trim('_').ifEmpty { "PATCHCART" }.take(28)
             val outFile = File(PatchCartFileProvider.shareCacheDir(this), "$slug.patchcart.json")
             outFile.writeText(json)
-            val uri = PatchCartFileProvider.uriForSharedPatch(outFile.name)
+            val uri = PatchCartFileProvider.uriForSharedPatch(this, outFile.name)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/json"
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -318,7 +334,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                 refreshAll()
                 return
             }
-            val uri = PatchCartFileProvider.uriForWav(f.name)
+            val uri = PatchCartFileProvider.uriForWav(this, f.name)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "audio/wav"
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -370,10 +386,44 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         refreshAll()
     }
 
+    private fun loadSample(file: File?, uri: android.net.Uri?, impulse: Boolean) {
+        Thread {
+            val ok = runCatching {
+                val f = file ?: File.createTempFile("sample",".wav",cacheDir)
+                try {
+                    if (uri != null) contentResolver.openInputStream(uri)!!.use { input ->
+                        f.outputStream().use { out ->
+                            val buf = ByteArray(16384)
+                            var total = 0
+                            while (total < 24*1024*1024) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                out.write(buf,0,n)
+                                total += n
+                            }
+                        }
+                    }
+                    dsp.loadSample(f.absolutePath, impulse)
+                } finally { if (file == null) f.delete() }
+            }.getOrDefault(false)
+            runOnUiThread {
+                if (ok) {
+                    if (impulse) session.irLoaded = true else session.sampleLoaded = true
+                }
+                val result = if (!ok) "NEED 16/24 BIT PCM WAV" else if (impulse) "IR LOADED" else "SAMPLE LOADED"
+                session.setStatus(result, SystemClock.uptimeMillis())
+            }
+        }.start()
+    }
+
     @Deprecated("Using Activity.onActivityResult to keep APK zero-AndroidX")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if ((requestCode == REQ_SAMPLE || requestCode == REQ_IR) && resultCode == RESULT_OK) {
+            loadSample(null, data?.data ?: return, requestCode == REQ_IR)
+            return
+        }
         if (requestCode == REQ_IMPORT_PATCH && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             val now = SystemClock.uptimeMillis()
@@ -444,10 +494,15 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
 
     companion object {
         private const val REQ_MIC_PERM = 1042
+        private const val REQ_SAMPLE = 1044
+        private const val REQ_IR = 1045
         private const val REQ_IMPORT_PATCH = 1043
     }
 
     override fun onPause() {
+        midi.disconnect()
+        session.disarmRecording()
+        if (session.library) session.closeLibrary()
         isResumedActivity = false
         session.saveAutosaveNow()
         mainHandler.removeCallbacks(aHoldTask)
@@ -487,6 +542,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     }
 
     override fun onDestroy() {
+        midi.destroy()
         controllerDetector.stop()
         displayManager.unregisterDisplayListener(this)
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
@@ -611,6 +667,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
 
     private fun handleKey(event: KeyEvent): Boolean {
         val now = SystemClock.uptimeMillis()
+        session.userActivity(now)
         val down = event.action == KeyEvent.ACTION_DOWN
         val up = event.action == KeyEvent.ACTION_UP
 
@@ -788,6 +845,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         if (!isJoystick || event.actionMasked != MotionEvent.ACTION_MOVE) return false
 
         val now = SystemClock.uptimeMillis()
+        session.userActivity(now)
         var handled = false
 
         // 0. Analog L2 / R2 triggers (supports hold L2+R2 keybinds overlay on analog-trigger handhelds!)

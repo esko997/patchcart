@@ -162,7 +162,7 @@ class CoreTests {
     @Test
     fun all100ModulesThemesMuteBlankPatchKrellTuningAndHapticNotches() {
         // 1. All 113 modules exist and contain zero third-party brand/artist trademarks
-        assertEquals(113, ModuleKind.entries.size)
+        assertEquals(122, ModuleKind.entries.size)
         val banned = listOf(
             "DOEPFER", "BUCHLA", "FENIX", "STEEVIO", "JUNO", "MS-20", "WIARD",
             "A-151", "A-155", "A-156", "A-170", "ROLAND", "KORG", "SIMMONS",
@@ -498,7 +498,7 @@ class CoreTests {
         val px = Px(CaptureSurface())
 
         // All 113 ModuleKinds exist & VOX (8 incl. RESO·3, CENT·3) / DRUM (7 incl. BRK·8) categories are populated
-        assertEquals(113, ModuleKind.entries.size)
+        assertEquals(122, ModuleKind.entries.size)
         assertEquals(8, ModuleKind.entries.count { it.category == ModuleCategory.VOX })
         assertEquals(7, ModuleKind.entries.count { it.category == ModuleCategory.DRUM })
 
@@ -877,7 +877,7 @@ class CoreTests {
         // 1. CONF menu Rack Align cycles CENTER -> LEFT -> RIGHT -> CENTER and persists!
         assertEquals(RackAlign.CENTER, session.rackAlign)
         session.openMenu(MenuKind.INFO, 10L)
-        assertEquals(14, session.menuItemCount())
+        assertEquals(19, session.menuItemCount())
         session.executeMenuItem(1, 12L) // RACK ALIGN -> LEFT
         assertEquals(RackAlign.LEFT, session.rackAlign)
         assertEquals("LEFT", MemoryPatchStorage.loadStringPref("rack_align", "CENTER"))
@@ -1196,7 +1196,7 @@ class CoreTests {
         assertTrue(!session.dialFineActive)
 
         session.openMenu(MenuKind.INFO, 60L)
-        assertEquals(14, session.menuItemCount())
+        assertEquals(19, session.menuItemCount())
         session.executeMenuItem(4, 62L) // KNOB LOUPE ON -> TOUCH
         assertEquals(KnobLoupeMode.TOUCH, session.knobLoupeMode)
         assertEquals("TOUCH", MemoryPatchStorage.loadStringPref("knob_loupe", "ON"))
@@ -1359,8 +1359,8 @@ class CoreTests {
 
     @Test
     fun v020WelcomeCardFirstPatchSpotlightCuratedTabsAndJackClickWorkEndToEnd() {
-        // 1. Curated 5 Featured Live Presets (all 6 macros pre-bound + cables) & 5 Prebuilt Unpatched Systems (0 cables)
-        assertEquals(5, PatchDocument.FEATURED_PRESETS.size)
+        // 1. Curated Featured Live Presets (all 6 macros pre-bound + cables) & 5 Prebuilt Unpatched Systems (0 cables)
+        assertEquals(8, PatchDocument.FEATURED_PRESETS.size)
         assertEquals(5, PatchDocument.PREBUILT_SYSTEMS.size)
         for (entry in PatchDocument.FEATURED_PRESETS) {
             assertTrue("${entry.name} must have subtitle", entry.subtitle.isNotBlank())
@@ -1503,10 +1503,10 @@ class CoreTests {
         drawAndPatch(lfoId, 0, vcfId, 2, 60L) // toggles existing cable off
         assertEquals(clicksBefore, clicks.size)
 
-        // 3-tab PATCHES modal: PRESETS (5) -> SYSTEMS (6) -> MY SAVES
+        // 3-tab PATCHES modal: PRESETS (7) -> SYSTEMS (6) -> MY SAVES
         session.openMenu(MenuKind.PATCHES, 70L)
         assertEquals(0, session.patchMenuTab)
-        assertEquals(5, session.menuItemCount())
+        assertEquals(PatchDocument.FEATURED_PRESETS.size, session.menuItemCount())
         px.begin(1080, 1920, zoomOutSteps = 0, full = true, nowMs = 72L)
         painter.draw(px, displayIndex = 0, nowMs = 72L)
         px.end()
@@ -1764,7 +1764,7 @@ class CoreTests {
             session.menuCategory = ci
             session.modulesInMenuCategory()
         }
-        assertEquals(109, hiddenAll.size)
+        assertEquals(118, hiddenAll.size)
         assertTrue(ModuleKind.SLOP_2 !in hiddenAll)
         assertTrue(ModuleKind.POL_SCALE !in hiddenAll)
         assertTrue(ModuleKind.VCA_MIX !in hiddenAll)
@@ -1787,7 +1787,7 @@ class CoreTests {
             session.menuCategory = ci
             session.modulesInMenuCategory()
         }
-        assertEquals(113, shownAll.size)
+        assertEquals(122, shownAll.size)
         assertTrue(ModuleKind.VCA_MIX in shownAll)
         // Reset back to hidden default
         session.toggleShowLegacyModules(20L)
@@ -2218,7 +2218,7 @@ class CoreTests {
         assertTrue("CV Expander jack must still drive Resonance modulation dot", vcfResDelta != null && vcfResDelta > 0.25f)
         assertEquals(null, cvSess.liveKnobModDelta(vcf.id, 4)) // unpatched Drive knob has no dot!
 
-        // 5. Compact PC1: Share Code lossless round-trip across ALL 5 Featured Presets + CRC corruption detection!
+        // 5. Compact PC1: Share Code lossless round-trip across all Featured Presets + CRC corruption detection!
         for ((idx, entry) in PatchDocument.FEATURED_PRESETS.withIndex()) {
             val s = RackSession(NullDspBridge, MemoryPatchStorage)
             s.loadFeaturedPreset(idx, 100L)
@@ -2240,5 +2240,221 @@ class CoreTests {
             val badChar = if (code.last() == 'A') 'B' else 'A'
             assertEquals(null, PatchShareCodec.decode(code.dropLast(1) + badChar))
         }
+    }
+
+    @Test fun sparseTelemetryAndLiveScenes() {
+        val t = TelemetryFrame()
+        t.register(128, 0)
+        t.register(384, 1)
+        t.outPeaks[1][0] = 4f
+        assertEquals(4f, t.outPeak(384, 0), 0f)
+        assertEquals(0f, t.outPeak(128, 0), 0f)
+        t.beginFrame()
+        assertEquals(0f, t.outPeak(384, 0), 0f)
+
+        val session = RackSession(NullDspBridge)
+        val d = session.doc
+        d.macros[0].value = 1f
+        d.desk.channels[3].mute = true
+        session.sceneAction(5, 0)
+        d.macros[0].value = 0f
+        d.desk.channels[3].mute = false
+        d.barBpm = 120
+        d.fadeMs = 500
+        session.sceneAction(1, 1000)
+        session.advanceLive(1999)
+        assertTrue(!d.desk.channels[3].mute)
+        session.advanceLive(2250)
+        assertTrue(d.desk.channels[3].mute)
+        assertEquals(0.5f, d.macros[0].value, 0.001f)
+        session.advanceLive(2500)
+        assertEquals(1f, d.macros[0].value, 0.001f)
+        d.desk.recArm = true
+        val decoded = PatchShareCodec.decode(session.toShareCode())!!
+        assertEquals(120, decoded.barBpm)
+        assertEquals(8, decoded.scenes[0]!!.mutes)
+        assertTrue(session.loadJson(session.toJson(), 2600))
+        assertTrue(!session.doc.desk.recArm)
+    }
+
+    @Test fun preserveExecutionIdsAndLargeMacros() {
+        val d = PatchDocument.blankPatch()
+        val a = d.addModuleToRow(ModuleKind.SEQ_PROB4, 0, 0)
+        val b = d.addModuleToRow(ModuleKind.ADD_PREC, 0, 0)
+        d.cases[0].rows[0].moduleIds.reverse()
+        for (i in 0..39) d.macros.first().bindings += MacroBinding(a.id, i)
+        val restored = PatchShareCodec.decode(PatchShareCodec.encode(d))!!
+        assertEquals(b.id, restored.cases.first().rows.first().moduleIds.first())
+        assertEquals(40, restored.macros.first().bindings.size)
+        assertEquals(a.id, restored.macros.first().bindings.last().modId)
+    }
+
+    private class LiveBridge : DspBridge by NullDspBridge {
+        val cc = ArrayDeque<Int>()
+        var requested = 0
+        var takeOp = 0
+        var takeState = 0
+        var deskArm = 0f
+        override fun liveEvent(scene: Boolean): Int {
+            if (!scene) return cc.removeFirstOrNull() ?: 0
+            return requested.also { requested = 0 }
+        }
+        override fun readDiagnostics(out: AudioDiagnostics) {
+            out.wavTakes = listOf("patchcart_take_123.wav")
+        }
+        override fun takeCommand(name: String, op: Int, first: Int, last: Int) { takeOp = op }
+        override fun takeInfo(data: FloatArray) { data[0] = takeState.toFloat() }
+        override fun setDeskMasterParam(paramIdx: Int, value: Float) {
+            if (paramIdx == 4) deskArm = value
+        }
+    }
+
+    private class LiveStorage : PatchStorage by MemoryPatchStorage {
+        val keys = mutableMapOf<String,String>()
+        override fun saveStringPref(key: String, value: String) { keys[key] = value }
+        override fun loadStringPref(key: String, default: String) = keys[key] ?: default
+    }
+
+    private fun press(session: RackSession, mod: Int, param: Int, time: Long) {
+        session.viewports[0].focusTargetId = TargetId.pack(TargetId.KIND_BTN, mod, param)
+        session.onButtonADown(time)
+        session.onButtonAUp(time + 10)
+    }
+
+    @Test fun learnControllersAndRecallSecondBank() {
+        val bridge = LiveBridge()
+        val store = LiveStorage()
+        val d = PatchDocument.sixSendsPatch()
+        val session = RackSession(bridge, store, d)
+        fun cc(num: Int, value: Int) = 0xb2 or (num shl 8) or (value shl 16)
+        bridge.cc += cc(100,12)
+        press(session, TargetId.MOD_MACRO_BIND, 30, 10)
+        bridge.cc += cc(5,127)
+        session.advanceLive(22)
+        assertEquals(1f, d.macros[0].value, .001f)
+        assertEquals("CC5", session.midiBinding(0))
+        press(session, TargetId.MOD_MACRO_BIND, 31, 30)
+        bridge.cc += cc(9,20)
+        bridge.cc += cc(5,64)
+        bridge.cc += cc(9,40)
+        session.advanceLive(50)
+        assertEquals(64/127f, d.macros[0].value, .001f)
+        assertEquals(40/127f, d.macros[1].value, .001f)
+        assertEquals("CC9", RackSession(bridge, store).midiBinding(1))
+        d.fadeMs = 0
+        d.sceneMask = 126
+        bridge.requested = 8
+        session.advanceLive(60)
+        assertEquals(1, session.sceneBank)
+        assertEquals(7, session.activeScene)
+        assertEquals(64/127f, d.macros[0].value, .001f)
+        assertEquals(.5f, d.macros[1].value, .001f)
+        val moves = d.modules.filter { it.kind == ModuleKind.MOD_MOVE }
+        assertEquals(.5f, moves[1].params[6], .001f)
+        press(session, moves.first().id, 0, 80)
+        assertEquals(1f, moves.first().params[0], 0f)
+        assertEquals(0f, PatchShareCodec.decode(session.toShareCode())!!
+            .modules.first { it.kind == ModuleKind.MOD_MOVE }.params[0], 0f)
+    }
+
+    @Test fun saveDisarmsAndLibraryRestoresThePatchAtArm() {
+        val bridge = LiveBridge()
+        val store = LiveStorage()
+        val d = PatchDocument.rackPilotPatch()
+        val rec = d.addModuleToRow(ModuleKind.REC_WAV, 0, 0)
+        val session = RackSession(bridge, store, d)
+        press(session, TargetId.MOD_DESK_BTN, 16*16+4, 10)
+        assertTrue(d.desk.recArm && bridge.deskArm == 1f)
+        press(session, rec.id, 0, 30)
+        assertEquals(0f, rec.params[0], 0f)
+        assertTrue(!PatchShareCodec.decode(session.toShareCode())!!.desk.recArm)
+        press(session, TargetId.MOD_DESK_BTN, 16*16+5, 50)
+        assertTrue(!d.desk.recArm && bridge.deskArm == 0f)
+        d.name = "AFTER RECORDING"
+        session.telemetry.takeStatus = 123
+        session.advanceLive(70)
+        session.openMenu(MenuKind.INFO, 80)
+        session.executeMenuItem(14, 81)
+        assertTrue(session.library)
+        assertEquals(1, bridge.takeOp)
+        session.takeAction(5, 90)
+        assertEquals(3, bridge.takeOp)
+        session.takeAction(9, 110)
+        session.takeAction(10, 120)
+        session.takeAction(12, 130)
+        session.takeAction(9, 140)
+        assertEquals(1, session.trimIn)
+        assertEquals(99, session.trimOut)
+        bridge.takeState = 3
+        session.advanceLive(150)
+        assertTrue(store.keys.containsKey("source_patchcart_take_123_1-99.wav"))
+        session.takeAction(7, 160)
+        assertTrue(!session.library)
+        assertEquals("RACK PILOT", session.doc.name)
+        assertTrue(!session.doc.desk.recArm)
+        press(session, rec.id, 0, 180)
+        assertEquals(1f, session.doc.param(rec.id, 0), 0f)
+        session.disarmRecording()
+        assertEquals(0f, session.doc.param(rec.id, 0), 0f)
+    }
+
+    @Test fun adaptiveRefreshAndLiveControls() {
+        val session = RackSession(LiveBridge(), LiveStorage(), PatchDocument.rackPilotPatch())
+        assertTrue(!session.fullRefresh(100))
+        session.userActivity(250)
+        assertTrue(session.fullRefresh(300))
+        assertTrue(!session.fullRefresh(1100))
+        session.midiLabel = "IN + OUT"
+        assertTrue(session.fullRefresh(1200))
+        val sync = session.doc.modules.first { it.kind == ModuleKind.MIDI_SYNC }
+        press(session, sync.id, 3, 1220)
+        assertEquals(0f, sync.params[3], 0f)
+        var ir = false
+        session.onSample = { _, impulse -> ir = impulse }
+        press(session, session.doc.modules.first { it.kind == ModuleKind.FX_IR }.id, LOAD_WAV, 1250)
+        assertTrue(ir)
+        press(session, session.doc.modules.first { it.kind == ModuleKind.FX_SAMPLE }.id, LOAD_WAV, 1270)
+        assertTrue(!ir)
+    }
+
+    @Test fun portraitFadersPickUpWithoutJumping() {
+        val d = PatchDocument.sixSendsPatch()
+        val session = RackSession(LiveBridge(), LiveStorage(), d)
+        val vp = session.viewports[0]
+        vp.mode = ViewportMode.PERFORM
+        session.sceneDeck = true
+        val px = Px(CaptureSurface())
+        px.begin(720, 1280, zoomOutSteps = 0, full = true, nowMs = 2L)
+        RackPainter(session).draw(px, displayIndex = 0, nowMs = 2L)
+        px.end()
+        assertTrue(vp.macroTrackHeight > 100)
+        val x = vp.hits.cxOf(TargetId.pack(TargetId.KIND_DIAL, TargetId.MOD_MACRO_DIAL, 0))
+        val y = vp.macroTrackTop + vp.macroTrackHeight * 3 / 4
+        session.onTouchDown(0, x, y, 2f*x, 2f*y, 10)
+        assertEquals(0f, d.macros[0].value, 0f)
+        val half = y - vp.macroTrackHeight / 2
+        session.onTouchMove(0, x, half, 2f*x, 2f*half, 110)
+        session.onTouchUp(0, x, half, 150)
+        assertEquals(.5f, d.macros[0].value, .01f)
+    }
+
+    @Test fun midiBarSceneRecallKeepsManualOverrides() {
+        val d = PatchDocument.sixSendsPatch()
+        val session = RackSession(LiveBridge(), LiveStorage(), d)
+        session.sceneAction(10, 20)
+        assertTrue(d.midiQuantize)
+        assertTrue(PatchShareCodec.decode(session.toShareCode())!!.midiQuantize)
+        session.sceneAction(2, 30)
+        session.advanceLive(3000)
+        assertEquals(0f, d.macros[0].value, 0f)
+        session.telemetry.midiBar = 1
+        session.advanceLive(4010)
+        assertEquals("S2 LIVE", session.statusMessage)
+        session.advanceLive(4510)
+        assertEquals(.375f, d.macros[0].value, .001f)
+        session.setMacroValue(1, .81f, 4520)
+        session.advanceLive(5010)
+        assertEquals(.75f, d.macros[0].value, .001f)
+        assertEquals(.81f, d.macros[1].value, .001f)
     }
 }

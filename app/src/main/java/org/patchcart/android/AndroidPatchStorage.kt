@@ -7,10 +7,18 @@ import java.io.File
 class AndroidPatchStorage(context: Context) : PatchStorage {
     private val dir = File(context.filesDir, "patches").apply { mkdirs() }
 
+    private fun replace(file: File, text: String) {
+        val temp = File.createTempFile("save", ".tmp", dir)
+        try {
+            temp.outputStream().use { it.write(text.toByteArray()); it.fd.sync() }
+            check(temp.renameTo(file))
+        } finally { temp.delete() }
+    }
+
     private fun slotFile(slot: Int) = File(dir, "slot_${slot + 1}.json")
 
     override fun saveSlot(slot: Int, json: String): Boolean = try {
-        slotFile(slot).writeText(json)
+        replace(slotFile(slot), json)
         true
     } catch (_: Exception) {
         false
@@ -43,7 +51,7 @@ class AndroidPatchStorage(context: Context) : PatchStorage {
     }
 
     override fun saveNamedPatch(name: String, json: String): Boolean = try {
-        namedFile(name).writeText(json)
+        replace(namedFile(name), json)
         true
     } catch (_: Exception) {
         false
@@ -96,10 +104,7 @@ class AndroidPatchStorage(context: Context) : PatchStorage {
     }
 
     override fun saveAutosave(json: String): Boolean = try {
-        val tmp = File(dir, "autosave.json.tmp")
-        val dst = File(dir, "autosave.json")
-        tmp.writeText(json)
-        if (!tmp.renameTo(dst)) dst.writeText(json)
+        replace(File(dir, "autosave.json"), json)
         true
     } catch (_: Exception) {
         false

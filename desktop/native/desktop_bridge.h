@@ -7,6 +7,12 @@ extern "C" {
 #endif
 
 // Lifecycle & audio stream (SDL3 48 kHz stereo float + optional mono mic capture)
+int pc_toggle_midi(void);
+void pc_panic(void);
+int pc_load_sample(const char* path, int impulse);
+int pc_live_event(int scene);
+void pc_take_command(const char* name, int op, int first, int last);
+void pc_take_info(float* out);
 void pc_init(const char* rec_dir);
 void pc_shutdown(void);
 int  pc_start_audio(void);

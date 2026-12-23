@@ -22,7 +22,7 @@ internal object ModulePaintersV11 {
             ModuleKind.VCF_OTA2  -> drawVcfOta2(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.MOD_CP3   -> drawModCp3(rp, px, vp, m, x, y, w, h, nowMs)
             ModuleKind.OSC_RING2 -> drawOscRing2(rp, px, vp, m, x, y, w, h, nowMs)
-            else -> {}
+            else -> drawLivePanel(rp, px, vp, m, x, y, w, nowMs)
         }
     }
 

@@ -18,3 +18,5 @@ keystore.properties
 desktop/deps/
 dist/
 .DS_Store
+
+.kotlin/

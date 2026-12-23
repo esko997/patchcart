@@ -70,6 +70,7 @@ object TargetId {
     // Performance Switchboard & Mixing Desk virtual module IDs
     const val MOD_MACRO_DIAL = 0xFE00 // KIND_DIAL, subIdx = 0..5
     const val MOD_MACRO_BIND = 0xFE01 // KIND_BTN, subIdx = 0..5 (bind), 10..15 (clear), 20..25 (invert)
+    const val MOD_SCENE = 0xFE03
     const val MOD_PERF_PAD   = 0xFE02 // KIND_BTN, subIdx = 0..7
     const val MOD_DESK_DIAL  = 0xFE10 // KIND_DIAL, subIdx = ch*16 + paramIdx (ch 0..15, ch=16 Master)
     const val MOD_DESK_BTN   = 0xFE11 // KIND_BTN, subIdx = ch*16 + btnIdx (ch 0..15 M/S/LK, ch=16 REC/SAVE/+4/-4)
@@ -134,6 +135,8 @@ class RackViewport(
     var maxScrollY: Int = 0
     var viewW: Int = 480
     var viewH: Int = 270
+    var macroTrackTop = 0
+    var macroTrackHeight = 0
     var zoomOutSteps: Int = 0
     /** Maximum integer zoom-out steps available for this display's resolution (down to 1×). */
     var maxZoomOutSteps: Int = 4
@@ -180,6 +183,21 @@ class RackSession(
     /** Active tab in `MenuKind.PATCHES` (`0 = PRESETS`, `1 = SYSTEMS`, `2 = MY SAVES`). */
     var patchMenuTab: Int = 0
     var fullJuice: Boolean = true
+    var adaptiveRedraw = storage.loadBoolPref("adaptive_redraw", true)
+        private set
+    private var interactingUntil = 0L
+
+    fun userActivity(now: Long) { interactingUntil = now + 800 }
+
+    fun fullRefresh(now: Long): Boolean {
+        if (!adaptiveRedraw || now < interactingUntil || heldAdjust || transitioning ||
+            midiLabel != "OFF" || library) return true
+        if (menuKind != MenuKind.NONE) return false
+        return viewports.any { vp ->
+            (dualDisplayActive || vp.displayIndex == 0) && vp.mode == ViewportMode.RACK &&
+                vp.moduleRects.any { doc.moduleById(it.modId)?.kind == ModuleKind.SCOP_CRT }
+        }
+    }
     var cableVisibility: CableVisibility = CableVisibility.FULL
     var heldAdjust: Boolean = false
 
@@ -279,6 +297,8 @@ class RackSession(
     var dragStartX: Float = 0f
     var dragStartY: Float = 0f
     var dragStartVal: Float = 0f
+    private var macroTrackDrag = 0
+    private var dragLogicalY = 0
     var lastTapDialTarget: Int = -1
     var lastTapDialMs: Long = 0L
     var dragCableFromTarget: Int = -1
@@ -930,17 +950,315 @@ class RackSession(
         return pads
     }
 
-    fun setMacroValue(macroIdx: Int, value: Float, nowMs: Long) {
+    var onMidi: (() -> Unit)? = null
+    var onPanic: (() -> Unit)? = null
+    var onSample: ((String?, Boolean) -> Unit)? = null
+    var sampleLoaded = false
+    var irLoaded = false
+    var midiLabel = "OFF"
+    var learnCC = -1
+    private val ccMap = IntArray(6) { storage.loadStringPref("cc_$it", "-1").toIntOrNull() ?: -1 }
+    var sceneBank = 0
+    var library = false
+    var takeIndex = 0
+    var takeTitle = ""
+    var starred = false
+    var trimIn = 0
+    var trimOut = 100
+    private var pendingTakePatch: String? = null
+    private var trimming: String? = null
+
+    private fun anotherRecorder(source: Int) = (source != 0 && doc.desk.recArm) ||
+        doc.modules.any { it.id != source && it.kind == ModuleKind.REC_WAV && it.params[0] >= 0.5f }
+
+    fun disarmRecording() {
+        doc.desk.recArm = false
+        dsp.setDeskMasterParam(4, 0f)
+        for (m in doc.modules) if (m.kind == ModuleKind.REC_WAV && m.params[0] >= 0.5f) {
+            m.params[0] = 0f
+            dsp.setParam(m.id, 0, 0f)
+        }
+    }
+
+    val takeInfo = FloatArray(83)
+    private var takeState = 0
+    val takeName get() = diagnostics.wavTakes.getOrNull(takeIndex).orEmpty()
+    val takeActions get() = listOf(
+        "< PREV", "NEXT >", if (starred) "UNSTAR" else "STAR", "NAME",
+        "PLAY", "LOOP", "STOP", "PATCH",
+        "IN -", "IN +", "OUT -", "OUT +",
+        "TRIM", if (onShareWavTake != null) "SHARE" else "COPY", if (onExportWavTake != null) "MUSIC" else "PATH", "BACK"
+    )
+
+    private fun takeSelect(i: Int) {
+        val size = diagnostics.wavTakes.size
+        takeIndex = if (size == 0) 0 else (i + size) % size
+        trimIn = 0
+        trimOut = 100
+        takeTitle = storage.loadStringPref("title_$takeName", takeName)
+        starred = storage.loadBoolPref("star_$takeName", false)
+        takeInfo.fill(0f)
+        takeState = 0
+        trimming = null
+        dsp.takeCommand(takeName, if (size == 0) 0 else 1, 0, 100)
+    }
+
+    private fun openLibrary() {
+        dsp.readDiagnostics(diagnostics)
+        diagnostics.wavTakes = diagnostics.wavTakes.sortedByDescending { storage.loadBoolPref("star_$it", false) }
+        library = true
+        menuCursor = 0
+        takeSelect(0)
+    }
+
+    fun closeLibrary() {
+        dsp.takeCommand("", 0, 0, 100)
+        library = false
+        menuCursor = 0
+    }
+
+    fun takeAction(i: Int, now: Long) {
+        val name = takeName
+        if (i == 15) return closeLibrary()
+        if (trimming != null && i != 6) return setStatus("TRIMMING · STOP TO CANCEL", now)
+        if (i in 16..17 && name.isNotEmpty()) { onSample?.invoke(name, i == 17); return }
+        if (name.isEmpty()) return setStatus("RECORD A TAKE FIRST", now)
+        when (i) {
+            0, 1 -> takeSelect(takeIndex + if (i == 0) -1 else 1)
+            2 -> { starred = !starred; storage.saveBoolPref("star_$name", starred) }
+            3 -> {
+                fun rename(value: String) {
+                    val title = value.trim().take(32).ifEmpty { name }
+                    storage.saveStringPref("title_$name", title)
+                    if (name == takeName) takeTitle = title
+                }
+                val prompt = onRequestTextInput
+                if (prompt != null) prompt("TAKE TITLE", takeTitle, "Title in library", ::rename)
+                else onReadFromClipboard?.invoke()?.let { rename(it); setStatus("TITLE FROM CLIPBOARD", now) }
+            }
+            4, 5, 6, 12 -> {
+                trimming = if (i == 12) name.removeSuffix(".wav") + "_$trimIn-$trimOut.wav" else null
+                takeState = 0
+                dsp.takeCommand(name, when(i) { 4 -> 2; 5 -> 3; 6 -> 0; else -> 4 }, trimIn, trimOut)
+            }
+            7 -> {
+                val patch = storage.loadStringPref("source_$name", "")
+                if (patch.isBlank()) return setStatus("NO PATCH ATTACHED", now)
+                pushUndoSnapshot()
+                closeLibrary()
+                menuKind = MenuKind.NONE
+                loadJson(patch, now)
+            }
+            8 -> trimIn = (trimIn - 1).coerceAtLeast(0)
+            9 -> trimIn = (trimIn + 1).coerceAtMost(trimOut - 1)
+            10 -> trimOut = (trimOut - 1).coerceAtLeast(trimIn + 1)
+            11 -> trimOut = (trimOut + 1).coerceAtMost(100)
+            13 -> if (onShareWavTake != null) onShareWavTake?.invoke(name)
+                else onCopyToClipboard?.invoke("WAV", "${diagnostics.recordDir}/$name")
+            14 -> if (onExportWavTake != null) onExportWavTake?.invoke(name)
+                else setStatus("${diagnostics.recordDir}/$name", now)
+        }
+    }
+
+    private fun pollTake(now: Long) {
+        if (!library) return
+        if (menuKind != MenuKind.INFO) return closeLibrary()
+        dsp.takeInfo(takeInfo)
+        val state = takeInfo[0].toInt()
+        if (state == takeState) return
+        takeState = state
+        if (state < 0) {
+            trimming = null
+            setStatus("WAV UNAVAILABLE OR TRIM EXISTS", now)
+        }
+        if (state == 3) {
+            val dst = trimming ?: return
+            val patch = storage.loadStringPref("source_$takeName", "")
+            if (patch.isNotEmpty()) storage.saveStringPref("source_$dst", patch)
+            openLibrary()
+            val selected = diagnostics.wavTakes.indexOf(dst)
+            if (selected > 0) takeSelect(selected)
+            setStatus("TRIM SAVED · ORIGINAL KEPT", now)
+        }
+    }
+
+    var sceneDeck = false
+    var activeScene = -1
+        private set
+    private var startAt = 0L
+    private var barOrigin = 0L
+    private var waitingForBar: Int? = null
+    private var touchedMacros = 0
+    private var fading: LiveScene? = null
+    private var appliedMutes = false
+    private val from = FloatArray(6)
+    private var lastTakeStatus = 0
+    val transitioning get() = fading != null
+    val sceneQueued get() = fading != null && !appliedMutes
+
+    fun sceneAction(action: Int, now: Long) {
+        when (action) {
+            0 -> sceneDeck = !sceneDeck
+            in 1..4 -> {
+                val slot = sceneBank*4 + action - 1
+                val scene = doc.scenes[slot] ?: return setStatus("STORE S${slot+1} FIRST", now)
+                activeScene = slot
+                fading = scene
+                appliedMutes = false
+                touchedMacros = 0
+                waitingForBar = if (doc.midiQuantize) telemetry.midiBar else null
+                val bar = if (doc.barBpm > 0) 240000L / doc.barBpm else 0L
+                startAt = if (bar == 0L) now else now + (bar - (now - barOrigin) % bar) % bar
+                for (i in 0..5) from[i] = doc.macros[i].value
+                val state = when {
+                    waitingForBar != null -> "WAITING FOR MIDI BAR"
+                    startAt > now -> "NEXT BAR"
+                    else -> "LIVE"
+                }
+                setStatus("S${slot+1} $state", now)
+                tickScene(now)
+            }
+            in 5..8 -> {
+                pushUndoSnapshot()
+                var mask = 0
+                for (i in 0..15) if (doc.desk.channels[i].mute) mask = mask or (1 shl i)
+                doc.scenes[sceneBank*4 + action - 5] = LiveScene(List(6) { doc.macros[it].value }, mask)
+                setStatus("STORED S${sceneBank*4 + action - 4}", now)
+            }
+            9 -> {
+                val values = listOf(0, 250, 500, 1000, 2000, 4000)
+                doc.fadeMs = values[(values.indexOf(doc.fadeMs) + 1) % values.size]
+            }
+            10 -> {
+                val values = listOf(0, -1, 80, 90, 100, 110, 120, 125, 128, 140, 160)
+                val current = if (doc.midiQuantize) -1 else doc.barBpm
+                val next = values[(values.indexOf(current) + 1) % values.size]
+                doc.midiQuantize = next < 0
+                doc.barBpm = maxOf(0, next)
+                barOrigin = now
+                if (waitingForBar != null || startAt > now) {
+                    waitingForBar = null
+                    fading = null
+                    activeScene = -1
+                }
+                setStatus(when {
+                    next < 0 -> "FOLLOW MIDI IN · 4/4"
+                    next == 0 -> "IMMEDIATE RECALL"
+                    else -> "LOCAL BAR · $next BPM"
+                }, now)
+            }
+            19 -> sceneBank = 1 - sceneBank
+            20 -> {
+                onPanic?.invoke()
+                learnCC = -1
+                setStatus("MIDI PANIC · DISCONNECTED", now)
+            }
+            11 -> {
+                barOrigin = now
+                if (waitingForBar != null || startAt > now) {
+                    waitingForBar = null
+                    startAt = now
+                    tickScene(now)
+                }
+                setStatus("BAR ONE", now)
+            }
+            in 12..18 -> doc.sceneMask = doc.sceneMask xor (1 shl (action - 12))
+        }
+    }
+
+    fun midiBinding(i: Int): String = when {
+        learnCC == i -> "MOVE"
+        ccMap[i] < 0 -> "CC"
+        else -> "CC${ccMap[i] ushr 8}"
+    }
+
+    private val ccValues = IntArray(6)
+    fun advanceLive(now: Long) {
+        val requested = dsp.liveEvent(true)
+        if (requested in 1..8 && requested-1 in doc.scenes) {
+            sceneBank = (requested-1)/4
+            sceneAction((requested-1)%4+1, now)
+        }
+        ccValues.fill(-1)
+        for (event in 0 until 128) {
+            val cc = dsp.liveEvent(false)
+            if (cc == 0) break
+            val key = cc and 65535
+            if (learnCC in 0..5) {
+                ccMap[learnCC] = key
+                storage.saveStringPref("cc_$learnCC", key.toString())
+                learnCC = -1
+            }
+            for (i in ccMap.indices) if (ccMap[i] == key) ccValues[i] = (cc ushr 16) and 127
+        }
+        for (i in ccValues.indices) if (ccValues[i] >= 0) {
+            setMacroValue(i, ccValues[i]/127f, now, viaMidi = true)
+        }
+        tickScene(now)
+    }
+
+    private fun tickScene(now: Long) {
+        pollTake(now)
+        val status = telemetry.takeStatus
+        if (status == 0) lastTakeStatus = 0
+        if (status != 0 && status != lastTakeStatus) {
+            if (status > 0) {
+                pendingTakePatch?.let {
+                    val name = "patchcart_take_${status.toString().padStart(3,'0')}.wav"
+                    storage.saveStringPref("source_$name", it)
+                }
+            } else if (status != -3) {
+                disarmRecording()
+            }
+            if (status != -3) pendingTakePatch = null
+            lastTakeStatus = status
+            setStatus(when (status) {
+                -1 -> "WAV WRITE FAILED"
+                -2 -> "TAKE CUT SHORT · DISK SLOW"
+                -3 -> "RECORDER BUSY"
+                else -> "WAV TAKE $status SAVED"
+            }, now)
+        }
+        val target = fading ?: return
+        if (waitingForBar != null) {
+            if (waitingForBar == telemetry.midiBar) return
+            waitingForBar = null
+            startAt = now
+        }
+        if (now < startAt) return
+        if (!appliedMutes) {
+            if (activeScene >= 0) setStatus("S${activeScene+1} LIVE", now)
+            appliedMutes = true
+            if (doc.sceneMask and 64 != 0) for (i in 0..15) {
+                val muted = target.mutes and (1 shl i) != 0
+                doc.desk.channels[i].mute = muted
+                dsp.setDeskChannelParam(i, 2, if (muted) 1f else 0f)
+            }
+        }
+        val f = if (doc.fadeMs <= 0) 1f else ((now - startAt).toFloat() / doc.fadeMs).coerceIn(0f, 1f)
+        val enabled = doc.sceneMask and touchedMacros.inv()
+        for (i in 0..5) if (enabled and (1 shl i) != 0) {
+            setMacroValue(i, from[i] + f * (target.macros[i] - from[i]), now, true)
+        }
+        if (f >= 1f) fading = null
+    }
+
+    fun setMacroValue(macroIdx: Int, value: Float, nowMs: Long, scene: Boolean = false, viaMidi: Boolean = false) {
+        if (!scene) {
+            if (fading != null) touchedMacros = touchedMacros or (1 shl macroIdx)
+            activeScene = -1
+        }
         val mk = doc.macros.getOrNull(macroIdx) ?: return
         val v = value.coerceIn(0f, 1f)
         mk.value = v
         for (b in mk.bindings) {
+            if ((scene || viaMidi) && doc.moduleById(b.modId)?.kind == ModuleKind.REC_WAV) continue
             val targetV = (b.min + (b.max - b.min) * v).coerceIn(0f, 1f)
             doc.setParam(b.modId, b.paramIdx, targetV)
             dsp.setParam(b.modId, b.paramIdx, targetV)
-            markFlash(b.modId, b.paramIdx, nowMs)
+            if (!scene) markFlash(b.modId, b.paramIdx, nowMs)
         }
-        setStatus("${mk.name}: ${(v * 100f).roundToInt()}% (${mk.bindings.size}×)", nowMs)
+        if (!scene) setStatus("${mk.name}: ${(v * 100f).roundToInt()}% (${mk.bindings.size}×)", nowMs)
     }
 
     fun bindMacroToDial(macroIdx: Int, modId: Int, paramIdx: Int, nowMs: Long) {
@@ -1874,6 +2192,12 @@ class RackSession(
     fun resetPatch(nowMs: Long) = loadFactoryPreset(0, nowMs)
 
     private fun resetViewportsAndSync() {
+        fading = null
+        activeScene = -1
+        waitingForBar = null
+        sceneDeck = doc.scenes.isNotEmpty()
+        sceneBank = 0
+        learnCC = -1
         while (doc.macros.size < 6) doc.macros += MacroKnob("MACRO ${doc.macros.size + 1}", 0.5f)
         macroLearnIdx = -1
         for (i in viewports.indices) {
@@ -1975,6 +2299,17 @@ class RackSession(
     fun onDpad(dx: Int, dy: Int, fine: Boolean, nowMs: Long) {
         if (menuKind != MenuKind.NONE) {
             menuScrollOffset = -1
+            if (library) {
+                menuCursor = when {
+                    menuCursor >= 16 && dx != 0 -> if (menuCursor == 16) 17 else 16
+                    menuCursor >= 16 -> if (dy < 0) menuCursor - 2 else menuCursor - 14
+                    dy < 0 && menuCursor < 4 -> 16
+                    dy > 0 && menuCursor >= 12 -> 16
+                    dx != 0 -> (menuCursor + dx + 16) % 16
+                    else -> menuCursor + 4*dy
+                }
+                return
+            }
             if (menuKind == MenuKind.ADD_MODULE && dx != 0) {
                 val n = ModuleCategory.entries.size
                 menuCategory = (menuCategory + dx + n) % n
@@ -2113,6 +2448,7 @@ class RackSession(
     }
 
     fun onButtonB(nowMs: Long) {
+        if (library) return closeLibrary()
         if (menuKind != MenuKind.NONE) {
             if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
                 closeModuleGuideToReturn(nowMs)
@@ -2367,7 +2703,7 @@ class RackSession(
             else -> 1 + storage.listNamedPatches().size + 8 // SaveNamed + Named + 4 Load + 4 Save
         }
         MenuKind.MODULE_EDIT -> 9 + (if (moduleEditHasWideMode()) 1 else 0) + (if (moduleEditHasExpander()) 1 else 0) + moduleEditTuneActions().size
-        MenuKind.INFO -> 14 // Theme, Rack Align, Touch Bar, Split View, Knob Loupe, Haptics, Jack Click, Notches, Legacy Mods, Master Mute, 60s Guide, Undo, Redo, Organize Rack
+        MenuKind.INFO -> if (library) 18 else 19 // Theme, Rack Align, Touch Bar, Split View, Knob Loupe, Haptics, Jack Click, Notches, Legacy Mods, Master Mute, 60s Guide, Undo, Redo, Organize Rack
         MenuKind.WELCOME -> 3 // Play Live Patch, 60s First Patch, Start Unpatched
         MenuKind.VALUE_PICKER -> pickerOptions.size
         MenuKind.MODULE_JUMP -> allModulesForJump().size
@@ -2591,6 +2927,7 @@ class RackSession(
                 }
             }
             MenuKind.INFO -> {
+                if (library) return takeAction(index, nowMs)
                 when (index) {
                     0 -> cycleTheme(nowMs)
                     1 -> cycleRackAlign(nowMs)
@@ -2606,6 +2943,15 @@ class RackSession(
                     11 -> { menuKind = MenuKind.NONE; undo(nowMs) }
                     12 -> { menuKind = MenuKind.NONE; redo(nowMs) }
                     13 -> { menuKind = MenuKind.NONE; organizeActiveCase(nowMs) }
+                    14 -> openLibrary()
+                    15 -> onMidi?.invoke()
+                    16 -> sceneAction(20, nowMs)
+                    17 -> onSample?.invoke(null, false)
+                    18 -> {
+                        adaptiveRedraw = !adaptiveRedraw
+                        storage.saveBoolPref("adaptive_redraw", adaptiveRedraw)
+                        setStatus(if (adaptiveRedraw) "IDLE REFRESH 30 FPS" else "FULL REFRESH", nowMs)
+                    }
                 }
             }
             MenuKind.WELCOME -> {
@@ -2738,6 +3084,7 @@ class RackSession(
                 pastePatchFromClipboard(nowMs)
             }
             TargetId.MOD_MENU_WAV_SHARE -> {
+                if (sub == 4095) return openLibrary()
                 diagnostics.wavTakes.getOrNull(sub)?.let { fn ->
                     onShareWavTake?.invoke(fn)
                     setStatus("SHARING $fn", nowMs)
@@ -2954,8 +3301,11 @@ class RackSession(
                     bindMacroToDial(macroLearnIdx, modId, sub, nowMs)
                     return
                 }
-                // Double-tap resets dial to its musical default!
-                if (lastTapDialTarget == hit && (nowMs - lastTapDialMs) < 320L) {
+                // Touching a fader only picks it up. Keep double-tap reset on the knob.
+                macroTrackDrag = if (modId == TargetId.MOD_MACRO_DIAL && vp.mode == ViewportMode.PERFORM &&
+                    ly >= vp.macroTrackTop - 8) vp.macroTrackHeight else 0
+                dragLogicalY = ly
+                if (macroTrackDrag == 0 && lastTapDialTarget == hit && (nowMs - lastTapDialMs) < 320L) {
                     when {
                         modId == TargetId.MOD_MACRO_DIAL -> setMacroValue(sub, 0.5f, nowMs)
                         modId == TargetId.MOD_DESK_DIAL -> resetDeskDial(sub, nowMs)
@@ -2974,7 +3324,7 @@ class RackSession(
                     lastTapDialTarget = -1
                     return
                 }
-                lastTapDialTarget = hit
+                lastTapDialTarget = if (macroTrackDrag > 0) -1 else hit
                 lastTapDialMs = nowMs
                 heldAdjust = true
                 dragDialTarget = hit
@@ -3193,7 +3543,10 @@ class RackSession(
             dialSideFineRatio = (sideDist / 64f).coerceIn(0f, 1f)
             dialNotchLabel = ""
             val sens = if (fine) 0.00095f else 0.0032f
-            val nv = (dragStartVal + dy * sens).coerceIn(0f, 1f)
+            val change = if (macroTrackDrag > 0 && modId == TargetId.MOD_MACRO_DIAL)
+                (dragLogicalY - ly).toFloat() / macroTrackDrag * (if (fine) .3f else 1f)
+            else dy * sens
+            val nv = (dragStartVal + change).coerceIn(0f, 1f)
             if (modId == TargetId.MOD_MACRO_DIAL) {
                 setMacroValue(sub, nv, nowMs)
                 val mk = doc.macros.getOrNull(sub)
@@ -3486,6 +3839,10 @@ class RackSession(
     }
 
     fun updateParam(modId: Int, paramIdx: Int, value: Float, nowMs: Long) {
+        if (doc.moduleById(modId)?.kind == ModuleKind.REC_WAV && paramIdx == 0 && value >= 0.5f) {
+            if (anotherRecorder(modId)) return setStatus("RECORDER BUSY", nowMs)
+            pendingTakePatch = toJson()
+        }
         doc.setParam(modId, paramIdx, value)
         dsp.setParam(modId, paramIdx, value)
         markFlash(modId, paramIdx, nowMs)
@@ -3498,7 +3855,22 @@ class RackSession(
     }
 
     private fun invokeButton(modId: Int, sub: Int, nowMs: Long) {
+        if (modId == TargetId.MOD_SCENE) return sceneAction(sub, nowMs)
         if (modId == TargetId.MOD_MACRO_BIND) {
+            if (sub in 30..35) {
+                val i = sub - 30
+                if (learnCC == i) {
+                    learnCC = -1
+                    ccMap[i] = -1
+                    storage.saveStringPref("cc_$i", "-1")
+                    setStatus("CC CLEARED", nowMs)
+                } else {
+                    for (j in 0 until 512) if (dsp.liveEvent(false) == 0) break
+                    learnCC = i
+                    setStatus("MOVE A MIDI CC FOR M${i+1}", nowMs)
+                }
+                return
+            }
             if (sub in 0..5) {
                 macroLearnIdx = sub
                 if (!dualDisplayActive) {
@@ -3546,14 +3918,19 @@ class RackSession(
             if (ch == 16) {
                 when (btn) {
                     4 -> {
+                        if (!doc.desk.recArm && anotherRecorder(0)) return setStatus("RECORDER BUSY", nowMs)
+                        if (!doc.desk.recArm) pendingTakePatch = toJson()
                         doc.desk.recArm = !doc.desk.recArm
                         dsp.setDeskMasterParam(4, if (doc.desk.recArm) 1f else 0f)
                         setStatus(if (doc.desk.recArm) "DESK REC: ARMED (24-BIT WAV)" else "DESK REC: STOPPED", nowMs)
                     }
                     5 -> {
+                        if (!doc.desk.recArm) return setStatus("DESK NOT RECORDING", nowMs)
+                        doc.desk.recArm = false
+                        dsp.setDeskMasterParam(4, 0f)
                         doc.desk.recSaveCounter++
                         dsp.setDeskMasterParam(5, doc.desk.recSaveCounter.toFloat())
-                        setStatus("DESK WAV TAKE SAVED (#${doc.desk.recSaveCounter})", nowMs)
+                        setStatus("SAVING DESK TAKE", nowMs)
                     }
                     12 -> {
                         doc.desk.visibleChannels = (doc.desk.visibleChannels + 4).coerceAtMost(16)
@@ -3590,6 +3967,21 @@ class RackSession(
             return
         }
         val m = doc.moduleById(modId) ?: return
+        if (m.kind in livePanels) {
+            when {
+                sub == LOAD_WAV -> onSample?.invoke(null, m.kind == ModuleKind.FX_IR)
+                m.kind == ModuleKind.CV_SCENE && sub == 1 -> {
+                    heldKeyModId = modId
+                    updateParam(modId, 1, 1f, nowMs)
+                }
+                liveButton(m.kind, sub) -> {
+                    val next = if (m.params[sub] < .5f) 1f else 0f
+                    updateParam(modId, sub, next, nowMs)
+                    setStatus("${m.label} ${livePanels.getValue(m.kind).controls[sub]} ${liveValue(m.kind, sub, next)}", nowMs)
+                }
+            }
+            return
+        }
         when (m.kind) {
             ModuleKind.BUS_6 -> {
                 val next = ((doc.param(modId, 0).roundToInt() + 1) % 4).toFloat()
@@ -3648,11 +4040,11 @@ class RackSession(
                 if (sub == 0) {
                     val nv = if (doc.param(modId, 0) >= 0.5f) 0f else 1f
                     updateParam(modId, 0, nv, nowMs)
-                    setStatus(if (nv > 0.5f) "RECORDING 24-BIT WAV..." else "REC STOPPED", nowMs)
+                    if (doc.param(modId, 0) == nv) setStatus(if (nv > 0.5f) "RECORDING 24-BIT WAV" else "SAVING WAV TAKE", nowMs)
                 } else {
                     updateParam(modId, 0, 0f, nowMs)
                     updateParam(modId, 1, doc.param(modId, 1) + 1f, nowMs)
-                    setStatus("SAVED 24-BIT WAV TAKE", nowMs)
+                    setStatus("SAVING WAV TAKE", nowMs)
                 }
             }
             ModuleKind.VCO_TZFM -> {
@@ -4352,6 +4744,21 @@ class RackSession(
             setStatus("${mk.name}: ${(mk.value * 100f).roundToInt()}% (${mk.bindings.size}×)", nowMs)
             return
         }
+        if (modId == TargetId.MOD_SCENE) {
+            setStatus(when(sub) {
+                0 -> "TOGGLE PADS / SCENES"
+                in 1..4 -> "RECALL S${sceneBank*4+sub}"
+                in 5..8 -> "STORE S${sceneBank*4+sub-4} · UNDO AVAILABLE"
+                9 -> "MACRO FADE TIME"
+                10 -> "RECALL NOW · MIDI BAR · LOCAL BPM"
+                11 -> "RESET LOCAL BAR ORIGIN"
+                18 -> "INCLUDE DESK MUTES"
+                19 -> "SWITCH SCENE BANK"
+                20 -> "STOP MIDI AND RELEASE NOTES"
+                else -> "INCLUDE M${sub-11} IN RECALL"
+            }, nowMs)
+            return
+        }
         if (modId == TargetId.MOD_PERF_PAD) {
             val pad = collectPerfPads().getOrNull(sub) ?: return
             val on = doc.param(pad.modId, pad.paramIdx) >= 0.5f
@@ -4361,6 +4768,7 @@ class RackSession(
         if (modId == TargetId.MOD_MACRO_BIND) {
             setStatus(
                 when {
+                    sub >= 30 -> "LEARN MIDI CC · PRESS AGAIN TO CLEAR"
                     sub >= 20 -> "INVERT MACRO ${sub - 19} RANGE"
                     sub >= 10 -> "CLEAR MACRO ${sub - 9}"
                     else -> "BIND MACRO ${sub + 1} TO ANY DIAL"
@@ -4518,7 +4926,7 @@ class RackSession(
         }
     }
 
-    fun toJson(): String = json.encodeToString(doc)
+    fun toJson(): String = json.encodeToString(doc.forStorage())
 
     /** Returns an ultra-compact compressed `PC1:...` share code for easy pasting on chat/web. */
     fun toShareCode(): String = PatchShareCodec.encode(doc)
@@ -4562,7 +4970,13 @@ class RackSession(
         parsed.cables.removeAll { it.fromModule !in validIds || it.toModule !in validIds }
         for (mk in parsed.macros) mk.bindings.removeAll { it.modId !in validIds }
         parsed.desk.ensureSize()
-        doc = parsed
+        if (parsed.scenes.any { it.key !in 0..7 || it.value.macros.size != 6 } ||
+            parsed.modules.size > 128 || validIds.size != parsed.modules.size ||
+            validIds.any { it !in 1..0xfdff }) return false
+        parsed.nextModuleId = maxOf(parsed.nextModuleId, (validIds.maxOrNull() ?: 0) + 1)
+        parsed.barBpm = parsed.barBpm.coerceIn(0, 300)
+        parsed.fadeMs = parsed.fadeMs.coerceIn(0, 8000)
+        doc = parsed.forStorage()
         resetViewportsAndSync()
         setStatus("LOADED ${doc.name}", nowMs)
         return true

@@ -54,6 +54,29 @@ class ScreenshotCaptureTest {
             ImageIO.write(img, "png", File(outDir, fileName))
         }
 
+        run {
+            val bloom = RackSession(NullDspBridge, MemoryPatchStorage, PatchDocument.takeBloomPatch())
+            File(outDir, "take-bloom.patchcart.json").writeText(bloom.toJson())
+            renderTo(bloom, "take-bloom.png", w=1280, h=1000, zoomOut=1)
+            val controller = RackSession(NullDspBridge, MemoryPatchStorage, PatchDocument.sixSendsPatch())
+            File(outDir, "six-sends.patchcart.json").writeText(controller.toJson())
+            renderTo(controller, "six-sends.png", w=1280, h=1000, zoomOut=1)
+            val live = RackSession(NullDspBridge, MemoryPatchStorage, PatchDocument.rackPilotPatch())
+            File(outDir, "rack-pilot.patchcart.json").writeText(live.toJson())
+            renderTo(live,"pilot.png",w=1280,h=1000,zoomOut=1)
+            live.viewports[0].mode = ViewportMode.PERFORM
+            live.sceneAction(0,0)
+            live.sceneAction(2,1)
+            renderTo(live,"scenes.png",w=960,h=720)
+            live.openMenu(MenuKind.INFO, 1000L)
+            live.executeMenuItem(14,1001L)
+            live.diagnostics.wavTakes = listOf("patchcart_take_001.wav")
+            live.takeTitle = "PILOT JAM"
+            live.takeInfo[1] = 24f
+            for (i in 0..79) live.takeInfo[2+i] = kotlin.math.abs(sin(i*0.54)).toFloat() * (1f-(i%12)/15f)
+            renderTo(live,"takes.png",w=960,h=720)
+        }
+
         // 1. STUDIO DESK JAM Rack + Bolted-on CV Expander Wing on ACID·3 + Live Modulation Rim Dot!
         run {
             val session = RackSession(NullDspBridge, MemoryPatchStorage)

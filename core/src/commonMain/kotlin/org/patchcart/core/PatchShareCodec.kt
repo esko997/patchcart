@@ -26,7 +26,7 @@ object PatchShareCodec {
     fun isShareCode(raw: String): Boolean = raw.trimStart().startsWith(PREFIX, ignoreCase = true)
 
     fun encode(doc: PatchDocument): String {
-        val raw = packBinary(doc)
+        val raw = packBinary(doc.forStorage())
         val lz = compressLzss(raw)
         val body = if (lz.size + 4 < raw.size) {
             val out = ByteWriter(lz.size + 6)
@@ -86,7 +86,11 @@ object PatchShareCodec {
 
     private fun packBinary(doc: PatchDocument): ByteArray {
         val w = ByteWriter(512)
-        w.u8(MAGIC_0.toInt()); w.u8(MAGIC_1.toInt()); w.u8(MAGIC_VER.toInt())
+        val ids = doc.cases.flatMap { it.rows }.flatMap { it.moduleIds }
+        val extended = ids.zipWithNext().any { it.first >= it.second } ||
+            doc.macros.any { it.bindings.size > 31 } || doc.scenes.isNotEmpty() ||
+            doc.fadeMs != 250 || doc.sceneMask != 127 || doc.barBpm != 0 || doc.midiQuantize
+        w.u8(MAGIC_0.toInt()); w.u8(MAGIC_1.toInt()); w.u8(if (extended) 2 else MAGIC_VER.toInt())
         w.str(doc.name)
 
         // Assign compact 0..N-1 indices to modules in case/row traversal order
@@ -113,6 +117,7 @@ object PatchShareCodec {
                 val modsInRow = row.moduleIds.mapNotNull { doc.moduleById(it) }
                 w.varint(modsInRow.size)
                 for (m in modsInRow) {
+                    if (extended) w.varint(m.id)
                     w.varint(m.kind.nativeId)
                     val defs = doc.defaultParamsFor(m.kind)
                     val diffs = ArrayList<Pair<Int, Float>>()
@@ -192,13 +197,14 @@ object PatchShareCodec {
         for (i in 0 until minOf(6, doc.macros.size)) {
             if ((macroMask and (1 shl i)) == 0) continue
             val mk = doc.macros[i]
-            val validB = mk.bindings.filter { it.modId in idToCompact }.take(31)
+            val validB = mk.bindings.filter { it.modId in idToCompact }
             val customName = mk.name != "M${i + 1}"
             val nonMidVal = abs(mk.value - 0.5f) >= 1e-4f
-            var mf = validB.size shl 2
+            var mf = if (extended) 0 else validB.size shl 2
             if (customName) mf = mf or 1
             if (nonMidVal) mf = mf or 2
             w.u8(mf)
+            if (extended) w.varint(validB.size)
             if (customName) w.str(mk.name)
             if (nonMidVal) w.u16((mk.value.coerceIn(0f, 1f) * 65535f).roundToInt())
             for (b in validB) {
@@ -267,14 +273,28 @@ object PatchShareCodec {
             }
         }
 
+        if (extended) {
+            w.varint(doc.fadeMs)
+            w.u8((doc.sceneMask and 127) or (if (doc.midiQuantize) 128 else 0))
+            w.varint(doc.barBpm)
+            w.u8(doc.scenes.size)
+            for ((slot, scene) in doc.scenes) {
+                w.u8(slot)
+                w.u16(scene.mutes)
+                for (i in 0..5) w.u16((scene.macros[i] * 65535f).roundToInt())
+            }
+        }
         return w.toByteArray()
     }
 
     private fun unpackBinary(raw: ByteArray): PatchDocument? {
         val r = ByteReader(raw, 0, raw.size)
-        if (r.u8() != (MAGIC_0.toInt() and 0xFF) || r.u8() != (MAGIC_1.toInt() and 0xFF) || r.u8() != (MAGIC_VER.toInt() and 0xFF)) {
+        if (r.u8() != (MAGIC_0.toInt() and 0xFF) || r.u8() != (MAGIC_1.toInt() and 0xFF)) {
             return null
         }
+        val version = r.u8()
+        if (version !in 1..2) return null
+        val extended = version == 2
         val name = r.str()
         val doc = PatchDocument(name = name)
         val kindByDspId = ModuleKind.entries.associateBy { it.nativeId }
@@ -290,6 +310,9 @@ object PatchShareCodec {
             for (ri in 0 until rowCount) {
                 val modCount = r.varint().coerceIn(0, 128)
                 for (mi in 0 until modCount) {
+                    val id = if (extended) r.varint() else doc.nextModuleId
+                    if (id !in 1..0xfdff || id in compactToId) return null
+                    doc.nextModuleId = maxOf(doc.nextModuleId, id + 1)
                     val dspId = r.varint()
                     val kind = kindByDspId[dspId] ?: return null
                     val flags = r.u8()
@@ -319,7 +342,6 @@ object PatchShareCodec {
                             attens[pIdx] = av
                         }
                     }
-                    val id = doc.nextModuleId++
                     val inst = ModuleInstance(
                         id = id,
                         kind = kind,
@@ -351,10 +373,11 @@ object PatchShareCodec {
         for (i in 0 until 6) {
             if ((macroMask and (1 shl i)) == 0) continue
             val mf = r.u8()
+            val bCount = if (extended) r.varint() else mf ushr 2
             val mk = doc.macros[i]
             if ((mf and 1) != 0) mk.name = r.str()
             if ((mf and 2) != 0) mk.value = r.u16().toFloat() / 65535f
-            val bCount = mf ushr 2
+            if (bCount !in 0..6144) return null
             for (bi in 0 until bCount) {
                 val tag = r.varint()
                 val modIdx = tag ushr 2
@@ -396,6 +419,19 @@ object PatchShareCodec {
             }
         }
 
+        if (extended) {
+            doc.fadeMs = r.varint().coerceIn(0, 8000)
+            val flags = r.u8()
+            doc.sceneMask = flags and 127
+            doc.midiQuantize = (flags and 128) != 0
+            doc.barBpm = r.varint().coerceIn(0, 300)
+            repeat(r.u8()) {
+                val slot = r.u8()
+                if (slot !in 0..7) return null
+                val mask = r.u16()
+                doc.scenes[slot] = LiveScene(List(6) { r.u16() / 65535f }, mask)
+            }
+        }
         return doc
     }
 

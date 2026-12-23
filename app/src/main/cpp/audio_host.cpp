@@ -79,6 +79,7 @@ struct AudioHost {
     AAudioStream* stream = nullptr;
     AAudioStream* micStream = nullptr;
     std::atomic<bool> running{ false };
+    std::atomic<uint64_t> lifecycle{1};
     std::atomic<bool> restarting{ false };
     std::atomic<bool> micWanted{ false };
     int64_t targetCallbackNs = 4000000; // updated once stream opens
@@ -107,28 +108,29 @@ struct AudioHost {
     static void onAudioError(AAudioStream* /*stream*/, void* userData, aaudio_result_t error) {
         auto* host = static_cast<AudioHost*>(userData);
         LOGE("AAudio stream error (%d): scheduling safe restart", error);
+        const auto epoch = host->lifecycle.load();
         if (!host->running.load(std::memory_order_relaxed)) return;
         bool expected = false;
         if (!host->restarting.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
             return; // already recovering from a route change / BT disconnect
         }
-        std::thread([host]() {
-            const bool wantMic = host->micWanted.load(std::memory_order_relaxed);
-            host->stopStreamInternal(/*clearWantMic*/ false);
+        std::thread([host, epoch]() {
+            host->stopStreamInternal(false, epoch);
             bool started = false;
             for (int attempt = 0; attempt < 4 && !started; ++attempt) {
                 if (attempt > 0) std::this_thread::sleep_for(std::chrono::milliseconds(140 * attempt));
-                started = host->startStream();
+                started = host->startStream(epoch);
             }
-            if (started && wantMic) {
-                host->startMicStream();
+            if (started) {
+                host->startMicStream(epoch);
             }
             host->restarting.store(false, std::memory_order_release);
         }).detach();
     }
 
-    bool startStream() {
+    bool startStream(uint64_t epoch = 0) {
         std::lock_guard<std::mutex> lock(streamMutex);
+        if (epoch && epoch != lifecycle.load()) return false;
         if (stream) return true;
 
         AAudioStreamBuilder* builder = nullptr;
@@ -187,8 +189,10 @@ struct AudioHost {
         return true;
     }
 
-    bool startMicStream() {
+    bool startMicStream(uint64_t epoch = 0) {
         std::lock_guard<std::mutex> lock(streamMutex);
+        if (epoch && epoch != lifecycle.load()) return false;
+        if (epoch && !micWanted.load()) return false;
         micWanted.store(true, std::memory_order_relaxed);
         if (micStream) return true;
         AAudioStreamBuilder* builder = nullptr;
@@ -237,8 +241,10 @@ struct AudioHost {
         }
     }
 
-    void stopStreamInternal(bool clearWantMic) {
+    void stopStreamInternal(bool clearWantMic, uint64_t epoch = 0) {
         std::lock_guard<std::mutex> lock(streamMutex);
+        if (epoch && epoch != lifecycle.load()) return;
+        if (clearWantMic) ++lifecycle;
         running.store(false, std::memory_order_relaxed);
         if (clearWantMic) micWanted.store(false, std::memory_order_relaxed);
         if (micStream) {
@@ -251,6 +257,7 @@ struct AudioHost {
             AAudioStream_close(stream);
             stream = nullptr;
         }
+        engine.streamStopped();
         adpf.close();
     }
 
@@ -267,6 +274,55 @@ AudioHost& getHost() {
 } // namespace
 
 extern "C" {
+
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_midiReceive(JNIEnv* env, jobject, jbyteArray data, jint start, jint count, jlong when) {
+    if (start<0 || count<0 || start>env->GetArrayLength(data)-count) return;
+    auto& m = getHost().engine.midi;
+    jbyte chunk[128];
+    while (count>0) {
+        int n = std::min(128,int(count));
+        env->GetByteArrayRegion(data,start,n,chunk);
+        for (int i=0;i<n;++i) m.byte(uint8_t(chunk[i]), when);
+        start+=n; count-=n;
+    }
+}
+JNIEXPORT jint JNICALL Java_org_patchcart_android_NativeDsp_midiNext(JNIEnv*, jobject) {
+    return getHost().engine.midi.next();
+}
+JNIEXPORT jlong JNICALL Java_org_patchcart_android_NativeDsp_midiTime(JNIEnv*, jobject) {
+    return getHost().engine.midi.timestamp;
+}
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_midiOpen(JNIEnv*, jobject, jboolean output) {
+    getHost().engine.midi.connect(output);
+}
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_midiClose(JNIEnv*, jobject, jboolean panic) {
+    getHost().engine.midi.disconnect(panic);
+}
+JNIEXPORT jint JNICALL Java_org_patchcart_android_NativeDsp_liveEvent(JNIEnv*, jobject, jboolean scene) {
+    auto& m = getHost().engine.midi;
+    return scene ? m.sceneRequest.exchange(0) : m.nextCC();
+}
+JNIEXPORT jboolean JNICALL Java_org_patchcart_android_NativeDsp_loadSample(JNIEnv* env, jobject, jstring name, jboolean impulse) {
+    const char* str = env->GetStringUTFChars(name, nullptr);
+    if (!str) return JNI_FALSE;
+    bool ok = getHost().engine.loadSample(str, impulse);
+    env->ReleaseStringUTFChars(name,str);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_takeCommand(JNIEnv* env, jobject, jstring name, jint op, jint first, jint last) {
+    const char* str = env->GetStringUTFChars(name, nullptr);
+    if (!str) return;
+    getHost().engine.takeCommand(str,op,first,last);
+    env->ReleaseStringUTFChars(name,str);
+}
+JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_takeInfo(JNIEnv* env, jobject, jfloatArray out) {
+    constexpr auto count = patchcart::TakePlayer::infoSize;
+    if (env->GetArrayLength(out) < count) return;
+    float data[count];
+    getHost().engine.takeInfo(data);
+    env->SetFloatArrayRegion(out,0,count,data);
+}
 
 JNIEXPORT jboolean JNICALL Java_org_patchcart_android_NativeDsp_nativeStart(JNIEnv*, jobject) {
     return getHost().startStream() ? JNI_TRUE : JNI_FALSE;
@@ -360,35 +416,9 @@ JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeReadDiagnostic
 // [202..217] deskPeak[16], [218] deskMasterPeakL, [219] deskMasterPeakR
 // [220 + m*37]: modId, inPeak[16], outPeak[16], aux[4]
 JNIEXPORT void JNICALL Java_org_patchcart_android_NativeDsp_nativeReadTelemetry(JNIEnv* env, jobject, jfloatArray outArr) {
-    const auto tel = getHost().engine.readTelemetry();
-    const jsize len = env->GetArrayLength(outArr);
-    if (len < 220) return;
-
-    jfloat header[220];
-    header[0] = tel.masterPeakL;
-    header[1] = tel.masterPeakR;
-    header[2] = tel.cpuLoadPct;
-    header[3] = static_cast<float>(tel.moduleCount);
-    for (int i = 0; i < 64; ++i) header[4 + i]   = tel.scope[i];
-    for (int i = 0; i < 64; ++i) header[68 + i]  = tel.crtA[i];
-    for (int i = 0; i < 64; ++i) header[132 + i] = tel.crtB[i];
-    for (int i = 0; i < 6; ++i)  header[196 + i] = tel.busPeak[i];
-    for (int i = 0; i < 16; ++i) header[202 + i] = tel.deskPeak[i];
-    header[218] = tel.deskMasterPeakL;
-    header[219] = tel.deskMasterPeakR;
-    env->SetFloatArrayRegion(outArr, 0, 220, header);
-
-    int off = 220;
-    for (int m = 0; m < tel.moduleCount && off + 37 <= len; ++m) {
-        const auto& mt = tel.modules[m];
-        jfloat rec[37];
-        rec[0] = static_cast<float>(mt.moduleId);
-        for (int p = 0; p < 16; ++p) rec[1 + p] = mt.inPeak[p];
-        for (int p = 0; p < 16; ++p) rec[17 + p] = mt.outPeak[p];
-        for (int a = 0; a < 4; ++a)  rec[33 + a] = mt.aux[a];
-        env->SetFloatArrayRegion(outArr, off, 37, rec);
-        off += 37;
-    }
+    jfloat packed[patchcart::Engine::TELEMETRY_FLOATS];
+    const auto n = getHost().engine.packTelemetry(packed, env->GetArrayLength(outArr));
+    if (n) env->SetFloatArrayRegion(outArr, 0, n, packed);
 }
 
 } // extern "C"

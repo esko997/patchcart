@@ -9,9 +9,19 @@ import java.io.File
 import kotlin.math.roundToInt
 
 class NativeDsp : DspBridge {
-    private val rawTelemetry = FloatArray(220 + 128 * 37)
+    private val rawTelemetry = FloatArray(222 + 128 * 37)
     private val rawDiag = IntArray(4)
     private var recordDirPath: String = ""
+
+    external fun midiReceive(bytes: ByteArray, offset: Int, count: Int, time: Long)
+    external fun midiNext(): Int
+    external fun midiTime(): Long
+    external fun midiOpen(output: Boolean)
+    external fun midiClose(panic: Boolean)
+    override external fun liveEvent(scene: Boolean): Int
+    override external fun loadSample(path: String, impulse: Boolean): Boolean
+    override external fun takeCommand(name: String, op: Int, first: Int, last: Int)
+    override external fun takeInfo(data: FloatArray)
 
     fun startAudio(): Boolean = nativeStart()
     fun stopAudio() = nativeStop()
@@ -37,9 +47,9 @@ class NativeDsp : DspBridge {
         out.xRunCount = rawDiag[3]
         out.recordDir = recordDirPath
         out.wavTakes = try {
-            File(recordDirPath).listFiles { f -> f.isFile && f.name.endsWith(".wav", ignoreCase = true) }
+            File(recordDirPath).listFiles { f -> f.isFile && f.name.endsWith(".wav", ignoreCase = true) && f.length() > 44L }
                 ?.sortedByDescending { it.lastModified() }
-                ?.map { "${it.name} (${(it.length() / 1024).coerceAtLeast(1)} KB)" }
+                ?.map { it.name }
                 ?: emptyList()
         } catch (_: Exception) {
             emptyList()
@@ -109,13 +119,17 @@ class NativeDsp : DspBridge {
         out.deskMasterPeakL = rawTelemetry[218]
         out.deskMasterPeakR = rawTelemetry[219]
 
+        out.beginFrame()
+        out.takeStatus = rawTelemetry[220 + 37 * mCount].toInt()
+        out.midiBar = rawTelemetry[221 + 37 * mCount].toInt()
         var off = 220
         for (m in 0 until mCount) {
             val id = rawTelemetry[off].roundToInt()
-            if (id in out.inPeaks.indices) {
-                for (p in 0 until 16) out.inPeaks[id][p] = rawTelemetry[off + 1 + p]
-                for (p in 0 until 16) out.outPeaks[id][p] = rawTelemetry[off + 17 + p]
-                for (a in 0 until 4) out.aux[id][a] = rawTelemetry[off + 33 + a]
+            if (id > 0) {
+                out.register(id, m)
+                for (p in 0 until 16) out.inPeaks[m][p] = rawTelemetry[off + 1 + p]
+                for (p in 0 until 16) out.outPeaks[m][p] = rawTelemetry[off + 17 + p]
+                for (a in 0 until 4) out.aux[m][a] = rawTelemetry[off + 33 + a]
             }
             off += 37
         }

@@ -23,13 +23,12 @@ import java.io.FileNotFoundException
 class PatchCartFileProvider : ContentProvider() {
 
     companion object {
-        const val AUTHORITY = "org.patchcart.fileprovider"
 
-        fun uriForWav(fileName: String): Uri =
-            Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("wav").appendPath(fileName).build()
+        fun uriForWav(context: Context, fileName: String): Uri =
+            Uri.Builder().scheme("content").authority(context.packageName + ".fileprovider").appendPath("wav").appendPath(fileName).build()
 
-        fun uriForSharedPatch(fileName: String): Uri =
-            Uri.Builder().scheme("content").authority(AUTHORITY).appendPath("share").appendPath(fileName).build()
+        fun uriForSharedPatch(context: Context, fileName: String): Uri =
+            Uri.Builder().scheme("content").authority(context.packageName + ".fileprovider").appendPath("share").appendPath(fileName).build()
 
         fun recDir(context: Context): File =
             File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir, "PatchCart").apply { mkdirs() }

@@ -18,7 +18,7 @@ enum class ModuleCategory(val label: String) {
     CV("CV"),
 }
 
-/** All 100 PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
+/** All PatchCart modules matching C++ `patchcart::ModuleType` ordinals 1:1. */
 @Serializable
 enum class ModuleKind(
     val nativeId: Int,
@@ -150,7 +150,16 @@ enum class ModuleKind(
     SEQ_PROB4(109,  "PROB·4", "4-Lane Prob + Scene Seq", ModuleCategory.SEQ,    180, 2, 4, 8, 48),
     VCF_OTA2(110,   "OTA·2",  "Dual 12/24dB OTA Filter", ModuleCategory.FILTER, 146, 5, 6, 2, 9),
     MOD_CP3(111,    "CP3·3",  "Overdriving 3-Ch Mixer",  ModuleCategory.MOD,    126, 7, 4, 2, 7),
-    OSC_RING2(112,  "RING·2", "Dual Ring-Mod VCO",       ModuleCategory.OSC,    152, 0, 6, 4, 10);
+    OSC_RING2(112,  "RING·2", "Dual Ring-Mod VCO",       ModuleCategory.OSC,    152, 0, 6, 4, 10),
+    MIDI_IN(113, "MIDI·1", "MIDI Keyboard to CV", ModuleCategory.PLAY, 184, 1, 0, 7, 4),
+    MIDI_SYNC(114, "SYNC·1", "MIDI Clock and Transport", ModuleCategory.SEQ, 184, 2, 2, 4, 4),
+    MIDI_SEND(115, "SEND·4", "CV to MIDI Notes and CC", ModuleCategory.PLAY, 184, 3, 7, 0, 6),
+    FX_SAMPLE(116, "SMP·1", "Sample Player and Slicer", ModuleCategory.PLAY, 184, 4, 4, 3, 6),
+    MOD_MOVE(117, "MOVE·4", "Four Lane Motion Recorder", ModuleCategory.MOD, 184, 5, 6, 4, 8),
+    FX_GRAIN(118, "GRAIN·1", "Sample Grain Cloud", ModuleCategory.FX, 184, 6, 3, 2, 6),
+    CV_SCENE(119, "SCENE·8", "Performance Scene Launcher", ModuleCategory.CV, 184, 0, 4, 2, 2),
+    FX_IR(120, "IR·1", "Short Impulse Convolver", ModuleCategory.FX, 184, 1, 2, 1, 3),
+    CV_CALC(121, "CALC·1", "Programmable CV Formula", ModuleCategory.CV, 184, 2, 4, 2, 5);
 
     fun accentColor(): Int = when (this) {
         OUT_MASTER, SW_MULT, JOY_AXIS, PLAY_DSK4, CV_MRPH4 -> Cart.GOLD
@@ -326,8 +335,8 @@ data class DeskState(
     var masterComp: Float = 0.18f,
     var auxRetA: Float = 0.75f,
     var auxRetB: Float = 0.75f,
-    var recArm: Boolean = false,
-    var recSaveCounter: Int = 0,
+    @kotlinx.serialization.Transient var recArm: Boolean = false,
+    @kotlinx.serialization.Transient var recSaveCounter: Int = 0,
 ) {
     fun ensureSize() {
         while (channels.size < 16) channels += DeskChannel()
@@ -367,6 +376,9 @@ data class DeskState(
 }
 
 @Serializable
+data class LiveScene(val macros: List<Float>, val mutes: Int)
+
+@Serializable
 data class PatchDocument(
     var name: String = "ACID DRIFT",
     val cases: MutableList<RackCase> = mutableListOf(),
@@ -376,13 +388,38 @@ data class PatchDocument(
     var nextCableId: Int = 1,
     val macros: MutableList<MacroKnob> = defaultMacros(),
     val desk: DeskState = DeskState(),
+    val scenes: MutableMap<Int, LiveScene> = mutableMapOf(),
+    var fadeMs: Int = 250,
+    var sceneMask: Int = 127,
+    var barBpm: Int = 0,
+    var midiQuantize: Boolean = false,
 ) {
     /** Non-serialized scratch module used solely to render authentic 1:1 faceplates in +MOD / MODULE_GUIDE. */
     @kotlinx.serialization.Transient
     var previewModule: ModuleInstance? = null
 
-    fun moduleById(id: Int): ModuleInstance? =
-        if (previewModule?.id == id) previewModule else modules.firstOrNull { it.id == id }
+    // Cache positions, checking the ID after any list insertion or replacement.
+    @kotlinx.serialization.Transient
+    private val positions = IntArray(256)
+    fun moduleById(id: Int): ModuleInstance? {
+        if (previewModule?.id == id) return previewModule
+        val bucket = id and 255
+        val m = modules.getOrNull(positions[bucket])
+        if (m?.id == id) return m
+        val index = modules.indexOfFirst { it.id == id }
+        if (index < 0) return null
+        positions[bucket] = index
+        return modules[index]
+    }
+
+    fun forStorage() = copy(modules = modules.mapTo(mutableListOf()) {
+        when (it.kind) {
+            ModuleKind.REC_WAV -> it.copy(params = mutableListOf(0f, 0f))
+            ModuleKind.MOD_MOVE -> it.copy(params = it.params.toMutableList().apply { this[0] = 0f })
+            ModuleKind.CV_SCENE -> it.copy(params = it.params.toMutableList().apply { this[1] = 0f })
+            else -> it
+        }
+    })
 
     fun param(modId: Int, idx: Int): Float {
         val m = moduleById(modId) ?: return 0f
@@ -762,6 +799,15 @@ data class PatchDocument(
         )
         ModuleKind.VCF_OTA2    -> mutableListOf(0.58f, 0.38f, 0.05f, 0.0f, 0.0f, 0.60f, 0.50f, 0.30f, 0.25f)
         ModuleKind.MOD_CP3     -> mutableListOf(0.78f, 0.78f, 0.65f, 0.55f, 0.15f, 0.55f, 0.0f)
+        ModuleKind.MIDI_IN -> mutableListOf(0f, 0.007874f, 0.582677f, 0.083333f)
+        ModuleKind.MIDI_SYNC -> mutableListOf(0.5f, 0.4f, 0f, 0f)
+        ModuleKind.MIDI_SEND -> mutableListOf(0f, 0.007874f, 0.582677f, 0.086614f, 0.559055f, 0.5f)
+        ModuleKind.FX_SAMPLE -> mutableListOf(0f, 1f, 0.5f, 0f, 0f, 0f)
+        ModuleKind.MOD_MOVE -> mutableListOf(0f, 0.25f, 0.5f, 0f, 0.5f, 0.5f, 0.5f, 0.5f)
+        ModuleKind.FX_GRAIN -> mutableListOf(0.5f, 0.4f, 0.5f, 0.2f, 0.5f, 0.6f)
+        ModuleKind.CV_SCENE -> mutableListOf(0f, 0f)
+        ModuleKind.FX_IR -> mutableListOf(0.5f, 1f, 0.5f)
+        ModuleKind.CV_CALC -> mutableListOf(0f, 0f, 0f, 0.5f, 0.5f)
         ModuleKind.OSC_RING2   -> mutableListOf(0.50f, 1.0f, 0.45f, 0.50f, 3.0f, 1.0f, 1.0f, 0.18f, 0.50f, 0.0f)
     }
 
@@ -782,7 +828,7 @@ data class PatchDocument(
         )
 
         /**
-         * Curated "All Killer, No Filler" live playable patches (5 distinct sonic showcases).
+         * Curated patches for local synthesis, sample performance and external MIDI control.
          * Every preset has all 6 MACR performance macros pre-bound and balanced gain staging.
          */
         val FEATURED_PRESETS: List<CuratedPatchEntry> = listOf(
@@ -811,6 +857,9 @@ data class PatchDocument(
                 "SELF-PLAYING GENERATIVE PATCH · ZERO MANUAL NOTES",
                 ::krellGardenPatch,
             ),
+            CuratedPatchEntry("RACK PILOT", "LOCAL ACID VOICE + MIDI OUT · 8 LIVE SCENES", ::rackPilotPatch),
+            CuratedPatchEntry("SIX SENDS", "MIDI CONTROL ONLY · CH 1 · CC 20-25", ::sixSendsPatch),
+            CuratedPatchEntry("TAKE BLOOM", "LOAD WAV OR TAKE · LOOP + GRAINS ON DESK 1-4", ::takeBloomPatch),
         )
 
         /**
@@ -910,7 +959,127 @@ data class PatchDocument(
             return doc
         }
 
-        /** Clean blank starter skiff with just BUS·6 and OUT·M so users can patch from scratch. */
+        /** Audible without hardware. No MIDI device is selected by a patch. */
+        fun rackPilotPatch(): PatchDocument {
+            val d = PatchDocument(name = "RACK PILOT")
+            d.cases += RackCase(0, "PILOT", mutableListOf(RackRow(), RackRow()))
+            d.cases += RackCase(1, "MOTION", mutableListOf(RackRow(), RackRow()))
+            val seq = d.addModuleToRow(ModuleKind.SEQ_8, 0, 0)
+            seq.params[0] = 80f / 180f
+            val send = d.addModuleToRow(ModuleKind.MIDI_SEND, 0, 0)
+            val acid = d.addModuleToRow(ModuleKind.VOX_ACID, 0, 0)
+            val out = d.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0)
+            val clock = d.addModuleToRow(ModuleKind.MIDI_SYNC, 0, 1)
+            clock.params[1] = 0.6f // divide 24 PPQN into eighth notes
+            clock.params[2] = 1f
+            clock.params[3] = 1f
+            val move = d.addModuleToRow(ModuleKind.MOD_MOVE, 0, 1)
+            d.addModuleToRow(ModuleKind.MIDI_IN, 0, 1)
+            d.addModuleToRow(ModuleKind.CV_SCENE, 1, 0)
+            d.addModuleToRow(ModuleKind.CV_CALC, 1, 0)
+            d.addModuleToRow(ModuleKind.FX_SAMPLE, 1, 1)
+            d.addModuleToRow(ModuleKind.FX_GRAIN, 1, 1)
+            d.addModuleToRow(ModuleKind.FX_IR, 1, 1)
+            wire(d, clock.id, 0, seq.id, 0, 2)
+            wire(d, clock.id, 2, seq.id, 1, 1)
+            for (i in 0..1) {
+                wire(d, seq.id, i, acid.id, i, i)
+                wire(d, seq.id, i, send.id, i, i)
+            }
+            wire(d, acid.id, 0, out.id, 0, 3)
+            wire(d, acid.id, 1, send.id, 4, 4)
+            wire(d, move.id, 0, send.id, 3, 5)
+            val labels = listOf("CUTOFF","RESO","ENV","DECAY","DRIVE","VOLUME")
+            for (i in labels.indices) {
+                val target = if (i == 5) out else acid
+                val idx = if (i == 5) 0 else i+1
+                d.macros[i] = MacroKnob(labels[i],target.params[idx],mutableListOf(MacroBinding(target.id,idx)))
+            }
+            d.scenes[0] = LiveScene(d.macros.map { it.value }, 0)
+            for (i in 1..7) {
+                val amount = i / 7f
+                d.scenes[i] = LiveScene(listOf(.14f+.58f*amount,.28f+.45f*amount,
+                    .24f+.64f*amount, if (i%2==0) .18f else .68f, .14f+.6f*amount,.72f),0)
+            }
+            return d
+        }
+
+        /** Six freely assignable CCs. No clock, notes or local synth audio. */
+        fun sixSendsPatch(): PatchDocument {
+            val d = PatchDocument(name = "SIX SENDS", fadeMs = 1000)
+            d.cases += RackCase(0, "SENDS", mutableListOf(RackRow(), RackRow()))
+            d.cases += RackCase(1, "LIVE")
+            for (row in 0..1) {
+                val motion = d.addModuleToRow(ModuleKind.MOD_MOVE, 0, row)
+                val send = d.addModuleToRow(ModuleKind.MIDI_SEND, 0, row)
+                for (lane in 0..2) {
+                    val i = row * 3 + lane
+                    val cc = 20 + i
+                    motion.params[4 + lane] = 0f
+                    send.params[1 + lane] = cc / 127f
+                    wire(d, motion.id, lane, send.id, 3 + lane, i)
+                    d.macros[i] = MacroKnob("CC $cc", 0f, mutableListOf(MacroBinding(motion.id, 4 + lane)))
+                }
+            }
+            d.addModuleToRow(ModuleKind.CV_SCENE, 1, 0)
+            d.addModuleToRow(ModuleKind.MIDI_IN, 1, 0)
+            d.addModuleToRow(ModuleKind.MIDI_SYNC, 1, 0) // receive only
+            d.scenes[0] = LiveScene(List(6) { 0f }, 0)
+            for (i in 0..5) d.scenes[i+1] = LiveScene(List(6) { if (it == i) .75f else .1f }, 0)
+            d.scenes[7] = LiveScene(List(6) { .5f }, 0)
+            return d
+        }
+
+        /** Two stereo layers from the same take. No external MIDI or clock needed. */
+        fun takeBloomPatch(): PatchDocument {
+            val d = PatchDocument(name = "TAKE BLOOM", fadeMs = 2000)
+            d.cases += RackCase(0, "BLOOM", mutableListOf(RackRow(), RackRow()))
+            d.cases += RackCase(1, "CONTROL")
+            val sample = d.addModuleToRow(ModuleKind.FX_SAMPLE, 0, 0)
+            val grain = d.addModuleToRow(ModuleKind.FX_GRAIN, 0, 0)
+            val desk = d.addModuleToRow(ModuleKind.PLAY_DSK4, 0, 0)
+            val scan = d.addModuleToRow(ModuleKind.LFO_NOISE, 0, 1)
+            val scale = d.addModuleToRow(ModuleKind.CV_CALC, 0, 1)
+            d.addModuleToRow(ModuleKind.CV_SCENE, 0, 1)
+            d.addModuleToRow(ModuleKind.MOD_MOVE, 1, 0)
+            d.addModuleToRow(ModuleKind.FX_IR, 1, 0)
+            sample.params[3] = 1f
+            grain.params[5] = .84f
+            scan.params[0] = .16f
+            scan.params[1] = .72f
+            wire(d, scan.id, 0, scale.id, 0, 4)
+            wire(d, scale.id, 0, grain.id, 1, 5)
+            for (i in 0..3) {
+                val layer = if (i < 2) sample else grain
+                wire(d, layer.id, i % 2, desk.id, i, i)
+                d.desk.channels[i].apply {
+                    gain = if (i < 2) .55f else .47f
+                    stereoLink = i % 2 == 0
+                }
+            }
+            fun macro(i: Int, name: String, m: ModuleInstance, param: Int, v: Float, hi: Float = 1f) {
+                d.macros[i] = MacroKnob(name, v, mutableListOf(MacroBinding(m.id, param, 0f, hi)))
+                m.params[param] = v * hi
+            }
+            macro(0, "LOOP", sample, 2, .5f)
+            macro(1, "SCAN", scale, 3, .64f, .5f)
+            macro(2, "POS", grain, 0, .5f)
+            macro(3, "SIZE", grain, 1, .45f)
+            macro(4, "PITCH", grain, 4, .25f)
+            macro(5, "SPRAY", grain, 3, .24f)
+            val both = d.macros.map { it.value }
+            d.scenes[0] = LiveScene(both, 12) // loop only
+            d.scenes[1] = LiveScene(both, 0)
+            d.scenes[2] = LiveScene(both, 3)  // grains only
+            d.scenes[3] = LiveScene(listOf(.25f, .5f, .35f, .72f, .75f, .15f), 0)
+            d.scenes[4] = LiveScene(listOf(.5f, .08f, .25f, .82f, .5f, .12f), 3)
+            d.scenes[5] = LiveScene(listOf(.25f, .72f, .6f, .16f, .5f, .8f), 0)
+            d.scenes[6] = LiveScene(listOf(.75f, .6f, .5f, .32f, .25f, .3f), 0)
+            d.scenes[7] = LiveScene(listOf(.25f, .95f, .5f, .8f, .25f, .5f), 0)
+            return d
+        }
+
+        /** Clean blank starter skiff with just BUS·6 and OUT·M. */
         fun blankPatch(): PatchDocument {
             val doc = PatchDocument(name = "BLANK SKIFF")
             doc.cases += RackCase(0, "SKIFF A", mutableListOf(RackRow()))
@@ -1405,6 +1574,7 @@ data class PatchDocument(
             val bell = doc.addModuleToRow(ModuleKind.VOX_BELL,   0, 0, "BELL·2").id
             val rev  = doc.addModuleToRow(ModuleKind.REV_SPRING, 0, 0, "REV·1").id
             val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0, "OUT·M").id
+            doc.setParam(outM, 0, .27f) // Leave headroom for the sources summed at OUT.
 
             val chip = doc.addModuleToRow(ModuleKind.VOX_CHIP,   0, 1, "CHIP·4").id
             val zap  = doc.addModuleToRow(ModuleKind.DRM_ZAP,    0, 1, "ZAP·1").id
@@ -1665,6 +1835,7 @@ data class PatchDocument(
             val vcf  = doc.addModuleToRow(ModuleKind.VCF_DIO,     0, 0, "DIO·18").id
             val rain = doc.addModuleToRow(ModuleKind.FX_RAIN8,    0, 0, "RAIN·8").id
             val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER,  0, 0, "OUT·M").id
+            doc.setParam(outM, 0, .58f) // Leave headroom for the sources summed at OUT.
 
             val grid = doc.addModuleToRow(ModuleKind.SEQ_GRID8,   0, 1, "GRID·8").id
             val popk = doc.addModuleToRow(ModuleKind.DRM_POPK,    0, 1, "POP·K").id
@@ -1811,6 +1982,7 @@ data class PatchDocument(
             val voc  = doc.addModuleToRow(ModuleKind.FX_VOC8,    0, 0, "VOC·8").id
             val flng = doc.addModuleToRow(ModuleKind.FX_FLNG1,   0, 0, "FLNG·1").id
             val outM = doc.addModuleToRow(ModuleKind.OUT_MASTER, 0, 0, "OUT·M").id
+            doc.setParam(outM, 0, .48f) // Leave headroom for the sources summed at OUT.
 
             // Row 1: WAVE·1 -> DRIV·1 -> VCA·4 + MSEG·1 (Bounce!) + BUS
             val wave = doc.addModuleToRow(ModuleKind.OSC_WAVE1,  0, 1, "WAVE·1").id

@@ -14,6 +14,8 @@ import org.patchcart.core.RackSession
 import org.patchcart.core.TargetId
 import org.patchcart.core.ViewportMode
 import pcnative.pc_save_bmp
+import pcnative.pc_toggle_midi
+import pcnative.pc_panic
 import sdl3.*
 import kotlin.math.abs
 
@@ -59,6 +61,25 @@ fun main(args: Array<String>) {
     println("Audio started=$audioOk · DataDir=${storage.baseDir}")
 
     val session = RackSession(dsp, storage)
+    session.onMidi = {
+        session.midiLabel = when (pc_toggle_midi()) {
+            0 -> "OFF"
+            1 -> "ALSA IN"
+            2 -> "ALSA OUT"
+            3 -> "ALSA IN + OUT"
+            else -> "NO ALSA PORT"
+        }
+    }
+    session.onPanic = { pc_panic(); session.midiLabel = "OFF" }
+    session.onSample = { name, impulse ->
+        val path = if (name == null) session.onReadFromClipboard?.invoke()?.trim().orEmpty() else storage.takesDir + "/" + name
+        val ok = path.startsWith("/") && path.endsWith(".wav", true) && dsp.loadSample(path, impulse)
+        if (ok) {
+            if (impulse) session.irLoaded = true else session.sampleLoaded = true
+        }
+        val result = if (!ok) "COPY PCM WAV PATH FIRST" else if (impulse) "IR LOADED" else "SAMPLE LOADED"
+        session.setStatus(result, SDL_GetTicks().toLong())
+    }
     // Start in single-viewport mode unless user chose SPLIT VIEW: ON; press F3 anytime for Split-Screen!
     session.dualDisplayActive = session.splitViewMode == org.patchcart.core.SplitViewMode.ON
     session.gamepadConnected = false
@@ -87,6 +108,7 @@ fun main(args: Array<String>) {
         app.run(quitAfterMs, screenshotPath)
     } finally {
         if (quitAfterMs == null) {
+            session.disarmRecording()
             session.saveAutosaveNow()
         }
         app.close()
@@ -143,6 +165,7 @@ private class PatchCartDesktopApp(
         val event = alloc<SDL_Event>()
         val startMs = SDL_GetTicks().toLong()
         var frames = 0L
+        var lastFrame = 0L
         var smokeStepDone = 0
 
         // Open any already-connected gamepads
@@ -159,6 +182,7 @@ private class PatchCartDesktopApp(
             val now = SDL_GetTicks().toLong()
 
             while (SDL_PollEvent(event.ptr)) {
+                session.userActivity(now)
                 handleEvent(event, now)
             }
 
@@ -196,6 +220,11 @@ private class PatchCartDesktopApp(
                 }
             }
 
+            if (quitAfterMs == null && frames > 0 && now - lastFrame < 33 && !session.fullRefresh(now)) {
+                SDL_Delay(3u)
+                continue
+            }
+            lastFrame = now
             session.refreshTelemetry()
             renderFrame(now)
             frames++

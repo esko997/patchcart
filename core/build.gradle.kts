@@ -25,4 +25,9 @@ kotlin {
     }
 }
 
-tasks.named<Test>("jvmTest") { useJUnit() }
+val renderCatalog = layout.buildDirectory.file("render-catalog.json")
+tasks.named<Test>("jvmTest") {
+    useJUnit()
+    outputs.file(renderCatalog)
+    systemProperty("patchcart.catalog", renderCatalog.get().asFile.absolutePath)
+}

@@ -60,6 +60,7 @@ class RackPainter(val session: RackSession) {
         val vp = session.viewports[displayIndex.coerceIn(0, 1)]
         vp.viewW = px.w
         vp.viewH = px.h
+        if (displayIndex == 0) session.advanceLive(nowMs)
         session.tickEdgeAutoPan(displayIndex, nowMs)
         vp.hits.clear()
         vp.moduleRects.clear()
@@ -266,8 +267,10 @@ class RackPainter(val session: RackSession) {
         var activeBus = 0
         for (i in 0 until 6) if (abs(session.telemetry.busPeak[i]) > 0.05f) activeBus++
         val busTxt = "B:$activeBus"
-        px.textRight(busTxt, rx, 6, if (activeBus > 0) Cart.lane(6) else Cart.FOG)
-        rx -= px.textWidth("B:6") + 7
+        if (px.w >= 360) {
+            px.textRight(busTxt, rx, 6, if (activeBus > 0) Cart.lane(6) else Cart.FOG)
+            rx -= px.textWidth("B:6") + 7
+        }
 
         // Compact Cartridge header action chips (reachable by touch OR D-pad UP!)
         fun hdrChip(label: String, subIdx: Int, lit: Boolean, accent: Int) {
@@ -314,7 +317,8 @@ class RackPainter(val session: RackSession) {
             }
         }
         // Draw title cleanly truncated to the remaining left-side header space so it never collides with chips!
-        val maxChars = ((rx - 10) / CartFont.ADVANCE).coerceAtLeast(4)
+        val maxChars = (rx - 10) / CartFont.ADVANCE
+        if (maxChars < 4) return
         val drawTitle = if (title.length > maxChars) title.take((maxChars - 1).coerceAtLeast(1)) + "…" else title
         px.text(drawTitle, 6, 6, Cart.BONE)
     }
@@ -354,8 +358,21 @@ class RackPainter(val session: RackSession) {
         // Top Strip: Macro Switchboard title + Master MUTE kill button + compact Master Scope + Stereo VU
         val stripH = 26
         px.frame(pad, top, innerW, stripH, Cart.DUSK, Cart.SLATE)
-        px.text("MACRO SWITCHBOARD · ${session.doc.name}", pad + 6, top + 5, Cart.GOLD)
-        px.text("SM·4 / MIX MUTES + 6 MACROS", pad + 6, top + 15, Cart.FOG)
+        drawBtn(px, vp, TargetId.MOD_SCENE, 0, pad+4, top+4, 46, 18,
+            if (session.sceneDeck) "PADS" else "SCENES", session.sceneDeck, Cart.GOLD)
+        if (session.sceneDeck) {
+            drawBtn(px, vp, TargetId.MOD_SCENE, 9, pad+52, top+4, 54, 18, "${session.doc.fadeMs}MS", false, Cart.lane(2))
+            val bpm = session.doc.barBpm
+            drawBtn(px, vp, TargetId.MOD_SCENE, 10, pad+108, top+4, 54, 18,
+                when {
+                    session.doc.midiQuantize -> "MIDI"
+                    bpm == 0 -> "NOW"
+                    else -> "$bpm BPM"
+                }, bpm > 0 || session.doc.midiQuantize, Cart.lane(3))
+            drawBtn(px, vp, TargetId.MOD_SCENE, 11, pad+164, top+4, 36, 18, "RST", false, Cart.GOLD)
+        } else {
+            px.text("LIVE", pad + 56, top + 9, Cart.GOLD)
+        }
 
         // Direct kill-all-sound button inside MACR deck (also bound to L3!)
         val muteW = 46
@@ -367,7 +384,7 @@ class RackPainter(val session: RackSession) {
 
         val scopeW = (innerW / 4).coerceIn(58, 120)
         val sx = muteX - scopeW - 6
-        if (sx > pad + 128) {
+        if (sx > pad + (if (session.sceneDeck) 204 else 90)) {
             px.frame(sx, top + 3, scopeW, stripH - 6, Cart.INK, Cart.lane(6))
             val midY = top + stripH / 2
             px.rect(sx + 2, midY, scopeW - 4, 1, Cart.BAND)
@@ -380,45 +397,73 @@ class RackPainter(val session: RackSession) {
                 prevY = yy
             }
         }
-        val vux = pad + innerW - 50
-        val litL = (session.telemetry.masterPeakL * 9f).roundToInt().coerceIn(0, 8)
-        val litR = (session.telemetry.masterPeakR * 9f).roundToInt().coerceIn(0, 8)
-        for (i in 0 until 8) {
-            val col = if (i >= 6) Cart.ERROR else if (i >= 4) Cart.GOLD else Cart.lane(0)
-            px.rect(vux + i * 5, top + 6, 4, 5, if (i < litL) col else Cart.DEEP)
-            px.rect(vux + i * 5, top + 14, 4, 5, if (i < litR) col else Cart.DEEP)
+        if (session.midiLabel.contains("OUT")) {
+            drawBtn(px, vp, TargetId.MOD_SCENE, 20, muteX + muteW + 4, top + 5,
+                46, 16, "PANIC", false, Cart.ERROR)
+        } else {
+            val vux = pad + innerW - 50
+            val litL = (session.telemetry.masterPeakL * 9f).roundToInt().coerceIn(0, 8)
+            val litR = (session.telemetry.masterPeakR * 9f).roundToInt().coerceIn(0, 8)
+            for (i in 0 until 8) {
+                val col = if (i >= 6) Cart.ERROR else if (i >= 4) Cart.GOLD else Cart.lane(0)
+                px.rect(vux + i * 5, top + 6, 4, 5, if (i < litL) col else Cart.DEEP)
+                px.rect(vux + i * 5, top + 14, 4, 5, if (i < litR) col else Cart.DEEP)
+            }
         }
 
         // Section 1: 8 Tactile Switchboard Pads (2 rows x 4 cols)
         val padsTop = top + stripH + 6
         val padsH = ((areaH - stripH - 12) * 0.44f).roundToInt().coerceIn(66, 98)
-        val pads = session.collectPerfPads()
         val gap = 4
         val colW = (innerW - gap * 3) / 4
         val rowH = (padsH - gap) / 2
 
-        for (i in 0 until 8) {
-            val col = i % 4
-            val row = i / 4
-            val bx = pad + col * (colW + gap)
-            val by = padsTop + row * (rowH + gap)
-            val binding = pads.getOrNull(i)
-            val tid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_PERF_PAD, i)
-            val foc = isFocused(vp, tid)
-            if (binding != null) {
-                val on = session.doc.param(binding.modId, binding.paramIdx) >= 0.5f
-                val accent = Cart.lane(binding.accentLane)
-                px.frame(bx, by, colW, rowH, if (on) Cart.BAND else Cart.NIGHT, if (on) accent else Cart.SLATE)
-                px.rect(bx + 2, by + 2, colW - 4, 3, if (on) accent else Cart.DEEP)
-                px.text(binding.label, bx + 5, by + 8, if (on) Cart.WHITE else Cart.BONE)
-                px.text(binding.subLabel, bx + 5, by + 18, if (on) accent else Cart.FOG)
-                val badge = if (on) "ON" else "OFF"
-                px.textRight(badge, bx + colW - 5, by + rowH - 11, if (on) Cart.GOLD else Cart.SLATE)
-                if (foc) px.corners(bx - 1, by - 1, colW + 2, rowH + 2, Cart.GOLD)
-                vp.hits.add(tid, TargetId.KIND_BTN, bx, by, colW, rowH)
-            } else {
-                px.frame(bx, by, colW, rowH, Cart.NIGHT, Cart.DEEP)
-                px.textCenter("ADD SM·4", bx + colW / 2, by + rowH / 2 - 3, Cart.SLATE)
+        if (session.sceneDeck) {
+            val h = (padsH - 6) / 3
+            fun rowButton(row: Int, col: Int, count: Int, sub: Int, label: String, lit: Boolean) {
+                val w = innerW / count
+                drawBtn(px, vp, TargetId.MOD_SCENE, sub, pad + col * w, padsTop + row * (h+2),
+                    w-2, h, label, lit, if (row == 1) Cart.GOLD else Cart.lane(col % 6))
+            }
+            for (i in 0..3) {
+                val slot = session.sceneBank*4+i
+                val saved = slot in session.doc.scenes
+                val action = when {
+                    !saved -> "EMPTY"
+                    session.activeScene == slot && session.sceneQueued -> "WAIT S${slot+1}"
+                    else -> "PLAY S${slot+1}"
+                }
+                rowButton(0, i, 4, i+1, action, session.activeScene == slot)
+                rowButton(1, i, 4, i+5, if (saved) "SAVE S${slot+1}" else "STORE S${slot+1}", false)
+            }
+            val mask = session.doc.sceneMask
+            rowButton(2, 7, 8, 19, if (session.sceneBank == 0) "1-4" else "5-8",true)
+            for (i in 0..6) rowButton(2, i, 8, i+12, if (i == 6) "DESK" else "M${i+1}", mask and (1 shl i) != 0)
+        } else {
+            val pads = session.collectPerfPads()
+            for (i in 0 until 8) {
+                val col = i % 4
+                val row = i / 4
+                val bx = pad + col * (colW + gap)
+                val by = padsTop + row * (rowH + gap)
+                val binding = pads.getOrNull(i)
+                val tid = TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_PERF_PAD, i)
+                val foc = isFocused(vp, tid)
+                if (binding != null) {
+                    val on = session.doc.param(binding.modId, binding.paramIdx) >= 0.5f
+                    val accent = Cart.lane(binding.accentLane)
+                    px.frame(bx, by, colW, rowH, if (on) Cart.BAND else Cart.NIGHT, if (on) accent else Cart.SLATE)
+                    px.rect(bx + 2, by + 2, colW - 4, 3, if (on) accent else Cart.DEEP)
+                    px.text(binding.label, bx + 5, by + 8, if (on) Cart.WHITE else Cart.BONE)
+                    px.text(binding.subLabel, bx + 5, by + 18, if (on) accent else Cart.FOG)
+                    val badge = if (on) "ON" else "OFF"
+                    px.textRight(badge, bx + colW - 5, by + rowH - 11, if (on) Cart.GOLD else Cart.SLATE)
+                    if (foc) px.corners(bx - 1, by - 1, colW + 2, rowH + 2, Cart.GOLD)
+                    vp.hits.add(tid, TargetId.KIND_BTN, bx, by, colW, rowH)
+                } else {
+                    px.frame(bx, by, colW, rowH, Cart.NIGHT, Cart.DEEP)
+                    px.textCenter("ADD SM·4", bx + colW / 2, by + rowH / 2 - 3, Cart.SLATE)
+                }
             }
         }
 
@@ -427,8 +472,13 @@ class RackPainter(val session: RackSession) {
         val macH = (top + areaH - macTop).coerceAtLeast(68)
         px.frame(pad, macTop, innerW, macH, Cart.DUSK, Cart.SLATE)
         val slotW = (innerW - 8) / 6
-        val dialR = (minOf(slotW / 2 - 8, macH / 4)).coerceIn(8, 13)
-        val dialCy = macTop + 14 + dialR
+        val dialR = minOf(slotW / 2 - 8, (macH - 48) / 2).coerceIn(8, 13)
+        val dialCy = macTop + 8 + dialR
+        val btnY = macTop + macH - 16
+        val trackTop = dialCy + dialR + 36
+        val trackBottom = btnY - 26
+        vp.macroTrackTop = trackTop
+        vp.macroTrackHeight = if (trackBottom - trackTop >= 52) trackBottom - trackTop else 0
 
         for (i in 0 until 6) {
             val mk = session.doc.macros.getOrNull(i) ?: continue
@@ -444,11 +494,30 @@ class RackPainter(val session: RackSession) {
                 1 -> session.doc.moduleById(mk.bindings[0].modId)?.label ?: "1× BOUND"
                 else -> "${mk.bindings.size}× BOUND"
             }
-            px.textCenter(cntTxt, cx, dialCy + dialR + 14, if (mk.bindings.isEmpty()) Cart.FOG else accent)
-            vp.hits.add(tid, TargetId.KIND_DIAL, cx - dialR - 6, dialCy - dialR - 6, (dialR + 6) * 2 + 1, (dialR + 6) * 2 + 16, cx, dialCy)
+            px.textCenter(cntTxt.take((slotW - 4) / 6), cx, dialCy + dialR + 14, if (mk.bindings.isEmpty()) Cart.FOG else accent)
+            if (vp.macroTrackHeight > 0) {
+                val thumb = trackBottom - (mk.value * vp.macroTrackHeight).roundToInt()
+                val half = (slotW / 2 - 6).coerceIn(10, 20)
+                px.frame(cx-half, trackTop-7, half*2+1, vp.macroTrackHeight+15, Cart.NIGHT, Cart.SLATE)
+                for (step in 0..10) {
+                    val y = trackTop + step * vp.macroTrackHeight / 10
+                    val reach = if (step % 5 == 0) half-3 else half/2
+                    px.rect(cx-reach, y, reach*2+1, 1, Cart.BAND)
+                }
+                px.rect(cx-2, trackTop, 5, vp.macroTrackHeight, Cart.INK)
+                px.rect(cx-1, thumb, 3, trackBottom-thumb+1, accent)
+                px.frame(cx-half+2, thumb-5, half*2-3, 11, accent, if (foc) Cart.GOLD else Cart.INK)
+                px.rect(cx-half+5, thumb, half*2-9, 1, Cart.INK)
+                px.textCenter("${(mk.value*100).roundToInt()}%", cx, trackBottom+12, Cart.BONE)
+                vp.hits.add(tid, TargetId.KIND_DIAL, cx-slotW/2+1, macTop+1, slotW-2, btnY-macTop-3, cx, dialCy)
+            } else {
+                vp.hits.add(tid, TargetId.KIND_DIAL, cx - dialR - 6, dialCy - dialR - 6,
+                    (dialR + 6) * 2 + 1, (dialR + 6) * 2 + 16, cx, dialCy)
+            }
 
-            val btnY = macTop + macH - 16
-            if (mk.bindings.isNotEmpty() && slotW >= 62) {
+            if (session.sceneDeck) {
+                drawBtn(px,vp,TargetId.MOD_MACRO_BIND,30+i,cx-slotW/2+2,btnY,slotW-4,12,session.midiBinding(i),session.learnCC==i,Cart.GOLD)
+            } else if (mk.bindings.isNotEmpty() && slotW >= 62) {
                 val inv = mk.bindings.first().min > mk.bindings.first().max
                 val bw = (slotW - 12) / 3
                 drawBtn(px, vp, TargetId.MOD_MACRO_BIND, i, cx - bw - bw / 2 - 2, btnY, bw, 12, "BND", session.macroLearnIdx == i, Cart.GOLD)
@@ -1021,7 +1090,7 @@ class RackPainter(val session: RackSession) {
             MenuKind.MODULE_EDIT -> "EDIT MODULE: ${session.doc.moduleById(session.menuTargetModId)?.label ?: ""}"
             MenuKind.MODULE_GUIDE -> "GUIDE: ${session.guideKind.title} · ${session.guideKind.fullName}"
             MenuKind.HELP -> if (session.gamepadConnected) "CONTROLS & KEYBINDS (L2+R2)" else "TOUCH GESTURES (3-FINGER HOLD)"
-            MenuKind.INFO -> "CONFIG & AUDIO ENGINE"
+            MenuKind.INFO -> if (session.library) "TAKE LIBRARY" else "CONFIG & AUDIO ENGINE"
             MenuKind.VALUE_PICKER -> session.pickerTitle
             MenuKind.MODULE_JUMP -> "JUMP TO MODULE (L2+↓)"
             MenuKind.NONE -> ""
@@ -1035,6 +1104,43 @@ class RackPainter(val session: RackSession) {
         vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_CLOSE, 0), TargetId.KIND_BTN, cx - 2, my, 18, 18)
 
         var y = my + 19
+        if (session.library && session.menuKind == MenuKind.INFO) {
+            val n = session.diagnostics.wavTakes.size
+            val pos = if (n > 0) session.takeIndex+1 else 0
+            val titleText = if (n == 0) "RECORD VIA DESK OR REC·1" else session.takeTitle
+            px.text("$pos/$n  ${if (session.starred) "*" else ""}${titleText.take((mw-80)/6)}", mx+8, y, Cart.BONE)
+            y += 11
+            val info = session.takeInfo
+            val waveH = (mh - 134).coerceIn(18, 78)
+            val waveW = mw - 16
+            px.rect(mx+8, y, waveW, waveH, Cart.INK)
+            for (i in 0 until 80) {
+                val x = mx+8+i*waveW/80
+                val h = (info[2+i]*waveH).toInt().coerceIn(1,waveH)
+                val color = if (100*i/80 in session.trimIn until session.trimOut) Cart.lane(0) else Cart.SLATE
+                px.rect(x,y+(waveH-h)/2,(waveW/80-1).coerceAtLeast(1),h,color)
+            }
+            if (info[0] == 2f) {
+                val playX = mx + 8 + (info[82].coerceIn(0f, 1f) * (waveW-1)).roundToInt()
+                px.rect(playX, y, 1, waveH, Cart.WHITE)
+            }
+            y += waveH + 3
+            val secs = (info[1]*10).roundToInt()/10f
+            val state = when (info[0].toInt()) { 2 -> "PLAY"; 4 -> "TRIM"; -1 -> "ERROR"; else -> "" }
+            px.text("${secs}S  IN ${session.trimIn}%  OUT ${session.trimOut}%  $state",mx+8,y,Cart.GOLD)
+            drawBtn(px,vp,TargetId.MOD_MENU_ITEM,16,mx+mw-91,y-3,52,12,"SAMPLE",session.menuCursor==16,Cart.GOLD)
+            drawBtn(px,vp,TargetId.MOD_MENU_ITEM,17,mx+mw-36,y-3,28,12,"IR",session.menuCursor==17,Cart.GOLD)
+            y += 11
+            val h = (my+mh-y-3)/4
+            val w = (mw-12)/4
+            for ((i,label) in session.takeActions.withIndex()) {
+                val x = mx+6+i%4*w
+                val by = y+i/4*h
+                px.button(x,by,w-2,h-2,label,false,Cart.lane(i/4),i==session.menuCursor,false)
+                vp.hits.add(TargetId.pack(TargetId.KIND_BTN,TargetId.MOD_MENU_ITEM,i),TargetId.KIND_BTN,x,by,w-2,h-2)
+            }
+            return
+        }
         if (session.menuKind == MenuKind.ADD_MODULE) {
             val isReplace = session.replaceTargetModId > 0
             val splitPane = mw >= 380
@@ -1246,8 +1352,8 @@ class RackPainter(val session: RackSession) {
             y += 14
             val cards = arrayOf(
                 Triple("▶ PLAY A LIVE PATCH", "LOAD STUDIO DESK JAM · INSTANT MUSIC", Cart.lane(0)),
-                Triple("⚡ 60s FIRST PATCH (5 STEPS)", "PATCH YOUR FIRST SYNTH & LOCK THE RACK", Cart.GOLD),
-                Triple("☐ START UNPATCHED", "CLEAN STUDIO STARTER SKIFF · ZERO CABLES", Cart.BONE),
+                Triple("60s FIRST PATCH (5 STEPS)", "PATCH YOUR FIRST SYNTH & LOCK THE RACK", Cart.GOLD),
+                Triple("START UNPATCHED", "CLEAN STUDIO STARTER SKIFF · ZERO CABLES", Cart.BONE),
             )
             val cardH = 34
             val cardGap = 6
@@ -1265,8 +1371,11 @@ class RackPainter(val session: RackSession) {
             }
             px.textCenter("TIP: REPLAY THE 60s GUIDE ANYTIME IN CONF", mx + mw / 2, my + mh - 14, Cart.FOG)
         } else if (session.menuKind == MenuKind.PATCHES) {
-            // 3 crisp tabs: PRESETS (5 curated live patches), SYSTEMS (5 curated unpatched rigs), MY SAVES (user patches/slots/share)
-            val tabNames = arrayOf("PRESETS (5)", "SYSTEMS (5)", "MY SAVES")
+            val tabNames = arrayOf(
+                "PRESETS (${PatchDocument.FEATURED_PRESETS.size})",
+                "SYSTEMS (${PatchDocument.PREBUILT_SYSTEMS.size})",
+                "MY SAVES",
+            )
             val tabW = (mw - 18) / 3
             var tx = mx + 6
             for (ti in tabNames.indices) {
@@ -1289,10 +1398,10 @@ class RackPainter(val session: RackSession) {
                 transferBtns += Triple("PASTE", TargetId.MOD_MENU_PATCH_PASTE, Cart.GOLD)
             }
             if (session.onSharePatch != null) {
-                transferBtns += Triple(if (narrowModal) "SHR" else "↗ SHARE", TargetId.MOD_MENU_PATCH_SHARE, Cart.lane(1))
+                transferBtns += Triple(if (narrowModal) "SHR" else "SHARE", TargetId.MOD_MENU_PATCH_SHARE, Cart.lane(1))
             }
             if (session.onImportPatchRequested != null) {
-                transferBtns += Triple(if (narrowModal) "FILE" else "↙ FILE", TargetId.MOD_MENU_PATCH_IMPORT, Cart.lane(4))
+                transferBtns += Triple("FILE", TargetId.MOD_MENU_PATCH_IMPORT, Cart.lane(4))
             }
             if (transferBtns.isNotEmpty()) {
                 val n = transferBtns.size
@@ -1573,10 +1682,15 @@ class RackPainter(val session: RackSession) {
                 "PITCH & CENTER NOTCHES: ${if (session.detentsEnabled) "ON" else "OFF"}" to Cart.lane(0),
                 "LEGACY MODULES IN +MOD: ${if (session.showLegacyModules) "SHOW (ALL)" else "HIDDEN (4)"}" to (if (session.showLegacyModules) Cart.lane(3) else Cart.FOG),
                 (if (session.masterMuted) "MASTER MUTE: ON (L3 TO UNMUTE)" else "MASTER MUTE: LIVE (L3 TO SILENCE)") to Cart.ERROR,
-                "⚡ 60s FIRST PATCH GUIDE (5 STEPS)" to Cart.GOLD,
+                "60s FIRST PATCH GUIDE (5 STEPS)" to Cart.GOLD,
                 "UNDO LAST EDIT (L2+X)" to Cart.BONE,
                 "REDO EDIT (L2+Y)" to Cart.lane(1),
                 "ORGANIZE RACK (SHORTEST CABLES)" to Cart.lane(4),
+                "TAKE LIBRARY" to Cart.GOLD,
+                "MIDI · ${session.midiLabel}" to Cart.lane(2),
+                "MIDI PANIC · RELEASE NOTES" to Cart.ERROR,
+                "LOAD PCM WAV · SMP / GRAIN" to Cart.lane(3),
+                "REFRESH · ${if (session.adaptiveRedraw) "AUTO · 30 FPS IDLE" else "FULL"}" to Cart.lane(0),
             )
             val rowStep = 13
             val visible = ((my + mh - 24 - y) / rowStep).coerceAtLeast(5)
@@ -1595,35 +1709,13 @@ class RackPainter(val session: RackSession) {
             }
             drawMenuScrollbar(px, mx + mw - 8, listTopY, visible * rowStep - 1, btns.size, visible, start)
             y += 3
-            px.text("WAV TAKES (${d.wavTakes.size}):", mx + 10, y, Cart.ERROR); y += 10
-            if (d.wavTakes.isEmpty()) {
-                px.text("  (None yet — arm REC·1 or DESK REC)", mx + 10, y, Cart.FOG)
-            } else {
-                for ((ti, take) in d.wavTakes.take(3).withIndex()) {
-                    if (y + 12 > my + mh - 4) break
-                    val hasBtns = session.onShareWavTake != null || session.onExportWavTake != null
-                    val maxC = ((mw - (if (hasBtns) 106 else 22)) / CartFont.ADVANCE).coerceAtLeast(10)
-                    val disp = if (take.length > maxC) take.take(maxC - 1) + "…" else take
-                    px.text("• $disp", mx + 10, y + 2, Cart.BONE)
-                    var bx = mx + mw - 8
-                    if (session.onShareWavTake != null) {
-                        val sw = 40
-                        bx -= sw
-                        px.rect(bx, y, sw, 11, Cart.DEEP)
-                        px.textCenter("↗SHARE", bx + sw / 2, y + 2, Cart.lane(6))
-                        vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_WAV_SHARE, ti), TargetId.KIND_BTN, bx, y, sw, 12)
-                        bx -= 3
-                    }
-                    if (session.onExportWavTake != null) {
-                        val ew = 42
-                        bx -= ew
-                        px.rect(bx, y, ew, 11, Cart.DEEP)
-                        px.textCenter("↓MUSIC", bx + ew / 2, y + 2, Cart.GOLD)
-                        vp.hits.add(TargetId.pack(TargetId.KIND_BTN, TargetId.MOD_MENU_WAV_EXPORT, ti), TargetId.KIND_BTN, bx, y, ew, 12)
-                    }
-                    y += 12
-                }
+            val quick = d.wavTakes.isNotEmpty() && session.onShareWavTake != null
+            if (quick) {
+                drawBtn(px,vp,TargetId.MOD_MENU_WAV_SHARE,0,mx+mw-103,my+mh-19,46,15,"SHARE",false,Cart.GOLD)
+                drawBtn(px,vp,TargetId.MOD_MENU_WAV_EXPORT,0,mx+mw-55,my+mh-19,46,15,"MUSIC",false,Cart.GOLD)
             }
+            drawBtn(px, vp, TargetId.MOD_MENU_WAV_SHARE, 4095, mx+8, my+mh-19, mw-(if (quick) 115 else 16), 15,
+                "TAKE LIBRARY · ${d.wavTakes.size} WAV", false, Cart.GOLD)
         }
     }
 

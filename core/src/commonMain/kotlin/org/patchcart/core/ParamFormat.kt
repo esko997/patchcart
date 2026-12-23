@@ -11,6 +11,7 @@ object ParamFormat {
     private val NOTE_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
     fun formatParam(kind: ModuleKind, paramIdx: Int, v: Float): String {
+        if (kind.nativeId >= 113) return liveValue(kind,paramIdx,v)
         val pct = "${(v * 100f).roundToInt()}%"
         return when (kind) {
             ModuleKind.VCO_COMPLEX -> when (paramIdx) {
@@ -1006,6 +1007,7 @@ object ParamFormat {
         if (!isOut && portIdx >= CvExpanderRegistry.CV_PORT_BASE) {
             return "${CvExpanderRegistry.slotLabel(kind, portIdx - CvExpanderRegistry.CV_PORT_BASE)} CV"
         }
+        livePanels[kind]?.let { return (if (isOut) it.outputs else it.inputs).getOrNull(portIdx) ?: "PORT" }
         return when (kind) {
         ModuleKind.VCO_COMPLEX -> if (isOut) arrayOf("OUT", "SUB", "SIN").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("V/OCT", "FM", "FOLD", "PWM").getOrElse(portIdx) { "I$portIdx" }
@@ -1228,6 +1230,7 @@ object ParamFormat {
                                   else arrayOf("IN 1", "IN 2", "IN 3", "DRV CV").getOrElse(portIdx) { "I$portIdx" }
         ModuleKind.OSC_RING2   -> if (isOut) arrayOf("MIX", "RING", "VCO 1", "VCO 2").getOrElse(portIdx) { "O$portIdx" }
                                   else arrayOf("V/O 1", "V/O 2", "FM", "PW CV", "RNG CV", "SYNC").getOrElse(portIdx) { "I$portIdx" }
+        else -> "PORT"
         }
     }
 
@@ -2088,7 +2091,7 @@ object ParamFormat {
             8 -> "Mix Balance" to "crossfades VCO 1 ↔ VCO 2 / Ring into saturated MIX out"
             else -> "Hard Sync" to "locks VCO 2 phase to VCO 1 wrap for searing lead sweeps"
         }
-        else -> kind.title to kind.fullName
+        else -> (livePanels[kind]?.controls?.getOrNull(paramIdx) ?: kind.title) to kind.fullName
     }
 
     /** Formats a parameter readout into (short, medium, full) strings so the footer picks the richest fit! */

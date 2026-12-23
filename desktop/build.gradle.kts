@@ -27,6 +27,7 @@ val buildDesktopNative by tasks.registering(Exec::class) {
         cxxFiles,
         dspDir.dir("include").asFileTree,
         layout.projectDirectory.file("native/desktop_bridge.h"),
+        layout.projectDirectory.file("native/midi_port.hpp"),
     )
     outputs.dir(nativeOut)
     doFirst { nativeOut.get().asFile.mkdirs() }
@@ -77,6 +78,7 @@ kotlin {
                 "-lstdc++",
                 "-lm",
                 "-lpthread",
+                "-ldl",
                 "--allow-shlib-undefined",
                 "-rpath=\$ORIGIN/lib",
             )

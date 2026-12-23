@@ -77,7 +77,9 @@ class RackView(
             if (!running) return
             if (displayIndex == 0) session.refreshTelemetry()
             invalidate()
-            postOnAnimation(this)
+            if (!session.fullRefresh(SystemClock.uptimeMillis()))
+                postDelayed(this, 33)
+            else postOnAnimation(this)
         }
     }
 
@@ -139,6 +141,7 @@ class RackView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val now = SystemClock.uptimeMillis()
+        session.userActivity(now)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> onTouchActiveChanged?.invoke(true)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onTouchActiveChanged?.invoke(false)

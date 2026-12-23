@@ -28,6 +28,7 @@ android {
 
     defaultConfig {
         applicationId = "org.patchcart"
+        manifestPlaceholders["displayName"] = "PatchCart"
         minSdk = 28
         targetSdk = 36
         versionCode = 35
@@ -84,6 +85,18 @@ android {
                 signingConfigs.getByName("release")
             } else {
                 signingConfigs.getByName("debug")
+            }
+        }
+
+        // Keep the preview and its autosave, patches, and takes separate from the installed app.
+        if (project.hasProperty("livePreview")) {
+            for (variant in listOf("debug", "beta")) {
+                getByName(variant) {
+                    applicationIdSuffix = ".live"
+                    manifestPlaceholders["displayName"] = "PatchCart Live"
+                    versionNameSuffix = "-live"
+                    signingConfig = signingConfigs.getByName("debug")
+                }
             }
         }
     }

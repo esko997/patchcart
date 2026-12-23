@@ -16,19 +16,36 @@ class TelemetryFrame {
     var deskMasterPeakL: Float = 0f
     var deskMasterPeakR: Float = 0f
 
-    // Indexed by moduleId up to 127 for O(1) zero-allocation lookups during painting
+    var midiBar = 0
+    var takeStatus = 0
+    private val ids = IntArray(256)
+    private val slots = IntArray(256)
+    init { for (i in 1..127) register(i, i) } // Allow synthetic frames before the first bridge update.
+    fun beginFrame() { ids.fill(0) }
+    fun register(id: Int, slot: Int) {
+        var i = id and 255
+        while (ids[i] != 0 && ids[i] != id) i = (i + 1) and 255
+        ids[i] = id
+        slots[i] = slot
+    }
+    private fun read(data: Array<FloatArray>, id: Int, port: Int): Float {
+        if (id <= 0 || port !in data[0].indices) return 0f
+        var i = id and 255
+        while (ids[i] != 0 && ids[i] != id) i = (i + 1) and 255
+        return if (ids[i] == id) data[slots[i]][port] else 0f
+    }
     val inPeaks = Array(128) { FloatArray(16) }
     val outPeaks = Array(128) { FloatArray(16) }
     val aux = Array(128) { FloatArray(4) }
 
     fun inPeak(modId: Int, port: Int): Float =
-        if (modId in inPeaks.indices && port in 0 until 16) inPeaks[modId][port] else 0f
+        read(inPeaks, modId, port)
 
     fun outPeak(modId: Int, port: Int): Float =
-        if (modId in outPeaks.indices && port in 0 until 16) outPeaks[modId][port] else 0f
+        read(outPeaks, modId, port)
 
     fun auxVal(modId: Int, idx: Int): Float =
-        if (modId in aux.indices && idx in 0 until 4) aux[modId][idx] else 0f
+        read(aux, modId, idx)
 }
 
 class AudioDiagnostics {
@@ -46,6 +63,10 @@ class AudioDiagnostics {
  * Platform-independent bridge to the native C++20 DSP engine.
  */
 interface DspBridge {
+    fun liveEvent(scene: Boolean): Int = 0
+    fun loadSample(path: String, impulse: Boolean): Boolean = false
+    fun takeCommand(name: String, op: Int, first: Int, last: Int) {}
+    fun takeInfo(data: FloatArray) {}
     fun syncFullPatch(doc: PatchDocument)
     fun setParam(modId: Int, paramIndex: Int, value: Float)
     fun setCvAtten(modId: Int, paramIndex: Int, value: Float) {}

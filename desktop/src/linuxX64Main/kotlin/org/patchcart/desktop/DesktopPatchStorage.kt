@@ -91,12 +91,7 @@ class DesktopPatchStorage : PatchStorage {
     override fun loadStringPref(key: String, default: String): String =
         readText("$prefsDir/$key.txt")?.trim()?.ifEmpty { default } ?: default
 
-    override fun saveAutosave(json: String): Boolean {
-        val tmp = "$patchesDir/autosave.json.tmp"
-        val dst = "$patchesDir/autosave.json"
-        if (!writeText(tmp, json)) return false
-        return rename(tmp, dst) == 0 || writeText(dst, json)
-    }
+    override fun saveAutosave(json: String): Boolean = writeText("$patchesDir/autosave.json", json)
 
     override fun loadAutosave(): String? = readText("$patchesDir/autosave.json")
 
@@ -105,16 +100,15 @@ class DesktopPatchStorage : PatchStorage {
     }
 
     private fun writeText(path: String, text: String): Boolean {
-        val f = fopen(path, "wb") ?: return false
-        try {
-            val bytes = text.encodeToByteArray()
-            if (bytes.isEmpty()) return true
-            return bytes.usePinned { pinned ->
-                fwrite(pinned.addressOf(0), 1uL, bytes.size.toULong(), f) == bytes.size.toULong()
-            }
-        } finally {
-            fclose(f)
+        val tmp = "$path.${getpid()}.tmp"
+        val bytes = text.encodeToByteArray()
+        val f = fopen(tmp, "wb") ?: return false
+        val written = bytes.isEmpty() || bytes.usePinned { pinned ->
+            fwrite(pinned.addressOf(0), 1uL, bytes.size.toULong(), f) == bytes.size.toULong()
         }
+        if (fclose(f) == 0 && written && rename(tmp, path) == 0) return true
+        unlink(tmp)
+        return false
     }
 
     private fun readText(path: String): String? {
