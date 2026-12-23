@@ -4,6 +4,7 @@
 #include "module.hpp"
 #include "modules.hpp"
 #include "wav_recorder.hpp"
+#include "takes.hpp"
 
 #include <atomic>
 #include <memory>
@@ -15,6 +16,8 @@ namespace patchcart {
 
 // Compiled, immutable execution plan swapped atomically into the real-time audio thread.
 struct CompiledPlan {
+    uint32_t generation = 0, midiGeneration = 0;
+    std::shared_ptr<const SampleBank> bank, impulse;
     struct Node {
         Module* mod = nullptr;
         int32_t moduleId = -1;
@@ -24,6 +27,7 @@ struct CompiledPlan {
         int inBufIdx[MAX_PORTS]{};
         int outBufIdx[MAX_PORTS]{};
         bool inConnected[MAX_PORTS]{};
+        bool silenceInTail = false;
     };
 
     struct CopyOp {
@@ -57,10 +61,14 @@ struct CompiledPlan {
 
     // Backing buffers owned by this plan (no RT allocations!)
     // Total buffers = total output ports + total input ports + BUS_CHANNELS
+    bool hasDesk = false;
     int totalBuffers = 0;
     int busBufBase = 0;                  // indices [busBufBase .. busBufBase + BUS_CHANNELS - 1]
     std::vector<float> buffers;          // size = totalBuffers * BLOCK_SIZE (current block)
-    std::vector<float> prevBuffers;      // size = totalBuffers * BLOCK_SIZE (previous block for feedback)
+    // Only summed or feedback inputs need their own mutable buffers.
+    std::vector<int> sumBuffers;
+    std::vector<float> signedPeaks, heldPeaks;
+    float peakL = 0, peakR = 0, heldL = 0, heldR = 0;
 
     struct BusModuleEntry {
         int32_t moduleId = -1;
@@ -105,9 +113,23 @@ public:
 
     // Reads the latest lock-free UI telemetry snapshot (safe at 60 fps from UI thread).
     EngineTelemetry readTelemetry() const noexcept;
+    // Master, scopes and Desk (220), active module records (37 each), take status and MIDI bar (2).
+    static constexpr int TELEMETRY_FLOATS = 222 + MAX_MODULES * 37;
+    int packTelemetry(float* out, int capacity) const noexcept;
 
     // Configures output folder for REC·1 stereo 24-bit WAV takes.
-    void setRecordingDir(const std::string& dir) { recorder_.setOutputDirectory(dir); }
+    void setRecordingDir(const std::string& dir) { takeDir_ = dir; recorder_.setOutputDirectory(dir); }
+    void takeCommand(const std::string& name, int op, int first, int last) { player_.command(takeDir_, name, op, first, last, int(sampleRate())); }
+    void takeInfo(float* out) const { player_.poll(out); }
+    MidiPort midi;
+    bool loadSample(const std::string& path, bool impulse = false);
+    int recorderStatus() const { return recorder_.status(); }
+    // Only after the audio callback has stopped, including route recovery.
+    void streamStopped() {
+        recorder_.stop();
+        deskRecPrevArm_ = false;
+        midi.endGraph();
+    }
     std::string lastSavedWavPath() const { return recorder_.lastSavedPath(); }
 
     // Lock-free clickless master mute (kills all output immediately with ~3ms ramp).
@@ -124,6 +146,15 @@ public:
     void setDeskMasterParam(int paramIndex, float value) noexcept;
     void resetDeskDefaults() noexcept;
 
+    // Configure before the first commit, while the host is stopped.
+    void offline(uint32_t seed, float (*stems)[BLOCK_SIZE], int64_t dryFrames) {
+        offline_ = true;
+        seed_ = seed;
+        stems_ = stems;
+        dryFrames_ = dryFrames;
+    }
+    void markSource(int32_t id) { sources_.push_back(id); }
+
     // --- Real-time audio thread API (ZERO allocations, ZERO locks!) ---
     // Pushes normalized [-1.0, +1.0] mono mic samples into a lock-free SPSC ring (safe from input callback).
     void pushMicSamples(const float* monoSamples, int count) noexcept;
@@ -132,12 +163,19 @@ public:
     void render(float* interleavedOut, int numFrames) noexcept;
 
     // Helper for benchmarks / tests: process exactly one 32-sample internal block.
-    void processBlock(float outL[BLOCK_SIZE], float outR[BLOCK_SIZE]) noexcept;
+    void processBlock(float outL[BLOCK_SIZE], float outR[BLOCK_SIZE], int64_t blockTimeNs=0) noexcept;
 
 private:
     std::shared_ptr<CompiledPlan> buildPlanLocked();
-    void processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], float outR[BLOCK_SIZE]) noexcept;
+    void processDesk(float* outL, float* outR, float sr) noexcept;
+    bool deskWasActive_ = false;
+    void processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], float outR[BLOCK_SIZE], int64_t blockTimeNs=0) noexcept;
 
+    bool offline_ = false;
+    uint32_t seed_ = 0;
+    int64_t dryFrames_ = 0;
+    std::vector<int32_t> sources_;
+    float (*stems_)[BLOCK_SIZE] = nullptr;
     mutable std::mutex ctrlMutex_;
     std::atomic<float> sampleRate_{ 48000.0f };
 
@@ -146,7 +184,9 @@ private:
     std::unordered_map<int32_t, std::shared_ptr<Module>> modules_;
     std::vector<CableSpec> cables_;
 
-    // Double-buffered atomic plan pointer (using atomic shared_ptr-like raw swap + retired list)
+    // One audio reader pins its current plan. Only the control thread frees it.
+    CompiledPlan* acquirePlan() noexcept;
+    std::atomic<CompiledPlan*> pinned_{nullptr};
     std::atomic<CompiledPlan*> activePlan_{ nullptr };
     std::shared_ptr<CompiledPlan> currentOwnedPlan_;
     std::vector<std::shared_ptr<CompiledPlan>> retiredPlans_;
@@ -170,13 +210,20 @@ private:
     std::atomic<uint32_t> micRead_{ 0 };
     float micBlock_[BLOCK_SIZE]{};
 
-    // Lock-free double-buffered telemetry (2 slots, audio writes inactive slot & flips index)
-    EngineTelemetry telemetryBuf_[2]{};
+    // Writer never touches the active or reader-pinned slot.
+    mutable std::mutex telemetryReaders_;
+    mutable std::atomic<int> reading_{-1};
+    float cpu_ = 0;
+    EngineTelemetry telemetryBuf_[3]{};
     std::atomic<int> telemetryReadIdx_{ 0 };
     uint64_t blockCounter_ = 0;
+    mutable std::atomic<uint64_t> displayedFrame_{0};
 
     // Shared lock-free 24-bit stereo WAV tape recorder (used by REC·1 and DESK Master)
     WavRecorder recorder_;
+    std::string takeDir_;
+    std::shared_ptr<const SampleBank> bank_, impulse_;
+    TakePlayer player_;
 
     // Dedicated 16-channel Mixing Desk DSP state (zero-allocation, purely additive to OUT·M!)
     struct DeskStripDsp {
@@ -204,7 +251,9 @@ private:
     // Clickless master mute & preset-swap fade-in state
     std::atomic<bool> masterMuted_{ false };
     float muteGain_ = 1.0f;
-    std::atomic<uint32_t> patchGeneration_{ 0 };
+    uint32_t patchGeneration_ = 0, midiGeneration_ = 0; // control thread
+    uint32_t recordingGraph_ = 0, midiGraph_ = 0; // audio thread
+    int64_t nextBlockTimeNs_ = 0;
     uint32_t lastSeenGeneration_ = 0;
     float swapGain_ = 1.0f;
 

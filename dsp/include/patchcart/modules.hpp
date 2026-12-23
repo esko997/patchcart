@@ -55,6 +55,7 @@ public:
 private:
     float phase_ = 0.0f;
     float heldVal_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_[0] ^= seed; }
     uint32_t rng_[4]{ 0x12345678u, 0x9ABCDEF0u, 0xCAFEBABEu, 0x0FEDCBA9u };
     SchmittTrigger rst_;
     float nextNoise() noexcept;
@@ -251,6 +252,7 @@ private:
     uint32_t count_ = 0;
     float phase_ = 0.0f;
     bool chanceSide_ = false;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x51A7F321u;
     SchmittTrigger clk_, inB_, rst_;
 };
@@ -352,6 +354,7 @@ public:
 private:
     uint16_t reg_ = 0xACE1u;
     float phase_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x9E3779B9u;
     SchmittTrigger clk_, rst_;
 };
@@ -482,6 +485,7 @@ public:
     void process(const ProcessContext& ctx) noexcept override;
     void fillAuxTelemetry(float aux[4]) const noexcept override;
 private:
+    void seedRandom(uint32_t seed) noexcept override { rng_[0] ^= seed; }
     uint32_t rng_[4]{ 0x243F6A88u, 0x85A308D3u, 0x13198A2Eu, 0x03707344u };
     float p0_ = 0.0f, p1_ = 0.0f, p2_ = 0.0f;
     float red_ = 0.0f;
@@ -693,6 +697,7 @@ private:
     float curInterval_ = 0.08f;
     int pulseLeft_ = 0;
     int eobLeft_ = 0;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x71C23B19u;
     float lastManual_ = 0.0f;
     SchmittTrigger trig_;
@@ -781,6 +786,7 @@ private:
     float excEnv_ = 0.0f;
     float ampEnv_ = 0.0f;
     float accent_ = 1.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x51A7F321u;
     SchmittTrigger trig_;
     ParamSmoother tuneSm_, dampSm_;
@@ -848,6 +854,7 @@ private:
     float phase_ = 0.0f;
     float env_ = 0.0f;
     float fIc1_[3]{}, fIc2_[3]{};
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x7711A9B3u;
     bool prevGate_ = false;
     ParamSmoother tuneSm_, vowelSm_;
@@ -896,6 +903,7 @@ private:
     float gEnv_ = 0.0f, gScrapePhase_ = 0.0f;
     float hpState_ = 0.0f, bpIc1_ = 0.0f, bpIc2_ = 0.0f;
     float gIc1_ = 0.0f, gIc2_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xC781978u;
 };
 
@@ -913,6 +921,7 @@ private:
     float cymEnv_ = 0.0f;
     float bpIc1_ = 0.0f, bpIc2_ = 0.0f;
     float ageLp_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x66196607u;
 };
 
@@ -929,6 +938,7 @@ private:
     float swpEnv_ = 0.0f;
     float snapEnv_ = 0.0f;
     float bouncePhase_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xD15C077u;
 };
 
@@ -944,6 +954,7 @@ private:
     float env_ = 0.0f;
     float snapEnv_ = 0.0f;
     float bpIc1_ = 0.0f, bpIc2_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xC1A96001u;
 };
 
@@ -990,6 +1001,7 @@ private:
     int trig1Cnt_ = 0, trig2Cnt_ = 0, eosCnt_ = 0;
     float prevManStep_ = 0.0f, prevManRst_ = 0.0f;
     float prevManStepB_ = 0.0f, prevManRstB_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xA1550008u;
 };
 
@@ -1034,6 +1046,7 @@ private:
     int dirX_ = 1, dirY_ = 1;
     float cvSlew_ = 0.0f;
     int gateCnt_ = 0;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xCA470004u;
 };
 
@@ -1053,6 +1066,7 @@ private:
     float lastCv_ = 0.0f;
     int gateCnt_ = 0;
     int pulseCnt_ = 0;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x7081954u;
 };
 
@@ -1077,6 +1091,7 @@ private:
     int rotShift_ = 0;
     bool halfTime_ = false;
     int pingMuteIdx_ = -1;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x90170006u;
 };
 
@@ -1120,6 +1135,7 @@ private:
     float curVo_ = 0.0f;
     int gateCnt_ = 0;
     int accCnt_ = 0;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xAA4C0001u;
 };
 
@@ -1142,6 +1158,7 @@ private:
     int samplesSinceExt_ = 0;
     float extPeriod_ = 24000.0f;
     bool extLocked_ = false;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x50160004u;
 };
 
@@ -1196,6 +1213,7 @@ private:
     float held_[2]{};
     float out_[2]{};
     float flash_[2]{};
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x54200002u;
 };
 
@@ -1236,6 +1254,7 @@ private:
     float dacSlew_ = 0.0f;
     float aluOut_ = 0.0f;
     int carryCnt_ = 0;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xA1080008u;
 };
 
@@ -1311,6 +1330,7 @@ private:
     Grain grains_[8];
     float spawnAcc_ = 0.0f;
     int activeGrains_ = 0;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x6AA10001u;
     ParamSmoother mixSm_;
 };
@@ -1327,6 +1347,7 @@ private:
     float ic2_[NUM_MODES]{};
     SchmittTrigger pingTrig_;
     float pingEnv_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xAE500003u;
     ParamSmoother tuneSm_, structSm_;
 };
@@ -1365,6 +1386,7 @@ private:
     float wowPh_ = 0.0f;
     float flutPh_ = 0.0f;
     float lpL_ = 0.0f, lpR_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x7A9E0003u;
     ParamSmoother mixSm_;
 };
@@ -1561,6 +1583,7 @@ private:
     float chEnv_[8]{};
     int chPulse_[8]{};
     float shiftReg_[8]{};
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x9E3779B9u;
     SchmittTrigger clkTrig_, rstTrig_;
 };
@@ -1576,6 +1599,7 @@ private:
     bool edgHigh_ = false;
     int risePulse_ = 0, fallPulse_ = 0;
     float slewState_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x243F6A88u;
 };
 
@@ -1638,6 +1662,7 @@ private:
     int ratchTimer_ = 0;
     int ratchPulse_ = 0;
     int eosPulse_ = 0;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x57A60008u;
 };
 
@@ -1677,6 +1702,7 @@ private:
     bool gateHigh_ = false;
     int accCnt_ = 0;
     int ratchTimer_ = 0;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xD1CE0001u;
 };
 
@@ -1747,6 +1773,7 @@ private:
     int burstRem_ = 0;
     int burstTimer_ = 0;
     int burstPulse_ = 0;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x90661E01u;
 };
 
@@ -1842,6 +1869,7 @@ private:
     SchmittTrigger rndTrig_;
     float curNorm_[4]{ 0.5f, 0.5f, 0.5f, 0.5f };
     float prevRandP_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0xAA800004u;
 };
 
@@ -1873,6 +1901,7 @@ private:
     float targetCv_[4]{};
     float curCv_[4]{};
     float prevRerollP_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x980B0004u;
 };
 
@@ -1914,6 +1943,7 @@ private:
     float ph1_ = 0.0f, ph2_ = 0.0f;
     float triInt1_ = 0.0f;
     float prevOut2_ = 0.0f;
+    void seedRandom(uint32_t seed) noexcept override { rng_ ^= seed; }
     uint32_t rng_ = 0x81660002u;
     ParamSmoother t1Sm_, t2Sm_, pwSm_;
     SchmittTrigger syncTrig_;

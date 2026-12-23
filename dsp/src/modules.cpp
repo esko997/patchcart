@@ -1,4 +1,5 @@
 #include "patchcart/modules.hpp"
+#include "patchcart/live.hpp"
 #include <cmath>
 #include <algorithm>
 
@@ -647,6 +648,15 @@ std::unique_ptr<Module> createModule(int32_t id, ModuleType type) {
         case ModuleType::SEQ_PROB4:   return std::make_unique<SeqProb4>(id);
         case ModuleType::VCF_OTA2:    return std::make_unique<VcfOta2>(id);
         case ModuleType::MOD_CP3:     return std::make_unique<ModCp3>(id);
+        case ModuleType::MIDI_IN: return std::make_unique<LiveModule>(id,type,0,7,std::initializer_list<float>{0.0f, 0.007874f, 0.582677f, 0.083333f});
+        case ModuleType::MIDI_SYNC: return std::make_unique<LiveModule>(id,type,2,4,std::initializer_list<float>{0.5f, 0.4f, 0.0f, 0.0f});
+        case ModuleType::MIDI_SEND: return std::make_unique<LiveModule>(id,type,7,0,std::initializer_list<float>{0.0f, 0.007874f, 0.582677f, 0.086614f, 0.559055f, 0.5f});
+        case ModuleType::FX_SAMPLE: return std::make_unique<LiveModule>(id,type,4,3,std::initializer_list<float>{0.0f, 1.0f, 0.5f, 0.0f, 0.0f, 0.0f});
+        case ModuleType::MOD_MOVE: return std::make_unique<LiveModule>(id,type,6,4,std::initializer_list<float>{0.0f, 0.25f, 0.5f, 0.0f, 0.5f, 0.5f, 0.5f, 0.5f});
+        case ModuleType::FX_GRAIN: return std::make_unique<LiveModule>(id,type,3,2,std::initializer_list<float>{0.5f, 0.4f, 0.5f, 0.2f, 0.5f, 0.6f});
+        case ModuleType::CV_SCENE: return std::make_unique<LiveModule>(id,type,4,2,std::initializer_list<float>{0.0f, 0.0f});
+        case ModuleType::FX_IR: return std::make_unique<LiveModule>(id,type,2,1,std::initializer_list<float>{0.5f, 1.0f, 0.5f});
+        case ModuleType::CV_CALC: return std::make_unique<LiveModule>(id,type,4,2,std::initializer_list<float>{0.0f, 0.0f, 0.0f, 0.5f, 0.5f});
         case ModuleType::OSC_RING2:   return std::make_unique<OscRing2>(id);
     }
     return nullptr;

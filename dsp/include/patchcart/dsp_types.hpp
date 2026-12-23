@@ -151,6 +151,15 @@ enum class ModuleType : int32_t {
     VCF_OTA2    = 110, // OTA·2 Dual 12/24 dB Vintage OTA Filter + HPF
     MOD_CP3     = 111, // CP3·3 Overdriving 3-Ch Vintage Analog Mixer
     OSC_RING2   = 112, // RING·2 Screaming Dual Ring-Mod VCO
+    MIDI_IN = 113,
+    MIDI_SYNC = 114,
+    MIDI_SEND = 115,
+    FX_SAMPLE = 116,
+    MOD_MOVE = 117,
+    FX_GRAIN = 118,
+    CV_SCENE = 119,
+    FX_IR = 120,
+    CV_CALC = 121,
 };
 
 struct CableSpec {

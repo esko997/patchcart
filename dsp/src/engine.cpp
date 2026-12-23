@@ -1,6 +1,8 @@
 #include "patchcart/engine.hpp"
+#include "patchcart/live.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <chrono>
 #include <cstring>
 #include <queue>
@@ -8,6 +10,7 @@
 
 #if defined(__aarch64__)
 #include <cstdint>
+#include <arm_neon.h>
 #elif defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
 #include <pmmintrin.h>
@@ -16,6 +19,55 @@
 namespace patchcart {
 
 namespace {
+
+// Scan each output once, combining the finite/rail guard with peak capture.
+// The scalar path defines the same behavior on targets without SIMD.
+template<bool clean>
+inline float blockPeak(float* b, float prior = 0.f) noexcept {
+    float lo = 0.f, hi = 0.f;
+#if defined(__SSE2__) || defined(_M_X64)
+    auto mn = _mm_setzero_ps(), mx = _mm_setzero_ps();
+    const auto absMask = _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff));
+    for (int i = 0; i < BLOCK_SIZE; i += 4) {
+        auto v = _mm_loadu_ps(b + i);
+        if constexpr (clean) {
+            const auto finite = _mm_cmple_ps(_mm_and_ps(v, absMask), _mm_set1_ps(FLT_MAX));
+            v = _mm_and_ps(v, finite);
+            v = _mm_max_ps(_mm_set1_ps(-RAIL_CLAMP_V), _mm_min_ps(_mm_set1_ps(RAIL_CLAMP_V), v));
+            _mm_storeu_ps(b + i, v);
+        }
+        mx = _mm_max_ps(mx, v);
+        mn = _mm_min_ps(mn, v);
+    }
+    mx = _mm_max_ps(mx, _mm_movehl_ps(mx, mx));
+    mn = _mm_min_ps(mn, _mm_movehl_ps(mn, mn));
+    hi = _mm_cvtss_f32(_mm_max_ss(mx, _mm_shuffle_ps(mx, mx, 1)));
+    lo = _mm_cvtss_f32(_mm_min_ss(mn, _mm_shuffle_ps(mn, mn, 1)));
+#elif defined(__aarch64__)
+    auto mn = vdupq_n_f32(0.f), mx = mn;
+    for (int i = 0; i < BLOCK_SIZE; i += 4) {
+        auto v = vld1q_f32(b + i);
+        if constexpr (clean) {
+            const auto finite = vcleq_f32(vabsq_f32(v), vdupq_n_f32(FLT_MAX));
+            v = vbslq_f32(finite, v, vdupq_n_f32(0.f));
+            v = vmaxq_f32(vdupq_n_f32(-RAIL_CLAMP_V), vminq_f32(vdupq_n_f32(RAIL_CLAMP_V), v));
+            vst1q_f32(b + i, v);
+        }
+        mx = vmaxq_f32(mx, v);
+        mn = vminq_f32(mn, v);
+    }
+    hi = vmaxvq_f32(mx);
+    lo = vminvq_f32(mn);
+#else
+    for (int i = 0; i < BLOCK_SIZE; ++i) {
+        if constexpr (clean) b[i] = sanitizeVolt(b[i]);
+        hi = std::max(hi, b[i]);
+        lo = std::min(lo, b[i]);
+    }
+#endif
+    const float peak = (hi >= -lo) ? hi : lo;
+    return std::fabs(peak) > std::fabs(prior) ? peak : prior;
+}
 
 inline void enableFlushToZero() noexcept {
 #if defined(__x86_64__) || defined(_M_X64)
@@ -33,6 +85,7 @@ inline void enableFlushToZero() noexcept {
 
 Engine::Engine(float sampleRate) {
     sampleRate_.store(sampleRate, std::memory_order_relaxed);
+    recorder_.setSampleRate(static_cast<int>(sampleRate));
     resetDeskDefaults();
     commit();
 }
@@ -82,6 +135,13 @@ Engine::~Engine() {
 
 void Engine::setSampleRate(float sampleRate) {
     std::lock_guard<std::mutex> lock(ctrlMutex_);
+    // Hosts stop callbacks before reconfiguring a stream.
+    midi.endGraph();
+    nextBlockTimeNs_ = 0;
+    if (sampleRate != sampleRate_.load()) {
+        recorder_.stop();
+        deskRecPrevArm_ = false;
+    }
     sampleRate_.store(sampleRate, std::memory_order_relaxed);
     recorder_.setSampleRate(static_cast<int>(sampleRate));
     for (auto& [id, mod] : modules_) {
@@ -97,6 +157,7 @@ int32_t Engine::addModule(ModuleType type, int32_t requestedId) {
     auto mod = createModule(id, type);
     if (!mod) return -1;
     mod->reset(sampleRate_.load(std::memory_order_relaxed));
+    if (seed_) mod->seedRandom(seed_ ^ (uint32_t(id) * 2654435761u));
     modules_[id] = std::shared_ptr<Module>(std::move(mod));
     return id;
 }
@@ -108,6 +169,8 @@ bool Engine::removeModule(int32_t moduleId) {
     cables_.erase(std::remove_if(cables_.begin(), cables_.end(), [moduleId](const CableSpec& c) {
         return c.fromModule == moduleId || c.toModule == moduleId;
     }), cables_.end());
+    if (it->second->type()==ModuleType::MIDI_SEND || it->second->type()==ModuleType::MIDI_SYNC)
+        ++midiGeneration_;
     modules_.erase(it);
     return true;
 }
@@ -120,7 +183,9 @@ void Engine::setParam(int32_t moduleId, int paramIndex, float value) {
         if (it != modules_.end()) {
             it->second->setParam(paramIndex, value);
             if (it->second->type() == ModuleType::BUS_6 && paramIndex == 0) {
-                needRecommit = true;
+                // setParam is also used during syncFullPatch. Do not
+                // publish an incomplete graph for each BUS in a new patch.
+                needRecommit = currentOwnedPlan_ && currentOwnedPlan_->generation == patchGeneration_;
             }
         }
     }
@@ -191,11 +256,16 @@ void Engine::clearPatch() {
     cables_.clear();
     nextModuleId_ = 1;
     nextCableId_ = 1;
-    patchGeneration_.fetch_add(1u, std::memory_order_release);
+    ++patchGeneration_;
+    ++midiGeneration_;
 }
 
 std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
     auto plan = std::make_shared<CompiledPlan>();
+    plan->bank = bank_;
+    plan->impulse = impulse_;
+    plan->generation = patchGeneration_;
+    plan->midiGeneration = midiGeneration_;
 
     // Separate non-BUS DSP modules from BUS_6 modules.
     // BUS_6 banks (0..3) x 6 ports = 24 zero-latency virtual summing rails between any modules patched into them!
@@ -273,6 +343,7 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
         }
     }
 
+    std::unordered_map<int32_t, std::vector<int32_t>> predecessors;
     std::vector<int32_t> sortedIds;
     sortedIds.reserve(dspIds.size());
     std::unordered_map<int32_t, bool> placed;
@@ -287,10 +358,34 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
             }
         }
         if (next < 0) {
-            // Cycle present: break cleanly by picking lowest remaining ID
+            // Tarjan on the remaining graph in reverse. The first complete
+            // component has no unprocessed upstream dependency. Break only
+            // inside that component, keeping cables between cycles forward.
+            if (predecessors.empty()) {
+                for (const auto& edge : uniqueDeps)
+                    predecessors[edge.second].push_back(edge.first);
+            }
+            std::vector<int32_t> stack;
+            std::unordered_map<int32_t, int> index;
+            auto visit = [&](auto&& self, int32_t v) -> int {
+                const int start = static_cast<int>(stack.size());
+                int low = index[v] = start;
+                stack.push_back(v);
+                for (int32_t src : predecessors[v]) {
+                    if (placed[src]) continue;
+                    // No nodes have left the stack: traversal stops at the
+                    // first SCC root, before any other component is popped.
+                    auto it = index.find(src);
+                    int upstream = it != index.end() ? it->second : self(self, src);
+                    if (next >= 0) return low;
+                    low = std::min(low, upstream);
+                }
+                if (low == start) next = *std::min_element(stack.begin() + start, stack.end());
+                return low;
+            };
             for (int32_t id : dspIds) {
                 if (!placed[id]) {
-                    next = id;
+                    visit(visit, id);
                     break;
                 }
             }
@@ -313,8 +408,10 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
         Module* mod = modules_.at(id).get();
 
         CompiledPlan::Node node;
+        if (mod->type() == ModuleType::PLAY_DSK4) plan->hasDesk = true;
         node.mod = mod;
         node.moduleId = id;
+        node.silenceInTail = offline_ && std::find(sources_.begin(), sources_.end(), id) != sources_.end();
         node.numInputs = mod->numInputs();
         node.numOutputs = mod->numOutputs();
         for (int p = 0; p < node.numInputs; ++p) {
@@ -332,7 +429,9 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
     nextBuf += TOTAL_BUS_CHANNELS;
     plan->totalBuffers = nextBuf;
     plan->buffers.assign(static_cast<size_t>(nextBuf) * BLOCK_SIZE, 0.0f);
-    plan->prevBuffers.assign(static_cast<size_t>(nextBuf) * BLOCK_SIZE, 0.0f);
+    plan->signedPeaks.assign(nextBuf, 0.0f);
+    plan->heldPeaks.assign(nextBuf, 0.0f);
+    std::vector<int> feedCount(nextBuf);
 
     // Group copy operations & CV Expander modulation ops to execute right before each target module
     std::vector<std::vector<CompiledPlan::CopyOp>> perNodeCopies(plan->order.size());
@@ -351,10 +450,28 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
         } else {
             const int dstBuf = plan->order[dstOrd].inBufIdx[e.toPort];
             plan->order[dstOrd].inConnected[e.toPort] = true;
+            ++feedCount[dstBuf];
             perNodeCopies[dstOrd].push_back({ srcBuf, dstBuf, isFeedback });
         }
     }
 
+    // A single forward cable can read its source directly. Unpatched
+    // inputs stay zero. Feedback (especially self-feedback) and fan-in
+    // require a separate summing buffer before the destination runs.
+    for (size_t i = 0; i < plan->order.size(); ++i) {
+        auto& node = plan->order[i];
+        auto& ops = perNodeCopies[i];
+        ops.erase(std::remove_if(ops.begin(), ops.end(), [&](const CompiledPlan::CopyOp& op) {
+            if (op.isFeedback || feedCount[op.dstBuf] != 1) return false;
+            for (int p = 0; p < node.numInputs; ++p)
+                if (node.inBufIdx[p] == op.dstBuf) node.inBufIdx[p] = op.srcBuf;
+            return true;
+        }), ops.end());
+        for (const auto& op : ops) {
+            if (feedCount[op.dstBuf] > 0) plan->sumBuffers.push_back(op.dstBuf);
+            feedCount[op.dstBuf] = 0;
+        }
+    }
     plan->copyOffset.reserve(plan->order.size() + 2);
     plan->cvModOffset.reserve(plan->order.size() + 1);
     for (size_t i = 0; i < plan->order.size(); ++i) {
@@ -382,18 +499,34 @@ std::shared_ptr<CompiledPlan> Engine::buildPlanLocked() {
     return plan;
 }
 
+bool Engine::loadSample(const std::string& path, bool impulse) {
+    auto bank = std::make_shared<SampleBank>();
+    if (!bank->load(path.c_str(), impulse ? 512u : SampleBank::maxFrames)) return false;
+    {
+        std::lock_guard<std::mutex> lock(ctrlMutex_);
+        (impulse ? impulse_ : bank_) = std::move(bank);
+    }
+    commit();
+    return true;
+}
+
 void Engine::commit() {
     std::lock_guard<std::mutex> lock(ctrlMutex_);
     auto newPlan = buildPlanLocked();
-    if (currentOwnedPlan_) {
-        // Retain a few recent retired plans so the audio thread never reads freed memory during swap
-        retiredPlans_.push_back(currentOwnedPlan_);
-        if (retiredPlans_.size() > 8) {
-            retiredPlans_.erase(retiredPlans_.begin());
-        }
-    }
-    currentOwnedPlan_ = newPlan;
-    activePlan_.store(newPlan.get(), std::memory_order_release);
+    activePlan_.store(newPlan.get());
+    const auto pin = pinned_.load();
+    if (!retiredPlans_.empty() && retiredPlans_.front().get() != pin) retiredPlans_.clear();
+    if (pin && currentOwnedPlan_.get() == pin) retiredPlans_.push_back(currentOwnedPlan_);
+    currentOwnedPlan_ = std::move(newPlan);
+}
+
+CompiledPlan* Engine::acquirePlan() noexcept {
+    CompiledPlan* plan;
+    do {
+        plan = activePlan_.load();
+        pinned_.store(plan);
+    } while (plan != activePlan_.load());
+    return plan;
 }
 
 void Engine::pushMicSamples(const float* monoSamples, int count) noexcept {
@@ -409,10 +542,20 @@ void Engine::pushMicSamples(const float* monoSamples, int count) noexcept {
     micWrite_.store(w, std::memory_order_release);
 }
 
-void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], float outR[BLOCK_SIZE]) noexcept {
+void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], float outR[BLOCK_SIZE], int64_t blockTimeNs) noexcept {
     const float sr = sampleRate_.load(std::memory_order_relaxed);
     const float invSr = 1.0f / sr;
 
+    if (recordingGraph_ != plan.generation) {
+        recordingGraph_ = plan.generation;
+        if (!recorder_.owns(0)) recorder_.stop();
+    }
+    if (midiGraph_ != plan.midiGeneration) {
+        midiGraph_ = plan.midiGeneration;
+        midi.endGraph();
+    }
+    recorder_.beginBlock();
+    midi.beginBlock(blockTimeNs, 1.0e9 / sr);
     // Pop up to BLOCK_SIZE samples from lock-free mic ring into micBlock_
     {
         uint32_t r = micRead_.load(std::memory_order_relaxed);
@@ -432,34 +575,58 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
     // Clear master block and bus accumulation buffers
     std::memset(outL, 0, sizeof(float) * BLOCK_SIZE);
     std::memset(outR, 0, sizeof(float) * BLOCK_SIZE);
-    if (plan.totalBuffers > 0) {
+    if (!plan.busModules.empty()) {
         std::memset(plan.buffers.data() + static_cast<size_t>(plan.busBufBase) * BLOCK_SIZE,
                     0, sizeof(float) * TOTAL_BUS_CHANNELS * BLOCK_SIZE);
     }
 
     const int nodeCount = static_cast<int>(plan.order.size());
     float* const curBase  = plan.buffers.data();
-    float* const prevBase = plan.prevBuffers.data();
+    auto& peaks = plan.signedPeaks;
+    for (int buf : plan.sumBuffers) std::memset(curBase + buf * BLOCK_SIZE, 0, BLOCK_SIZE * sizeof(float));
 
+    if (stems_) std::memset(stems_, 0, DESK_CHANNELS * BLOCK_SIZE * sizeof(float));
     // Clear per-block Mixing Desk channel inputs & Aux returns before rack modules run
-    std::memset(deskInBuf_, 0, sizeof(deskInBuf_));
-    std::memset(deskAuxRetA_, 0, sizeof(deskAuxRetA_));
-    std::memset(deskAuxRetB_, 0, sizeof(deskAuxRetB_));
+    if (plan.hasDesk) {
+        std::memset(deskInBuf_, 0, sizeof(deskInBuf_));
+        std::memset(deskAuxRetA_, 0, sizeof(deskAuxRetA_));
+        std::memset(deskAuxRetB_, 0, sizeof(deskAuxRetB_));
+    }
+
+    ProcessContext ctx;
+    ctx.sampleRate = sr;
+    ctx.invSampleRate = invSr;
+    ctx.blockSize = BLOCK_SIZE;
+    ctx.masterL = outL;
+    ctx.masterR = outR;
+    ctx.scopeOut = scopeRing_;
+    ctx.scopeWriteIdx = &scopeWriteIdx_;
+    ctx.recorder = offline_ ? nullptr : &recorder_;
+    ctx.midi = &midi;
+    ctx.bank = plan.bank.get();
+    ctx.impulse = plan.impulse.get();
+    ctx.crtA = crtRingA_;
+    ctx.crtB = crtRingB_;
+    ctx.crtWriteIdx = &crtWriteIdx_;
+    ctx.micBlock = micBlock_;
+    for (int dc = 0; dc < DESK_CHANNELS; ++dc) ctx.deskIn[dc] = deskInBuf_[dc];
+    ctx.deskAuxSendA[0] = deskAuxSendA_[0]; ctx.deskAuxSendA[1] = deskAuxSendA_[1];
+    ctx.deskAuxSendB[0] = deskAuxSendB_[0]; ctx.deskAuxSendB[1] = deskAuxSendB_[1];
+    ctx.deskAuxRetA[0]  = deskAuxRetA_[0];  ctx.deskAuxRetA[1]  = deskAuxRetA_[1];
+    ctx.deskAuxRetB[0]  = deskAuxRetB_[0];  ctx.deskAuxRetB[1]  = deskAuxRetB_[1];
 
     for (int ni = 0; ni < nodeCount; ++ni) {
         const auto& node = plan.order[ni];
 
-        // Clear this module's input summing buffers
-        for (int p = 0; p < node.numInputs; ++p) {
-            std::memset(curBase + static_cast<size_t>(node.inBufIdx[p]) * BLOCK_SIZE, 0, sizeof(float) * BLOCK_SIZE);
-        }
-
+        // Back edges read outputs from nodes that have not yet run this
+        // block. Their slots still contain the previous block, including
+        // for self-loops. A separate copy of every port is unnecessary.
         // Actively sum all incoming cables (direct + bus)
         const int cStart = plan.copyOffset[ni];
         const int cEnd   = plan.copyOffset[ni + 1];
         for (int ci = cStart; ci < cEnd; ++ci) {
             const auto& op = plan.preModuleCopies[ci];
-            const float* src = (op.isFeedback ? prevBase : curBase) + static_cast<size_t>(op.srcBuf) * BLOCK_SIZE;
+            const float* src = curBase + static_cast<size_t>(op.srcBuf) * BLOCK_SIZE;
             float* dst       = curBase + static_cast<size_t>(op.dstBuf) * BLOCK_SIZE;
             if (op.isFeedback) {
                 for (int s = 0; s < BLOCK_SIZE; ++s) {
@@ -471,25 +638,6 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
                 }
             }
         }
-
-        ProcessContext ctx;
-        ctx.sampleRate = sr;
-        ctx.invSampleRate = invSr;
-        ctx.blockSize = BLOCK_SIZE;
-        ctx.masterL = outL;
-        ctx.masterR = outR;
-        ctx.scopeOut = scopeRing_;
-        ctx.scopeWriteIdx = &scopeWriteIdx_;
-        ctx.recorder = &recorder_;
-        ctx.crtA = crtRingA_;
-        ctx.crtB = crtRingB_;
-        ctx.crtWriteIdx = &crtWriteIdx_;
-        ctx.micBlock = micBlock_;
-        for (int dc = 0; dc < DESK_CHANNELS; ++dc) ctx.deskIn[dc] = deskInBuf_[dc];
-        ctx.deskAuxSendA[0] = deskAuxSendA_[0]; ctx.deskAuxSendA[1] = deskAuxSendA_[1];
-        ctx.deskAuxSendB[0] = deskAuxSendB_[0]; ctx.deskAuxSendB[1] = deskAuxSendB_[1];
-        ctx.deskAuxRetA[0]  = deskAuxRetA_[0];  ctx.deskAuxRetA[1]  = deskAuxRetA_[1];
-        ctx.deskAuxRetB[0]  = deskAuxRetB_[0];  ctx.deskAuxRetB[1]  = deskAuxRetB_[1];
 
         for (int p = 0; p < node.numInputs; ++p) {
             ctx.inputs[p] = curBase + static_cast<size_t>(node.inBufIdx[p]) * BLOCK_SIZE;
@@ -508,7 +656,7 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
             bool cvHit[MAX_PARAMS]{};
             for (int ci = cvStart; ci < cvEnd; ++ci) {
                 const auto& cop = plan.preModuleCvMods[ci];
-                const float* src = (cop.isFeedback ? prevBase : curBase) + static_cast<size_t>(cop.srcBuf) * BLOCK_SIZE;
+                const float* src = curBase + static_cast<size_t>(cop.srcBuf) * BLOCK_SIZE;
                 // Average 4 evenly spaced taps across the 32-sample block (1.5 kHz silky smooth CV!)
                 const float v = sanitizeVolt(0.25f * (src[0] + src[8] + src[16] + src[24]));
                 cvSum[cop.paramIdx] = sanitizeVolt(cvSum[cop.paramIdx] + v);
@@ -521,12 +669,16 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
 
         node.mod->process(ctx);
 
+        // Silence generators exactly at the requested frame while letting
+        // delay lines, filters and reverbs continue processing the tail.
+        if (node.silenceInTail && dryFrames_ < BLOCK_SIZE) {
+            for (int p=0; p<node.numOutputs; ++p)
+                std::fill(ctx.outputs[p]+dryFrames_, ctx.outputs[p]+BLOCK_SIZE, 0.f);
+        }
         // Sanitize outputs (NaN/Inf/rail guard)
         for (int p = 0; p < node.numOutputs; ++p) {
-            float* outBuf = curBase + static_cast<size_t>(node.outBufIdx[p]) * BLOCK_SIZE;
-            for (int s = 0; s < BLOCK_SIZE; ++s) {
-                outBuf[s] = sanitizeVolt(outBuf[s]);
-            }
+            const int idx = node.outBufIdx[p];
+            peaks[idx] = blockPeak<true>(curBase + idx * BLOCK_SIZE, peaks[idx]);
         }
     }
 
@@ -542,11 +694,135 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
         }
     }
 
-    // Save current buffers as previous block for any 1-block feedback edges next block
-    if (!plan.buffers.empty()) {
-        std::memcpy(prevBase, curBase, sizeof(float) * plan.buffers.size());
+    if (plan.hasDesk) {
+        processDesk(outL, outR, sr);
+        deskWasActive_ = true;
+    } else if (deskWasActive_) {
+        // A newly attached Desk bridge must never hear an old aux return.
+        for (auto& strip : deskStrip_) strip = {};
+        deskMasterCompEnv_ = deskMasterPeakL_ = deskMasterPeakR_ = 0.f;
+        std::memset(deskAuxSendA_, 0, sizeof(deskAuxSendA_));
+        std::memset(deskAuxSendB_, 0, sizeof(deskAuxSendB_));
+        deskWasActive_ = false;
     }
 
+    // Built-in Desk Master 24-bit WAV Recorder (records final stereo output when Desk REC is armed!)
+    const bool deskArm = !offline_ && deskMasterParams_[4].load(std::memory_order_relaxed) >= 0.5f;
+    const float deskSave = deskMasterParams_[5].load(std::memory_order_relaxed);
+    if (deskArm && !deskRecPrevArm_) {
+        recorder_.setSampleRate(static_cast<int>(sr));
+        recorder_.select(0, true);
+    } else if (!deskArm && deskRecPrevArm_) {
+        recorder_.select(0, false);
+    }
+    deskRecPrevArm_ = deskArm;
+    if (deskSave != deskRecLastSave_) {
+        deskRecLastSave_ = deskSave;
+        recorder_.select(0, false);
+    }
+    if (deskArm) {
+        recorder_.pushBlock(0, outL, outR, BLOCK_SIZE);
+    }
+
+    recorder_.endBlock();
+
+    if (offline_) {
+        dryFrames_ = std::max<int64_t>(0, dryFrames_ - BLOCK_SIZE);
+        return;
+    }
+    // Accumulate peaks for the full interval, including sub-block triggers.
+    plan.peakL = std::fabs(blockPeak<false>(outL, plan.peakL));
+    plan.peakR = std::fabs(blockPeak<false>(outR, plan.peakR));
+    for (int idx : plan.sumBuffers)
+        peaks[idx] = blockPeak<false>(curBase + idx * BLOCK_SIZE, peaks[idx]);
+    if (!plan.busModules.empty()) {
+        for (int idx = plan.busBufBase; idx < plan.totalBuffers; ++idx)
+            peaks[idx] = blockPeak<false>(curBase + idx * BLOCK_SIZE, peaks[idx]);
+    }
+
+    // Publish lock-free UI telemetry every 8 blocks.
+    ++blockCounter_;
+    if ((blockCounter_ & 7u) == 0u) {
+        const int published = telemetryReadIdx_.load();
+        const int pinned = reading_.load();
+        int writeIdx = 0;
+        while (writeIdx == published || writeIdx == pinned) ++writeIdx;
+        auto& tel = telemetryBuf_[writeIdx];
+        tel.cpuLoadPct = cpu_;
+        tel.frameCounter = blockCounter_;
+
+        // A display may read between publications. Keep new peaks separate
+        // until the previous frame is acknowledged. Cap the hold at 64 blocks
+        // if no UI is consuming telemetry.
+        auto& held = plan.heldPeaks;
+        const bool consumed = displayedFrame_.load(std::memory_order_relaxed) == blockCounter_ - 8 ||
+                              ((blockCounter_ - 8) & 63u) == 0u;
+        if (consumed) {
+            held.swap(peaks);
+            plan.heldL = plan.peakL;
+            plan.heldR = plan.peakR;
+        } else {
+            for (size_t i=0; i<peaks.size(); ++i) {
+                if (std::fabs(peaks[i]) > std::fabs(held[i])) held[i] = peaks[i];
+            }
+            plan.heldL = std::max(plan.peakL, plan.heldL);
+            plan.heldR = std::max(plan.peakR, plan.heldR);
+        }
+        std::fill(peaks.begin(), peaks.end(), 0.f);
+        plan.peakL = plan.peakR = 0.f;
+        tel.masterPeakL = plan.heldL;
+        tel.masterPeakR = plan.heldR;
+
+        // Ordered scope slices ending at write indices
+        for (int i = 0; i < SCOPE_SAMPLES; ++i) {
+            tel.scope[i] = scopeRing_[(scopeWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
+            tel.crtA[i]  = crtRingA_[(crtWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
+            tel.crtB[i]  = crtRingB_[(crtWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
+        }
+
+        // Bus channel signed peaks across all 24 rails (4 banks x 6)
+        const auto* railPeak = held.data() + plan.busBufBase;
+        for (int p = 0; p < BUS_CHANNELS; ++p) {
+            float best = 0.0f;
+            for (int bk = 0; bk < BUS_BANKS; ++bk) {
+                const float v = railPeak[bk * BUS_CHANNELS + p];
+                if (std::fabs(v) > std::fabs(best)) best = v;
+            }
+            tel.busPeak[p] = best;
+        }
+        for (int ch = 0; ch < DESK_CHANNELS; ++ch) {
+            tel.deskPeak[ch] = deskStrip_[ch].peak;
+        }
+        tel.deskMasterPeakL = deskMasterPeakL_;
+        tel.deskMasterPeakR = deskMasterPeakR_;
+
+        int mCount = 0;
+        for (int ni = 0; ni < nodeCount && mCount < MAX_MODULES; ++ni) {
+            const auto& node = plan.order[ni];
+            auto& mt = tel.modules[mCount++];
+            mt.moduleId = node.moduleId;
+            for (int p = 0; p < node.numInputs; ++p) mt.inPeak[p] = held[node.inBufIdx[p]];
+            for (int p = 0; p < node.numOutputs; ++p) mt.outPeak[p] = held[node.outBufIdx[p]];
+            node.mod->fillAuxTelemetry(mt.aux);
+        }
+        // Mirror each BUS_6 module's own bank peaks onto its 6 jack LEDs
+        for (const auto& entry : plan.busModules) {
+            if (mCount >= MAX_MODULES) break;
+            auto& mt = tel.modules[mCount++];
+            mt.moduleId = entry.moduleId;
+            const int base = entry.bank * BUS_CHANNELS;
+            for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
+                mt.inPeak[ch]  = railPeak[base + ch];
+                mt.outPeak[ch] = railPeak[base + ch];
+            }
+        }
+        tel.moduleCount = mCount;
+        telemetryReadIdx_.store(writeIdx);
+    }
+}
+
+void Engine::processDesk(float* outL, float* outR, float sr) noexcept {
+    const float invSr = 1.f / sr;
     // --- Process Dedicated 16-Channel Mixing Desk (additive to OUT·M!) ---
     bool anySolo = false;
     for (int ch = 0; ch < DESK_CHANNELS; ++ch) {
@@ -639,6 +915,7 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
             }
 
             const float post = x * fader;
+            if (stems_) stems_[ch][s] = post * 0.2f;
             const float ap = std::fabs(post) * 0.2f;
             if (ap > chPk) chPk = ap;
 
@@ -704,128 +981,34 @@ void Engine::processBlockWithPlan(CompiledPlan& plan, float outL[BLOCK_SIZE], fl
     }
     deskMasterPeakL_ = std::max(dmPkL, deskMasterPeakL_ * 0.88f);
     deskMasterPeakR_ = std::max(dmPkR, deskMasterPeakR_ * 0.88f);
-
-    // Built-in Desk Master 24-bit WAV Recorder (records final stereo output when Desk REC is armed!)
-    const bool deskArm = deskMasterParams_[4].load(std::memory_order_relaxed) >= 0.5f;
-    const float deskSave = deskMasterParams_[5].load(std::memory_order_relaxed);
-    if (deskArm && !deskRecPrevArm_) {
-        recorder_.setSampleRate(static_cast<int>(sr));
-        recorder_.requestRecord(true);
-    } else if (!deskArm && deskRecPrevArm_) {
-        recorder_.requestRecord(false);
-    }
-    deskRecPrevArm_ = deskArm;
-    if (deskSave != deskRecLastSave_) {
-        deskRecLastSave_ = deskSave;
-        recorder_.requestFinalize();
-    }
-    if (deskArm) {
-        recorder_.pushBlock(outL, outR, BLOCK_SIZE);
-    }
-
-    // Publish lock-free UI telemetry every 8 blocks (~187 Hz, super cheap!)
-    ++blockCounter_;
-    if ((blockCounter_ & 7u) == 0u) {
-        const int writeIdx = 1 - telemetryReadIdx_.load(std::memory_order_relaxed);
-        auto& tel = telemetryBuf_[writeIdx];
-        tel.frameCounter = blockCounter_;
-
-        float pkL = 0.0f, pkR = 0.0f;
-        for (int s = 0; s < BLOCK_SIZE; ++s) {
-            pkL = std::max(pkL, std::fabs(outL[s]));
-            pkR = std::max(pkR, std::fabs(outR[s]));
-        }
-        tel.masterPeakL = pkL;
-        tel.masterPeakR = pkR;
-
-        // Ordered scope slices ending at write indices
-        for (int i = 0; i < SCOPE_SAMPLES; ++i) {
-            tel.scope[i] = scopeRing_[(scopeWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
-            tel.crtA[i]  = crtRingA_[(crtWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
-            tel.crtB[i]  = crtRingB_[(crtWriteIdx_ + i) & (SCOPE_SAMPLES - 1)];
-        }
-
-        // Bus channel signed peaks across all 24 rails (4 banks x 6)
-        float railPeak[TOTAL_BUS_CHANNELS]{};
-        for (int ch = 0; ch < TOTAL_BUS_CHANNELS; ++ch) {
-            const float* b = curBase + static_cast<size_t>(plan.busBufBase + ch) * BLOCK_SIZE;
-            float best = 0.0f;
-            for (int s = 0; s < BLOCK_SIZE; ++s) {
-                if (std::fabs(b[s]) > std::fabs(best)) best = b[s];
-            }
-            railPeak[ch] = best;
-        }
-        for (int p = 0; p < BUS_CHANNELS; ++p) {
-            float best = 0.0f;
-            for (int bk = 0; bk < BUS_BANKS; ++bk) {
-                const float v = railPeak[bk * BUS_CHANNELS + p];
-                if (std::fabs(v) > std::fabs(best)) best = v;
-            }
-            tel.busPeak[p] = best;
-        }
-        for (int ch = 0; ch < DESK_CHANNELS; ++ch) {
-            tel.deskPeak[ch] = deskStrip_[ch].peak;
-        }
-        tel.deskMasterPeakL = deskMasterPeakL_;
-        tel.deskMasterPeakR = deskMasterPeakR_;
-
-        int mCount = 0;
-        for (int ni = 0; ni < nodeCount && mCount < MAX_MODULES; ++ni) {
-            const auto& node = plan.order[ni];
-            auto& mt = tel.modules[mCount++];
-            mt.moduleId = node.moduleId;
-            for (int p = 0; p < node.numInputs; ++p) {
-                const float* b = curBase + static_cast<size_t>(node.inBufIdx[p]) * BLOCK_SIZE;
-                float best = 0.0f;
-                for (int s = 0; s < BLOCK_SIZE; ++s) if (std::fabs(b[s]) > std::fabs(best)) best = b[s];
-                mt.inPeak[p] = best;
-            }
-            for (int p = 0; p < node.numOutputs; ++p) {
-                const float* b = curBase + static_cast<size_t>(node.outBufIdx[p]) * BLOCK_SIZE;
-                float best = 0.0f;
-                for (int s = 0; s < BLOCK_SIZE; ++s) if (std::fabs(b[s]) > std::fabs(best)) best = b[s];
-                mt.outPeak[p] = best;
-            }
-            node.mod->fillAuxTelemetry(mt.aux);
-        }
-        // Mirror each BUS_6 module's own bank peaks onto its 6 jack LEDs
-        for (const auto& entry : plan.busModules) {
-            if (mCount >= MAX_MODULES) break;
-            auto& mt = tel.modules[mCount++];
-            mt.moduleId = entry.moduleId;
-            const int base = entry.bank * BUS_CHANNELS;
-            for (int ch = 0; ch < BUS_CHANNELS; ++ch) {
-                mt.inPeak[ch]  = railPeak[base + ch];
-                mt.outPeak[ch] = railPeak[base + ch];
-            }
-        }
-        tel.moduleCount = mCount;
-        telemetryReadIdx_.store(writeIdx, std::memory_order_release);
-    }
 }
 
-void Engine::processBlock(float outL[BLOCK_SIZE], float outR[BLOCK_SIZE]) noexcept {
+void Engine::processBlock(float outL[BLOCK_SIZE], float outR[BLOCK_SIZE], int64_t blockTimeNs) noexcept {
     enableFlushToZero();
-    CompiledPlan* plan = activePlan_.load(std::memory_order_acquire);
+    CompiledPlan* plan = acquirePlan();
     if (!plan) {
         std::memset(outL, 0, sizeof(float) * BLOCK_SIZE);
         std::memset(outR, 0, sizeof(float) * BLOCK_SIZE);
         return;
     }
-    processBlockWithPlan(*plan, outL, outR);
+    processBlockWithPlan(*plan, outL, outR, blockTimeNs);
+    pinned_.store(nullptr);
 }
 
 void Engine::render(float* interleavedOut, int numFrames) noexcept {
     enableFlushToZero();
     const auto t0 = std::chrono::steady_clock::now();
 
-    CompiledPlan* plan = activePlan_.load(std::memory_order_acquire);
-    const uint32_t gen = patchGeneration_.load(std::memory_order_acquire);
+    CompiledPlan* plan = acquirePlan();
+    const uint32_t gen = plan ? plan->generation : 0;
     if (gen != lastSeenGeneration_) {
         lastSeenGeneration_ = gen;
+        leftoverRead_ = BLOCK_SIZE;
         swapGain_ = 0.0f; // Clickless ~5 ms fade-in on patch/preset swap!
     }
     const float sr = std::max(8000.0f, sampleRate_.load(std::memory_order_relaxed));
+    const auto callbackNs = std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count();
+    nextBlockTimeNs_ = std::max<int64_t>(callbackNs, nextBlockTimeNs_);
     const float rampStep = 1.0f / std::max(16.0f, sr * 0.003f);     // ~3 ms mute ramp
     const float swapRampStep = 1.0f / std::max(32.0f, sr * 0.005f); // ~5 ms preset-swap fade-in
 
@@ -845,7 +1028,8 @@ void Engine::render(float* interleavedOut, int numFrames) noexcept {
     while (written < numFrames) {
         if (leftoverRead_ >= BLOCK_SIZE) {
             if (plan) {
-                processBlockWithPlan(*plan, leftoverL_, leftoverR_);
+                processBlockWithPlan(*plan, leftoverL_, leftoverR_, nextBlockTimeNs_);
+                nextBlockTimeNs_ += int64_t(BLOCK_SIZE * 1.e9 / sr + 0.5);
             } else {
                 std::memset(leftoverL_, 0, sizeof(float) * BLOCK_SIZE);
                 std::memset(leftoverR_, 0, sizeof(float) * BLOCK_SIZE);
@@ -879,19 +1063,58 @@ void Engine::render(float* interleavedOut, int numFrames) noexcept {
         written += take;
     }
 
+    pinned_.store(nullptr);
+    player_.mix(interleavedOut, numFrames, muteGain_);
     const auto t1 = std::chrono::steady_clock::now();
     const float elapsedUs = std::chrono::duration<float, std::micro>(t1 - t0).count();
     const float budgetUs  = (static_cast<float>(numFrames) / sampleRate_.load(std::memory_order_relaxed)) * 1e6f;
     if (budgetUs > 0.0f) {
         const float pct = std::clamp((elapsedUs / budgetUs) * 100.0f, 0.0f, 99.9f);
-        const int idx = telemetryReadIdx_.load(std::memory_order_relaxed);
-        telemetryBuf_[idx].cpuLoadPct = telemetryBuf_[idx].cpuLoadPct * 0.85f + pct * 0.15f;
+        cpu_ = cpu_ * 0.85f + pct * 0.15f;
     }
 }
 
+int Engine::packTelemetry(float* out_buf, int max_floats) const noexcept {
+    if (!out_buf || max_floats < 222) return 0;
+    const auto t = readTelemetry();
+    out_buf[0] = t.masterPeakL;
+    out_buf[1] = t.masterPeakR;
+    out_buf[2] = t.cpuLoadPct;
+    const int maxMods = std::min(static_cast<int>(t.moduleCount), (max_floats - 222) / 37);
+    out_buf[3] = static_cast<float>(maxMods);
+    for (int i = 0; i < 64; ++i) out_buf[4 + i] = t.scope[i];
+    for (int i = 0; i < 64; ++i) out_buf[68 + i] = t.crtA[i];
+    for (int i = 0; i < 64; ++i) out_buf[132 + i] = t.crtB[i];
+    for (int i = 0; i < 6; ++i) out_buf[196 + i] = t.busPeak[i];
+    for (int i = 0; i < 16; ++i) out_buf[202 + i] = t.deskPeak[i];
+    out_buf[218] = t.deskMasterPeakL;
+    out_buf[219] = t.deskMasterPeakR;
+
+    int off = 220;
+    for (int m = 0; m < maxMods; ++m) {
+        const auto& mt = t.modules[m];
+        out_buf[off] = static_cast<float>(mt.moduleId);
+        for (int p = 0; p < 16; ++p) out_buf[off + 1 + p] = mt.inPeak[p];
+        for (int p = 0; p < 16; ++p) out_buf[off + 17 + p] = mt.outPeak[p];
+        for (int a = 0; a < 4; ++a) out_buf[off + 33 + a] = mt.aux[a];
+        off += 37;
+    }
+    out_buf[off++] = static_cast<float>(recorderStatus());
+    out_buf[off++] = static_cast<float>(midi.inputBars.load() & 0xffffff);
+    return off;
+}
+
 EngineTelemetry Engine::readTelemetry() const noexcept {
-    const int idx = telemetryReadIdx_.load(std::memory_order_acquire);
-    return telemetryBuf_[idx];
+    std::lock_guard<std::mutex> lock(telemetryReaders_);
+    int idx;
+    do {
+        idx = telemetryReadIdx_.load();
+        reading_.store(idx);
+    } while (idx != telemetryReadIdx_.load());
+    const auto result = telemetryBuf_[idx];
+    displayedFrame_.store(result.frameCounter, std::memory_order_relaxed);
+    reading_.store(-1);
+    return result;
 }
 
 void Engine::loadDefaultFenixPatch() {

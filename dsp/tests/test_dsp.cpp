@@ -958,7 +958,7 @@ int main() {
     {
         std::vector<float> buf(256 * 2, 0.0f);
         int tested = 0;
-        constexpr int kModuleCount = static_cast<int>(ModuleType::OSC_RING2) + 1;
+        constexpr int kModuleCount = static_cast<int>(ModuleType::CV_CALC) + 1;
         for (int t = 0; t < kModuleCount; ++t) {
             const auto mt = static_cast<ModuleType>(t);
             Engine eng(SR);
@@ -1003,9 +1003,9 @@ int main() {
             }
             tested++;
         }
-        if (tested != 113) return fail("Expected 113 module types in torture fuzz");
-        std::cout << "[PASS] 113-Module Torture Fuzz (hot inputs + CV Expander + feedback + 0/0.5/1 sweeps): "
-                  << tested << "/113 finite & bounded!\n";
+        if (tested != 122) return fail("Expected 122 module types in torture fuzz");
+        std::cout << "[PASS] 122-Module Torture Fuzz (hot inputs + CV Expander + feedback + 0/0.5/1 sweeps): "
+                  << tested << "/122 finite & bounded!\n";
     }
 
     // 21. 44.1 kHz Sample-Rate Accuracy + Clickless Preset-Swap Fade-In Ramp

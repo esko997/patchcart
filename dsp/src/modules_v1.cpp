@@ -187,17 +187,11 @@ void TapeRecorderMod::process(const ProcessContext& ctx) noexcept {
     if (ctx.recorder) {
         if (savePulse != lastSavePulse_) {
             lastSavePulse_ = savePulse;
-            ctx.recorder->requestFinalize();
+            lastArm_ = arm;
+            ctx.recorder->select(id(), false);
         } else if (arm != lastArm_) {
             lastArm_ = arm;
-            ctx.recorder->requestRecord(arm);
-        }
-        if (ctx.inputConnected[2]) {
-            bool prevHigh = gateTrig_.high;
-            for (int i = 0; i < ctx.blockSize; ++i) gateTrig_.process(ctx.inputs[2][i]);
-            if (gateTrig_.high != prevHigh) {
-                ctx.recorder->notifyGateEdge(gateTrig_.high);
-            }
+            ctx.recorder->select(id(), arm);
         }
     }
 
@@ -221,9 +215,21 @@ void TapeRecorderMod::process(const ProcessContext& ctx) noexcept {
     peakR_ = pkR;
 
     if (ctx.recorder) {
-        ctx.recorder->pushBlock(normL, normR, ctx.blockSize);
-        lastRecActive_ = ctx.recorder->isRecording();
-        lastRecSec_ = ctx.recorder->recordedSeconds();
+        int start = 0;
+        // Split at each edge. A trigger shorter than a block is still a take.
+        if (ctx.inputConnected[2] || gateTrig_.high) {
+            for (int i = 0; i < ctx.blockSize; ++i) {
+                const bool wasHigh = gateTrig_.high;
+                gateTrig_.process(ctx.inputConnected[2] ? ctx.inputs[2][i] : 0.f);
+                if (gateTrig_.high == wasHigh) continue;
+                if (i > start) ctx.recorder->pushBlock(id(), normL+start, normR+start, i-start);
+                ctx.recorder->select(id(), gateTrig_.high);
+                start = i;
+            }
+        }
+        ctx.recorder->pushBlock(id(), normL+start, normR+start, ctx.blockSize-start);
+        lastRecActive_ = ctx.recorder->owns(id());
+        if (lastRecActive_) lastRecSec_ = ctx.recorder->recordedSeconds();
     }
 }
 

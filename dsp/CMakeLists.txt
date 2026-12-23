@@ -19,6 +19,8 @@ add_library(patchcart_dsp STATIC
     src/modules_v10.cpp
     src/modules_v11.cpp
     src/wav_recorder.cpp
+    src/takes.cpp
+    src/live.cpp
     src/engine.cpp
 )
 
@@ -33,8 +35,22 @@ else()
 endif()
 
 option(PATCHCART_BUILD_TESTS "Build native DSP test and benchmark binary" ON)
-if (PATCHCART_BUILD_TESTS AND NOT ANDROID)
+if (NOT ANDROID)
     find_package(Threads REQUIRED)
+    target_link_libraries(patchcart_dsp PUBLIC Threads::Threads)
+endif()
+
+if (PATCHCART_BUILD_TESTS AND NOT ANDROID)
+    enable_testing()
     add_executable(patchcart_dsp_test tests/test_dsp.cpp)
-    target_link_libraries(patchcart_dsp_test PRIVATE patchcart_dsp Threads::Threads)
+    target_link_libraries(patchcart_dsp_test PRIVATE patchcart_dsp)
+    add_executable(patchcart_live_test tests/test_live.cpp)
+    target_link_libraries(patchcart_live_test PRIVATE patchcart_dsp)
+    add_test(NAME rack COMMAND patchcart_dsp_test)
+    add_test(NAME live COMMAND patchcart_live_test)
+endif()
+
+if (NOT ANDROID)
+    add_executable(patchcart_render ../cli/render.cpp)
+    target_link_libraries(patchcart_render PRIVATE patchcart_dsp)
 endif()

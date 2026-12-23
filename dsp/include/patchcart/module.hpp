@@ -1,12 +1,16 @@
 #pragma once
 
 #include "dsp_types.hpp"
+#include "midi.hpp"
 #include <atomic>
 #include <cstring>
 
 namespace patchcart {
 
 struct ProcessContext {
+    const struct SampleBank* bank = nullptr;
+    const struct SampleBank* impulse = nullptr;
+    MidiPort* midi = nullptr;
     float sampleRate = 48000.0f;
     float invSampleRate = 1.0f / 48000.0f;
     int blockSize = BLOCK_SIZE;
@@ -87,6 +91,7 @@ public:
     }
     virtual ~Module() = default;
 
+    virtual void seedRandom(uint32_t) noexcept {}
     int32_t id() const noexcept { return id_; }
     ModuleType type() const noexcept { return type_; }
     int numInputs() const noexcept { return numInputs_; }
