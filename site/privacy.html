@@ -19,7 +19,7 @@
 
   <main>
     <div class="card">
-      <h3>Effective Date: December 3, 2026 · App ID: <code>org.patchcart</code></h3>
+      <h3>Effective December 23, 2026 · App ID <code>org.patchcart</code></h3>
       <p><strong>Summary:</strong> PatchCart is a 100% offline modular synthesizer. We do not collect, store, transmit, sell, or share any personal data, analytics, telemetry, crash reports, advertising identifiers, or audio recordings. PatchCart does not request Android's <code>INTERNET</code> permission.</p>
     </div>
 
@@ -35,6 +35,8 @@
     <div class="card">
       <ul>
         <li>Patches, autosaves, preferences, and WAV takes stay locally on your device.</li>
+        <li>MIDI ports start disconnected. Selecting an output lets a patch send notes, controller values and clock or transport messages to that port. Learned input mappings are stored in local preferences. Use <code>CONF → MIDI</code> to disconnect.</li>
+        <li>Loading a sample or impulse response reads the WAV you choose. Shared patches include settings and scene data. They do not embed your recordings.</li>
         <li>Android backup rules allowlist only saved patches (<code>patches/</code>) and preferences (<code>prefs/</code>), excluding WAV recordings and temporary caches.</li>
         <li>Patch sharing, JSON import (SAF), and WAV export to <code>Music/PatchCart/</code> happen strictly at your request via Android's system dialogs.</li>
       </ul>

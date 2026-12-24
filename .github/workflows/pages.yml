@@ -39,7 +39,9 @@ jobs:
                    _site/screenshots/01-rack-cv-expander.png \
                    _site/screenshots/02-mixing-desk.png \
                    _site/screenshots/03-harmonic-vocoder.png \
-                   _site/screenshots/04-blueprint-guide.png; do
+                   _site/screenshots/04-blueprint-guide.png \
+                   _site/screenshots/05-six-sends.png \
+                   _site/screenshots/06-take-library.png; do
             test -s "$f"
           done
       - uses: actions/upload-pages-artifact@v3

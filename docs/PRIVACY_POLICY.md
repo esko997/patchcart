@@ -1,6 +1,7 @@
 # PatchCart Privacy Policy
 
-**Effective Date:** December 3, 2026  
+**Effective December 23, 2026**
+
 **App Name:** PatchCart (`org.patchcart`)  
 **Source Repository:** https://github.com/esko997/patchcart  
 
@@ -26,6 +27,8 @@ PatchCart requests only two optional hardware permissions:
    - Used solely for optional mechanical haptic feedback when turning knobs, snapping to musical pitch notches, or interacting with controls (adjustable or disableable anytime in `CONF` → `HAPTICS`).
 
 ## Local Files, Backups & User-Initiated Sharing
+- MIDI ports start disconnected. Choosing an output lets the patch send notes, controller values and clock or transport messages to that port. Learned input mappings are stored in local preferences. Use **CONF → MIDI** to disconnect.
+- Loading a sample or impulse response reads the WAV you choose. Shared patch files contain settings and scene data. They do not embed your recordings.
 - Patches, autosaves, preferences, and 24-bit WAV takes are stored locally on your device.
 - Standard Android device backup rules back up only your saved patches and app preferences (`patches/` and `prefs/`), excluding audio recordings and temporary cache files.
 - When you tap **Share** or **Export to Music** (`MediaStore` → `Music/PatchCart/`), or **Import JSON** (Android Storage Access Framework), files are transferred strictly at your request using Android's built-in system dialogs.

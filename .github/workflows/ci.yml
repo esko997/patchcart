@@ -13,12 +13,31 @@ jobs:
       - uses: actions/checkout@v4
       - name: Configure & build C++20 DSP tests
         run: |
-          cmake -S dsp -B dsp/build -DCMAKE_BUILD_TYPE=Release
+          cmake -S dsp -B dsp/build -DCMAKE_BUILD_TYPE=Release -DPATCHCART_STATIC_CLI=ON
           cmake --build dsp/build --parallel 4
       - name: Run DSP tests and benchmarks
         run: (cd dsp/build && ./patchcart_dsp_test && ./patchcart_live_test)
       - name: Check offline renders, samples, scenes and stems
         run: python3 cli/test_render.py
+      - name: Package and check the standalone Linux CLI outside the source tree
+        run: |
+          set -euo pipefail
+          v=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          test -n "$v"
+          mkdir -p dist
+          archive="dist/PatchCart-$v-cli-linux-x86_64.tar.gz"
+          python3 cli/package.py dsp/build/patchcart_render "$archive"
+          tmp=$(mktemp -d)
+          tar -xzf "$archive" -C "$tmp"
+          cd "$tmp/patchcart-cli"
+          ./patchcart inspect examples/six-sends.patchcart.json
+          ./patchcart render examples/six-sends.patchcart.json --duration 0.1 -o test.wav
+          test -s test.wav
+      - uses: actions/upload-artifact@v4
+        with:
+          name: patchcart-linux-cli
+          path: dist/PatchCart-*-cli-linux-x86_64.tar.gz
+          if-no-files-found: error
 
   android-and-core:
     runs-on: ubuntu-24.04
@@ -63,6 +82,13 @@ jobs:
           APK="app/build/outputs/apk/beta/app-beta.apk"
           test -s "$AAB"
           test -s "$APK"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/zipalign" -c -P 16 4 "$APK"
+          "$tools/apksigner" verify --print-certs "$APK"
+          if [ -n "${PATCHCART_KEYSTORE_PATH:-}" ]; then
+            jarsigner -verify "$AAB"
+            keytool -printcert -jarfile "$AAB"
+          fi
           unzip -q -o "$AAB" "base/lib/*/*.so" -d "$tmp"
           READELF=$(find "$ANDROID_HOME/ndk/27.0.12077973" -name llvm-readelf | head -n 1)
           test -n "$READELF"

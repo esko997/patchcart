@@ -1,6 +1,8 @@
 # PatchCart Live
 
-This development build has 122 modules. The optional Android preview uses the name **PatchCart Live**, package `org.patchcart.live`, and a separate library and autosave. Build it with `./gradlew -PlivePreview :app:assembleBeta`. It uses the debug signing key. The normal builds keep their existing application ID.
+[PatchCart v1.3.0](https://github.com/esko997/patchcart/releases/tag/v1.3.0) brings the rack to 122 modules. Choose **Rack Pilot** to hear a patch right away, **Six Sends** to control an instrument or **Take Bloom** to play a recording.
+
+The Android APK updates v1.2.0 in place. If you used the separate **PatchCart Live** preview (`org.patchcart.live`), export your patches and recordings from that app before removing it. Its library and autosave stay separate from PatchCart (`org.patchcart`).
 
 ## Play a first set
 
@@ -77,7 +79,15 @@ Load **PATCH → TAKE BLOOM**. Choose a recording under **CONF → TAKE LIBRARY 
 
 ## Render on Linux
 
-From the repository root, build the C++ worker and use the Python 3.9+ frontend. No audio, MIDI or display server is needed.
+Download the Linux x86_64 CLI archive from the [release page](https://github.com/esko997/patchcart/releases/latest). The bundle includes a native worker, three example patches and the module catalog. It requires Python 3.9 or later. No audio, MIDI or display server is needed.
+
+```bash
+tar -xzf PatchCart-1.3.0-cli-linux-x86_64.tar.gz
+cd patchcart-cli
+./patchcart inspect examples/six-sends.patchcart.json
+```
+
+To build from source instead, run these commands from the repository root.
 
 ```bash
 cmake -S dsp -B dsp/build -DCMAKE_BUILD_TYPE=Release

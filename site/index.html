@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PatchCart — 113-Module Pixel-Art Modular Synthesizer</title>
-  <meta name="description" content="113-module GPL-3.0 pixel-art modular synthesizer for Android and Linux x86_64.">
+  <title>PatchCart — 122-Module Pixel-Art Modular Synthesizer</title>
+  <meta name="description" content="122-module GPL-3.0 pixel-art modular synthesizer for Android and Linux x86_64.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -23,13 +23,13 @@
           <circle cx="74" cy="74" r="7" fill="#FF6FA8"/>
           <path d="M34 74 Q54 96 74 74" fill="none" stroke="#FFC53D" stroke-width="6" stroke-linecap="round"/>
         </svg>
-        PATCHCART v1.2.0
+        PATCHCART v1.3.0
       </a>
       <nav class="nav">
         <a href="#start">Quick Start</a>
         <a href="#controls">Controls</a>
         <a href="#features">Features</a>
-        <a href="#modules">113 Modules</a>
+        <a href="#modules">122 Modules</a>
         <a href="privacy.html">Privacy</a>
         <a href="https://github.com/esko997/patchcart">GitHub</a>
       </nav>
@@ -41,22 +41,31 @@
       <div class="hero-top">
         <div>
           <h1>PATCHCART</h1>
-          <p>A 113-module pixel-art Eurorack synthesizer for Android (phones, tablets, foldables, dual-screen handhelds) and Linux <code>x86_64</code> AppImage. Pure C++20 DSP, audio-rate modulation everywhere, zero cloud.</p>
+          <p>Build a modular synthesizer on Android or Linux, control a MIDI instrument and turn recordings into new patches. All 122 modules run offline on the same C++ engine.</p>
         </div>
       </div>
       <div class="badges">
-        <span class="badge gold">113 Brand-Clean Modules</span>
+        <span class="badge gold">122 Brand-Clean Modules</span>
         <span class="badge mint">100% Offline · No Internet Permission</span>
         <span class="badge">GPL-3.0-or-later</span>
         <span class="badge">Made with AI</span>
       </div>
       <div class="cta-row">
-        <a class="btn primary" href="https://github.com/esko997/patchcart/releases/latest">Download v1.2.0 (Android APK &amp; Linux AppImage)</a>
+        <a class="btn primary" href="https://github.com/esko997/patchcart/releases/latest">Downloads · Android APK, Linux AppImage &amp; CLI</a>
+        <a class="btn" href="https://github.com/esko997/patchcart/blob/main/docs/LIVE.md">MIDI &amp; Rendering Guide</a>
         <a class="btn" href="https://github.com/esko997/patchcart">Source Code on GitHub</a>
       </div>
     </section>
 
     <section class="grid-2" aria-label="Screenshots">
+      <figure>
+        <img src="screenshots/05-six-sends.png" alt="Six Sends scene controls and MIDI macros for CC20 through CC25">
+        <figcaption>Six Sends maps six macros to MIDI controllers. Save eight scenes and fade between them.</figcaption>
+      </figure>
+      <figure>
+        <img src="screenshots/06-take-library.png" alt="Take Library waveform with a playhead and trim points">
+        <figcaption>Preview a take, mark its start and end, then trim a copy or load it into a sampler.</figcaption>
+      </figure>
       <figure>
         <img src="screenshots/01-rack-cv-expander.png" alt="PatchCart rack with CV Expander Wing">
         <figcaption>Rack + Bolted-On CV Expander Wing with per-jack bipolar attenuverters.</figcaption>
@@ -88,7 +97,7 @@
       <div class="card">
         <h3>Patches, Prebuilt Systems &amp; Export</h3>
         <ul>
-          <li>Open <code>PATCH</code> for 3 tabs: <strong>PRESETS (5)</strong> live jams, <strong>SYSTEMS (5)</strong> unpatched starting rigs + Blank Skiff, and <strong>MY SAVES</strong>.</li>
+          <li>Open <code>PATCH</code> for eight featured <strong>PRESETS</strong>, five unpatched <strong>SYSTEMS</strong> plus a blank skiff, and <strong>MY SAVES</strong>.</li>
           <li><strong>Share / Import:</strong> Copy ultra-compact <code>PC1:</code> share codes or full JSON straight from <code>PATCH</code>, paste either format back in, or share/import <code>.patchcart.json</code> files.</li>
           <li><strong>24-bit WAV Recording:</strong> Arm <code>REC·1</code> or <code>DESK</code> Master Rec. Export to <code>Music/PatchCart/</code> on Android (in <code>CONF</code>), or find takes in <code>~/.local/share/PatchCart/takes/</code> on Linux.</li>
         </ul>
@@ -131,8 +140,18 @@
     <h2 id="features">Core Features</h2>
     <div class="grid-2">
       <div class="card">
+        <h3>Scenes &amp; MIDI</h3>
+        <p>Open <strong>Rack Pilot</strong> and tap <code>MACR</code> to try the eight scenes. Recall six macro positions and Desk mutes immediately or on the next bar. Learn incoming MIDI controls with the CC buttons.</p>
+        <p>To control hardware, first load <strong>Six Sends</strong>. Select an output under <code>CONF → MIDI</code> and map channel 1, CC20 to the first control. This patch is silent locally. <code>PANIC</code> stops MIDI and disconnects.</p>
+      </div>
+      <div class="card">
+        <h3>Sampling &amp; Offline Rendering</h3>
+        <p>Open <strong>Take Bloom</strong>, then choose a recording under <code>CONF → TAKE LIBRARY → SAMPLE</code>. Switch scenes to hear the loop, the grains or both.</p>
+        <p>The Linux x86_64 CLI can inspect a patch or export a 24-bit WAV, individual Desk channels and MIDI files. The <a href="https://github.com/esko997/patchcart/blob/main/docs/LIVE.md#render-on-linux">rendering guide</a> uses the three patches included in the download.</p>
+      </div>
+      <div class="card">
         <h3>Bolted-On CV Wings &amp; Live Mod Dots</h3>
-        <p>Open <code>EDIT</code> → <strong>Expand CV Wing</strong> on any module to bolt on modulation jacks + bipolar attenuverters (<code>-100%</code> to <code>+100%</code>) for every un-CV'd knob. Every CV-modulated knob across all 113 modules (built-in CV jacks and CV Expander wings alike) displays a live yellow modulation rim dot.</p>
+        <p>Open <code>EDIT</code> → <strong>Expand CV Wing</strong> on any module to bolt on modulation jacks + bipolar attenuverters (<code>-100%</code> to <code>+100%</code>) for every un-CV'd knob. Every CV-modulated knob across all 122 modules (built-in CV jacks and CV Expander wings alike) displays a live yellow modulation rim dot.</p>
       </div>
       <div class="card">
         <h3>Studio Wide Mode &amp; Folding</h3>
@@ -156,18 +175,18 @@
       </div>
     </div>
 
-    <h2 id="modules">113-Module Roster</h2>
+    <h2 id="modules">122-Module Roster</h2>
     <table>
       <tr><th>VOX (8)</th><td><code>PLUK·1</code> · <code>ACID·3</code> · <code>BELL·2</code> · <code>DRON·3</code> · <code>FORM·1</code> · <code>CHIP·4</code> · <code>RESO·3</code> · <code>CENT·3</code></td></tr>
       <tr><th>DRUM (7)</th><td><code>POP·K</code> · <code>MTL·78</code> · <code>MINI·P</code> · <code>ZAP·1</code> · <code>CLNG·1</code> · <code>BONG·2</code> · <code>BRK·8</code></td></tr>
-      <tr><th>OSC (11)</th><td><code>VCO·1</code> · <code>VCO·2</code> · <code>CXO·1</code> · <code>ALIS·1</code> · <code>FDIV·2</code> · <code>WAVE·1</code> · <code>HARM·8</code> · <code>PD·1</code> · <code>PHAS·2</code> · <code>QVCO·4</code> · <code>RING·2</code></td></tr>
+      <tr><th>OSC (12)</th><td><code>VCO·1</code> · <code>VCO·2</code> · <code>CXO·1</code> · <code>PLL·1</code> · <code>ALIS·1</code> · <code>FDIV·2</code> · <code>WAVE·1</code> · <code>HARM·8</code> · <code>PD·1</code> · <code>PHAS·2</code> · <code>QVCO·4</code> · <code>RING·2</code></td></tr>
       <tr><th>FILT (9)</th><td><code>VCF·1</code> · <code>VCF·2</code> · <code>LPG·2</code> · <code>FFB·4</code> · <code>JUN·6</code> · <code>SK·20</code> · <code>SEM·12</code> · <code>DIO·18</code> · <code>OTA·2</code></td></tr>
       <tr><th>ENV (6)</th><td><code>ENV·1</code> · <code>ENV·2</code> · <code>QAD·4</code> · <code>SLOP·2</code> · <code>FUNC·4</code> · <code>MSEG·1</code></td></tr>
-      <tr><th>MOD (12)</th><td><code>LFO·1</code> · <code>VCA·2</code> · <code>NOIS·1</code> · <code>PLL·1</code> · <code>WOBL·1</code> · <code>QUAD·L</code> · <code>CURV·8</code> · <code>CHAO·1</code> · <code>VCA·4</code> · <code>OCTA·8</code> · <code>WOGL·1</code> · <code>CP3·3</code></td></tr>
-      <tr><th>FX (15)</th><td><code>DLY·1</code> · <code>FOLD·1</code> · <code>REV·1</code> · <code>PHS·1</code> · <code>COMB·1</code> · <code>CRSH·1</code> · <code>RAIN·8</code> · <code>CLUD·1</code> · <code>GRAN·1</code> · <code>TAPE·3</code> · <code>DYN·2</code> · <code>VOC·8</code> · <code>DRIV·1</code> · <code>FLNG·1</code> · <code>LOOP·4</code></td></tr>
-      <tr><th>SEQ (14)</th><td><code>SEQ·8</code> · <code>CLK·D</code> · <code>EUCL·4</code> · <code>BRST·1</code> · <code>LANE·8</code> · <code>GRID·8</code> · <code>CART·4</code> · <code>TURG·1</code> · <code>POLY·6</code> · <code>MARK·1</code> · <code>SWNG·4</code> · <code>STAG·8</code> · <code>DICE·1</code> · <code>PROB·4</code></td></tr>
-      <tr><th>CV (20)</th><td><code>UTIL·1</code> · <code>SW·4</code> · <code>QNT·2</code> · <code>SLW·2</code> · <code>ADD·P</code> · <code>SM·4</code> · <code>LFSR·1</code> · <code>COMP·1</code> · <code>POL·2</code> · <code>XFAD·2</code> · <code>BOOL·4</code> · <code>MTX·3</code> · <code>SHFT·4</code> · <code>PROG·4</code> · <code>CHRD·3</code> · <code>SH·2</code> · <code>ALU·8</code> · <code>TOOL·6</code> · <code>VOIC·4</code> · <code>MRPH·4</code></td></tr>
-      <tr><th>PLAY (11)</th><td><code>BUS·6</code> · <code>OUT·M</code> · <code>KEYS·1</code> · <code>REC·1</code> · <code>SCOP·2</code> · <code>MIC·1</code> · <code>MIX·4</code> · <code>JOY·1</code> · <code>TUN·1</code> · <code>DSK·4</code> · <code>ESP·1</code></td></tr>
+      <tr><th>MOD (15)</th><td><code>LFO·1</code> · <code>BUS·6</code> · <code>VCA·2</code> · <code>UTIL·1</code> · <code>LFSR·1</code> · <code>NOIS·1</code> · <code>WOBL·1</code> · <code>QUAD·L</code> · <code>CURV·8</code> · <code>CHAO·1</code> · <code>VCA·4</code> · <code>OCTA·8</code> · <code>WOGL·1</code> · <code>CP3·3</code> · <code>MOVE·4</code></td></tr>
+      <tr><th>FX (17)</th><td><code>DLY·1</code> · <code>FOLD·1</code> · <code>REV·1</code> · <code>PHS·1</code> · <code>COMB·1</code> · <code>CRSH·1</code> · <code>RAIN·8</code> · <code>CLUD·1</code> · <code>GRAN·1</code> · <code>TAPE·3</code> · <code>DYN·2</code> · <code>VOC·8</code> · <code>DRIV·1</code> · <code>FLNG·1</code> · <code>LOOP·4</code> · <code>GRAIN·1</code> · <code>IR·1</code></td></tr>
+      <tr><th>SEQ (15)</th><td><code>SEQ·8</code> · <code>CLK·D</code> · <code>EUCL·4</code> · <code>BRST·1</code> · <code>LANE·8</code> · <code>GRID·8</code> · <code>CART·4</code> · <code>TURG·1</code> · <code>POLY·6</code> · <code>MARK·1</code> · <code>SWNG·4</code> · <code>STAG·8</code> · <code>DICE·1</code> · <code>PROB·4</code> · <code>SYNC·1</code></td></tr>
+      <tr><th>CV (20)</th><td><code>SW·4</code> · <code>QNT·2</code> · <code>SLW·2</code> · <code>ADD·P</code> · <code>SM·4</code> · <code>COMP·1</code> · <code>POL·2</code> · <code>XFAD·2</code> · <code>BOOL·4</code> · <code>MTX·3</code> · <code>SHFT·4</code> · <code>PROG·4</code> · <code>CHRD·3</code> · <code>SH·2</code> · <code>ALU·8</code> · <code>TOOL·6</code> · <code>VOIC·4</code> · <code>MRPH·4</code> · <code>SCENE·8</code> · <code>CALC·1</code></td></tr>
+      <tr><th>PLAY (13)</th><td><code>OUT·M</code> · <code>KEYS·1</code> · <code>REC·1</code> · <code>SCOP·2</code> · <code>MIC·1</code> · <code>MIX·4</code> · <code>JOY·1</code> · <code>TUN·1</code> · <code>DSK·4</code> · <code>ESP·1</code> · <code>MIDI·1</code> · <code>SEND·4</code> · <code>SMP·1</code></td></tr>
     </table>
 
     <div class="note">
@@ -176,7 +195,7 @@
   </main>
 
   <footer>
-    <span>PatchCart v1.2.0 · GPL-3.0-or-later</span>
+    <span>PatchCart v1.3.0 · GPL-3.0-or-later</span>
     <span>
       <a href="privacy.html">Privacy Policy</a> ·
       <a href="https://github.com/esko997/patchcart">GitHub</a> ·

@@ -5,13 +5,13 @@
 A 122-module pixel-art Eurorack synthesizer for **Android** (phones, tablets, foldables, dual-screen handhelds) and **Linux `x86_64` AppImage**, built on [cartridge-ui](https://github.com/esko997/cartridge-ui) with a pure C++20 DSP engine (`±5 V` audio, `1 V/oct` pitch, audio-rate modulation everywhere, 100% offline).
 
 - **Docs & Quick Start Guide:** [esko997.github.io/patchcart](https://esko997.github.io/patchcart/)
-- **Downloads (`v1.2.0`):** [GitHub Releases](https://github.com/esko997/patchcart/releases/latest) (Android APK & Linux `x86_64` AppImage)
+- [Download PatchCart](https://github.com/esko997/patchcart/releases/latest) for Android (APK) or Linux `x86_64` (AppImage or standalone CLI).
 
 ---
 
-## Live preview
+## Live performance and offline rendering in v1.3.0
 
-[Read the live performance and rendering guide](docs/LIVE.md) for the features in this branch. The download above is the earlier stable release.
+[Follow the guide](docs/LIVE.md) to play your first set, connect a MIDI instrument or render a patch from the terminal.
 
 - Play **Rack Pilot** locally, or send its notes, clock and modulation to a MIDI instrument. **Six Sends** is a silent six-macro controller for an external rig.
 - Store eight scenes, fade between macro positions, recall Desk mutes on the next bar and learn incoming CCs. The taller performance layout adds six touch faders.
@@ -19,6 +19,10 @@ A 122-module pixel-art Eurorack synthesizer for **Android** (phones, tablets, fo
 - Inspect JSON patches and render 24-bit stereo WAV, Desk stems and MIDI files without opening an audio device.
 
 ## Screenshots
+
+| Six Sends performance scenes | Take Library |
+| :---: | :---: |
+| ![Six macro controls mapped to CC20–25](docs/screenshots/05-six-sends.png) | ![Take preview with waveform and trim points](docs/screenshots/06-take-library.png) |
 
 | Rack + CV Expander Wing | 16-Channel Mixing Desk (`DESK` / `F4`) |
 | :---: | :---: |
@@ -45,6 +49,7 @@ A 122-module pixel-art Eurorack synthesizer for **Android** (phones, tablets, fo
 
 ```bash
 # Native C++20 DSP tests & benchmarks
+git submodule update --init --recursive
 cmake -S dsp -B dsp/build -DPATCHCART_BUILD_TESTS=ON
 cmake --build dsp/build --parallel 2
 (cd dsp/build && ctest --output-on-failure)
