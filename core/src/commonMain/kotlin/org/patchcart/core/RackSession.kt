@@ -4,7 +4,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.cartridgeui.Cart
 import org.cartridgeui.CartTheme
-import org.cartridgeui.HitMap
 import kotlin.math.PI
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -16,7 +15,7 @@ enum class TouchBarMode(val label: String) { AUTO("AUTO"), ON("ON"), OFF("OFF") 
 enum class KnobLoupeMode(val label: String) { ON("ON"), TOUCH("TOUCH"), OFF("OFF") }
 enum class HapticStrength(val label: String) { OFF("OFF"), SOFT("SOFT"), CRISP("CRISP"), STRONG("STRONG") }
 enum class SplitViewMode(val label: String) { AUTO("AUTO"), ON("ON"), OFF("OFF") }
-enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE, WELCOME }
+enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE, WELCOME, PICK_MODULE_TO_EDIT }
 
 data class PerfPadBinding(
     val modId: Int,
@@ -65,6 +64,7 @@ object TargetId {
     const val HDR_LOCK = 119
     const val HDR_PAN_MODE = 120
     const val HDR_ORGANIZE = 121
+    const val HDR_DECK_MUTE = 122
     const val HDR_TAB_BASE = 200 // + caseIndex
 
     // Performance Switchboard & Mixing Desk virtual module IDs
@@ -127,8 +127,16 @@ data class ModuleRect(
 class RackViewport(
     val displayIndex: Int,
     var caseIndex: Int = displayIndex,
-    var mode: ViewportMode = ViewportMode.RACK,
+    mode: ViewportMode = ViewportMode.RACK,
 ) {
+    var mode = mode
+        set(value) {
+            if (value == field) return
+            field = value
+            // SELECT may be followed by a direction or A before there is a frame of the new deck.
+            hits.clear()
+            focusTargetId = -1
+        }
     var scrollX: Int = 0
     var scrollY: Int = 0
     var maxScrollX: Int = 0
@@ -140,10 +148,23 @@ class RackViewport(
     var zoomOutSteps: Int = 0
     /** Maximum integer zoom-out steps available for this display's resolution (down to 1×). */
     var maxZoomOutSteps: Int = 4
+    /** Remember the module on this skiff while the cursor travels along the fixed bar. */
+    internal var lastRackTargetId: Int = -1
+        private set
+    internal var beforeHeader = -1
     var focusTargetId: Int = -1
+        set(value) {
+            field = value
+            if (value < 0) {
+                lastRackTargetId = -1
+                beforeHeader = -1
+            } else if (mode == ViewportMode.RACK && TargetId.modId(value) in 1 until 0xFE00) {
+                lastRackTargetId = value
+            }
+        }
     var pendingJackId: Int = -1
     var activeRowIndex: Int = 0
-    val hits = HitMap()
+    val hits = RackHitMap(this)
     val moduleRects = ArrayList<ModuleRect>(32)
     /** Drawn `(rowIdx, topY)` pairs for each visible/layout 3U row (used by drag-to-reorder & safe skiff-rail panning). */
     val rowTops = ArrayList<Pair<Int, Int>>(8)
@@ -212,6 +233,16 @@ class RackSession(
 
     // Cartridge modal menu state (drawn on activeDisplay)
     var menuKind: MenuKind = MenuKind.NONE
+        set(value) {
+            if (value == field) return
+            // A whole sequence of button events may arrive before the next animation frame.
+            // Never let the take grid, a pending tap or the previous list drive a new modal.
+            if (library) closeLibrary()
+            menuTouchActive = false
+            menuScrollOffset = -1
+            menuWheelAccum = 0
+            field = value
+        }
     var helpOverlayHeld: Boolean = false
     var menuCategory: Int = 0
     var menuCursor: Int = 0
@@ -756,10 +787,11 @@ class RackSession(
             }
             return
         }
+        onButtonAUp(nowMs)
         if (dualDisplayActive) {
             activeDisplay = 1 - activeDisplay
             val vp = activeViewport()
-            if (vp.focusTargetId < 0) vp.focusTargetId = vp.hits.firstId()
+            vp.focusTargetId = vp.hits.restoreFocus(vp.focusTargetId)
             setStatus("FOCUS: DISPLAY ${activeDisplay + 1}", nowMs)
         } else {
             val vp = viewports[0]
@@ -771,18 +803,19 @@ class RackSession(
     }
 
     fun toggleOverviewOnSecondary(nowMs: Long) {
+        if (menuKind != MenuKind.NONE) return
         if (!dualDisplayActive) {
             togglePerformMode(0, nowMs)
             return
         }
         val vp = viewports[1]
+        if (activeDisplay == 1) onButtonAUp(nowMs)
         vp.mode = when (vp.mode) {
             ViewportMode.RACK -> ViewportMode.PERFORM
             ViewportMode.PERFORM -> ViewportMode.DESK
             ViewportMode.DESK -> ViewportMode.OVERVIEW
             ViewportMode.OVERVIEW -> ViewportMode.RACK
         }
-        vp.focusTargetId = -1
         val lbl = if (vp.mode == ViewportMode.PERFORM) "MACR" else vp.mode.name
         setStatus("BOTTOM: $lbl", nowMs)
     }
@@ -790,7 +823,6 @@ class RackSession(
     fun togglePerformMode(displayIndex: Int, nowMs: Long) {
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         vp.mode = if (vp.mode == ViewportMode.PERFORM) ViewportMode.RACK else ViewportMode.PERFORM
-        vp.focusTargetId = -1
         if (vp.mode == ViewportMode.PERFORM) macroLearnIdx = -1
         setStatus(if (vp.mode == ViewportMode.PERFORM) "MACRO SWITCHBOARD" else "RACK VIEW", nowMs)
     }
@@ -798,7 +830,6 @@ class RackSession(
     fun toggleDeskMode(displayIndex: Int, nowMs: Long) {
         val vp = viewports[displayIndex.coerceIn(0, 1)]
         vp.mode = if (vp.mode == ViewportMode.DESK) ViewportMode.RACK else ViewportMode.DESK
-        vp.focusTargetId = -1
         vp.scrollX = 0
         vp.scrollY = 0
         if (vp.mode == ViewportMode.DESK) macroLearnIdx = -1
@@ -1008,13 +1039,15 @@ class RackSession(
         diagnostics.wavTakes = diagnostics.wavTakes.sortedByDescending { storage.loadBoolPref("star_$it", false) }
         library = true
         menuCursor = 0
+        menuScrollOffset = -1
         takeSelect(0)
     }
 
     fun closeLibrary() {
         dsp.takeCommand("", 0, 0, 100)
         library = false
-        menuCursor = 0
+        menuCursor = 14 // Return to the Take Library row in CONF.
+        menuScrollOffset = -1
     }
 
     fun takeAction(i: Int, now: Long) {
@@ -1286,6 +1319,7 @@ class RackSession(
     /** Triggers a crisp module border flash whenever focus crosses from one module into another. */
     fun noteFocusChange(vp: RackViewport, nowMs: Long) {
         val mid = focusedModIdForViewport(vp)
+        if (mid > 0) vp.moduleRects.firstOrNull { it.modId == mid }?.let { vp.activeRowIndex = it.rowIdx }
         if (mid > 0 && mid != focusedModId) {
             focusedModId = mid
             focusedModFlashMs = nowMs
@@ -1457,13 +1491,17 @@ class RackSession(
             dsp.readDiagnostics(diagnostics)
         }
         if (menuKind == MenuKind.MODULE_EDIT) {
-            val foc = activeViewport().focusTargetId
-            menuTargetModId = if (foc > 0) TargetId.modId(foc) else -1
-            if (menuTargetModId <= 0 || doc.moduleById(menuTargetModId) == null) {
-                menuKind = MenuKind.NONE
-                setStatus("FOCUS A MODULE FIRST", nowMs)
+            val vp = activeViewport()
+            val id = TargetId.modId(vp.lastRackTargetId)
+            val inRack = vp.mode == ViewportMode.RACK && vp.lastRackTargetId > 0 &&
+                doc.cases.getOrNull(vp.caseIndex)?.rows?.any { id in it.moduleIds } == true
+            if (!inRack || doc.moduleById(id) == null) {
+                // EDIT is also present on Desk, Macros and Overview, which have no rack selection.
+                menuKind = if (doc.modules.isEmpty()) MenuKind.NONE else MenuKind.PICK_MODULE_TO_EDIT
+                setStatus(if (menuKind == MenuKind.NONE) "ADD A MODULE FIRST" else "CHOOSE MODULE TO EDIT", nowMs)
                 return
             }
+            menuTargetModId = id
         }
         setStatus(if (menuKind == MenuKind.NONE) "CLOSED MENU" else menuKind.name.replace('_', ' '), nowMs)
     }
@@ -1507,6 +1545,7 @@ class RackSession(
 
     fun onTwoFingerPan(displayIndex: Int, deltaLogicalX: Int, deltaLogicalY: Int) {
         if (menuKind != MenuKind.NONE) {
+            if (displayIndex != activeDisplay) return
             // Two-finger drag or desktop mouse wheel smoothly scrolls the active modal menu list!
             menuWheelAccum += deltaLogicalY
             val stepPx = menuLastRowHeight.coerceAtLeast(12)
@@ -1523,12 +1562,19 @@ class RackSession(
         vp.scrollY = (vp.scrollY - deltaLogicalY).coerceIn(0, vp.maxScrollY)
     }
 
-    /** Scrolls the active modal menu list by [deltaRows] without changing or firing the highlighted row. */
-    fun scrollMenuByRows(deltaRows: Int) {
+    /** Keep the highlight attached to a visible row when switching between touch, wheel and A. */
+    private fun scrollMenuTo(start: Int) {
         val total = menuItemCount()
-        val maxStart = (total - menuLastVisibleRows).coerceAtLeast(0)
+        val visible = menuLastVisibleRows.coerceAtLeast(1)
+        menuScrollOffset = start.coerceIn(0, (total - visible).coerceAtLeast(0))
+        if (total > 0) {
+            menuCursor = menuCursor.coerceIn(menuScrollOffset, minOf(total, menuScrollOffset + visible) - 1)
+        }
+    }
+
+    fun scrollMenuByRows(deltaRows: Int) {
         val base = if (menuScrollOffset >= 0) menuScrollOffset else menuLastComputedStart
-        menuScrollOffset = (base + deltaRows).coerceIn(0, maxStart)
+        scrollMenuTo(base + deltaRows)
     }
 
     fun onPinchZoom(displayIndex: Int, zoomOutDelta: Int, nowMs: Long) {
@@ -1836,11 +1882,11 @@ class RackSession(
             vp.scrollX = 0; vp.scrollY = 0
         }
         vp.activeRowIndex = foundRow
-        // Smoothly center the module horizontally & vertically in viewport
-        val targetScrollX = (modX + m.displayWidthPx() / 2 - vp.viewW / 2).coerceIn(0, vp.maxScrollX)
-        val targetScrollY = (foundRow * (RackPainter.ROW_HEIGHT_3U + RackPainter.ROW_GAP)).coerceIn(0, vp.maxScrollY)
-        vp.scrollX = targetScrollX
-        vp.scrollY = targetScrollY
+        // The previous frame's limits may describe another skiff, or the rack before a new
+        // row was added. drawRackCase clamps these offsets against the new layout.
+        val gap = if (showTouchBar()) RackPainter.ROW_GAP_TOUCH else RackPainter.ROW_GAP
+        vp.scrollX = (modX + m.displayWidthPx() / 2 - vp.viewW / 2).coerceAtLeast(0)
+        vp.scrollY = foundRow * (RackPainter.ROW_HEIGHT_3U + gap)
         vp.focusTargetId = primaryTargetForModule(m)
         noteFocusChange(vp, nowMs)
         onHapticTick?.invoke(false)
@@ -1853,6 +1899,7 @@ class RackSession(
         m.kind == ModuleKind.BUS_6 -> TargetId.pack(TargetId.KIND_JACK_IN, m.id, 0)
         m.kind == ModuleKind.SW_MULT -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
         m.kind == ModuleKind.A151_SWITCH -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
+        m.kind == ModuleKind.A156_QUANT -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
         m.kind == ModuleKind.REC_WAV -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
         m.kind == ModuleKind.TUN_1 -> TargetId.pack(TargetId.KIND_BTN, m.id, 0)
         m.kind == ModuleKind.SHFT_4 -> TargetId.pack(TargetId.KIND_JACK_IN, m.id, 0)
@@ -2124,10 +2171,15 @@ class RackSession(
 
     fun newBlankPatch(nowMs: Long) {
         pushUndoSnapshot()
+        tutorialStep = -1
         doc = PatchDocument.blankPatch()
+        // Make the new rack visible while preserving an independent secondary deck.
+        viewports[0].mode = ViewportMode.RACK
+        activeViewport().mode = ViewportMode.RACK
         resetViewportsAndSync()
         menuKind = MenuKind.NONE
-        setStatus("NEW BLANK SKIFF", nowMs, "NEW BLANK SKIFF · Tap +MOD to add modules")
+        activeViewport().focusTargetId = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_ADD)
+        setStatus("NEW BLANK SKIFF", nowMs, "NEW BLANK SKIFF · +MOD to add modules")
     }
 
     fun loadFeaturedPreset(index: Int, nowMs: Long) {
@@ -2192,6 +2244,10 @@ class RackSession(
     fun resetPatch(nowMs: Long) = loadFactoryPreset(0, nowMs)
 
     private fun resetViewportsAndSync() {
+        cancelActiveTouchDrags()
+        heldKeyModId = -1
+        stickRotaryActive = false
+        prevFocusTargetId = -1
         fading = null
         activeScene = -1
         waitingForBar = null
@@ -2204,6 +2260,8 @@ class RackSession(
             viewports[i].caseIndex = i.coerceAtMost(doc.cases.lastIndex.coerceAtLeast(0))
             viewports[i].scrollX = 0
             viewports[i].scrollY = 0
+            viewports[i].activeRowIndex = 0
+            viewports[i].hits.clear()
             viewports[i].focusTargetId = -1
             viewports[i].pendingJackId = -1
         }
@@ -2358,13 +2416,18 @@ class RackSession(
             return
         }
         val prev = vp.focusTargetId
-        val next = vp.hits.moveSpatial(prev, dx, dy)
+        val inHeader = vp.hits.isHeader(prev)
+        // Up followed by Down is reversible even where the nearest chip is far to the right.
+        val next = if (inHeader && dy > 0 && vp.hits.isVisible(vp.beforeHeader))
+            vp.beforeHeader else vp.hits.moveSpatial(prev, dx, dy)
         if (next > 0 && next != prev) {
+            vp.beforeHeader = if (!inHeader && vp.hits.isHeader(next)) prev else -1
             vp.focusTargetId = next
             noteFocusChange(vp, nowMs)
             autoScrollToTarget(vp, next)
             describeTarget(next, nowMs)
-        } else {
+        } else if (!inHeader && !vp.hits.isPinned(prev) &&
+            (vp.mode == ViewportMode.RACK || vp.mode == ViewportMode.DESK)) {
             // If cursor is at the edge of the visible rack and more modules/rows lie off-screen, pan smoothly!
             val oldX = vp.scrollX
             val oldY = vp.scrollY
@@ -2377,14 +2440,18 @@ class RackSession(
     }
 
     private fun autoScrollToTarget(vp: RackViewport, tid: Int) {
-        val cx = vp.hits.cxOf(tid)
-        val cy = vp.hits.cyOf(tid)
+        if (TargetId.kind(tid) == TargetId.KIND_HEADER && TargetId.modId(tid) == 0) return
+        if (vp.mode != ViewportMode.RACK && vp.mode != ViewportMode.DESK) return
+        if (vp.hits.isPinned(tid)) return
+        val cx = vp.hits.focusX(tid)
+        val cy = vp.hits.focusY(tid)
+        val rightEdge = vp.hits.scrollRight
         val marginX = 36
         val marginY = 32
         if (cx < marginX && vp.scrollX > 0) {
             vp.scrollX = (vp.scrollX - (marginX - cx + 28)).coerceIn(0, vp.maxScrollX)
-        } else if (cx > vp.viewW - marginX && vp.scrollX < vp.maxScrollX) {
-            vp.scrollX = (vp.scrollX + (cx - (vp.viewW - marginX) + 28)).coerceIn(0, vp.maxScrollX)
+        } else if (cx > rightEdge - marginX && vp.scrollX < vp.maxScrollX) {
+            vp.scrollX = (vp.scrollX + (cx - (rightEdge - marginX) + 28)).coerceIn(0, vp.maxScrollX)
         }
         if (cy < 20 + marginY && vp.scrollY > 0) {
             vp.scrollY = (vp.scrollY - (20 + marginY - cy + 28)).coerceIn(0, vp.maxScrollY)
@@ -2706,7 +2773,7 @@ class RackSession(
         MenuKind.INFO -> if (library) 18 else 19 // Theme, Rack Align, Touch Bar, Split View, Knob Loupe, Haptics, Jack Click, Notches, Legacy Mods, Master Mute, 60s Guide, Undo, Redo, Organize Rack
         MenuKind.WELCOME -> 3 // Play Live Patch, 60s First Patch, Start Unpatched
         MenuKind.VALUE_PICKER -> pickerOptions.size
-        MenuKind.MODULE_JUMP -> allModulesForJump().size
+        MenuKind.MODULE_JUMP, MenuKind.PICK_MODULE_TO_EDIT -> allModulesForJump().size
         MenuKind.MODULE_GUIDE -> guideItemCount
         MenuKind.HELP, MenuKind.NONE -> 0
     }
@@ -2972,7 +3039,8 @@ class RackSession(
                 }
                 menuKind = MenuKind.NONE
             }
-            MenuKind.MODULE_JUMP -> {
+            MenuKind.MODULE_JUMP, MenuKind.PICK_MODULE_TO_EDIT -> {
+                val edit = menuKind == MenuKind.PICK_MODULE_TO_EDIT
                 val entry = allModulesForJump().getOrNull(index)
                 menuKind = MenuKind.NONE
                 if (entry != null) {
@@ -2981,7 +3049,9 @@ class RackSession(
                     if (dualDisplayActive) {
                         for (d in 0..1) if (viewports[d].caseIndex == ci) { dstDisplay = d; break }
                     }
-                    focusModuleById(dstDisplay, mod.id, nowMs, recordBreadcrumb = true)
+                    if (focusModuleById(dstDisplay, mod.id, nowMs, recordBreadcrumb = true) && edit) {
+                        openMenu(MenuKind.MODULE_EDIT, nowMs)
+                    }
                 }
             }
             MenuKind.MODULE_GUIDE -> {
@@ -3184,6 +3254,8 @@ class RackSession(
         nowMs: Long,
         isTouch: Boolean = true,
     ) {
+        // Only the screen displaying the modal has a menu hit map.
+        if (menuKind != MenuKind.NONE && displayIndex != activeDisplay) return
         activeDisplay = displayIndex.coerceIn(0, 1)
         val vp = viewports[activeDisplay]
         dragDisplay = activeDisplay
@@ -3193,7 +3265,8 @@ class RackSession(
         touchPillDisplay = -1
 
         // Overview mode click jumps primary display camera!
-        if (vp.mode == ViewportMode.OVERVIEW && menuKind == MenuKind.NONE) {
+        if (vp.mode == ViewportMode.OVERVIEW && menuKind == MenuKind.NONE &&
+            ly in Cart.HEADER until vp.viewH - Cart.FOOTER - (if (showTouchBar()) RackPainter.TOUCH_BAR_H else 0)) {
             viewports[0].scrollX = ((lx - 80) * 2).coerceAtLeast(0)
             setStatus("JUMPED TOP VIEWPORT", nowMs)
             return
@@ -3496,11 +3569,9 @@ class RackSession(
             }
             if (!menuTouchSwipedCat && kotlin.math.abs(dy) >= 7 && kotlin.math.abs(dy) >= kotlin.math.abs(dx)) {
                 menuTouchDragged = true
-                val total = menuItemCount()
-                val maxStart = (total - menuLastVisibleRows).coerceAtLeast(0)
                 val stepPx = menuLastRowHeight.coerceAtLeast(12)
                 val rowDelta = (-dy) / stepPx
-                menuScrollOffset = (menuTouchStartScroll + rowDelta).coerceIn(0, maxStart)
+                scrollMenuTo(menuTouchStartScroll + rowDelta)
             }
             return
         }
@@ -3636,6 +3707,14 @@ class RackSession(
             vp.scrollX = (dragPanStartScrollX - (lx - dragPanStartX)).coerceIn(0, vp.maxScrollX)
             vp.scrollY = (dragPanStartScrollY - (ly - dragPanStartY)).coerceIn(0, vp.maxScrollY)
         }
+    }
+
+    /** A window losing touch ownership must not confirm the row underneath the finger. */
+    fun onTouchCancel(displayIndex: Int, nowMs: Long) {
+        if (displayIndex != dragDisplay) return
+        cancelActiveTouchDrags()
+        onButtonAUp(nowMs)
+        dragDisplay = -1
     }
 
     fun onTouchUp(displayIndex: Int, lx: Int, ly: Int, nowMs: Long) {
@@ -3807,7 +3886,7 @@ class RackSession(
             sub == TargetId.HDR_NEXT_SKIFF -> switchDisplayOrCase(nowMs)
             sub == TargetId.HDR_PERF -> togglePerformMode(activeDisplay, nowMs)
             sub == TargetId.HDR_DESK -> toggleDeskMode(activeDisplay, nowMs)
-            sub == TargetId.HDR_MUTE -> toggleMasterMute(nowMs)
+            sub == TargetId.HDR_MUTE || sub == TargetId.HDR_DECK_MUTE -> toggleMasterMute(nowMs)
             sub == TargetId.HDR_LOCK -> toggleRackLock(nowMs)
             sub == TargetId.HDR_PAN_MODE -> toggleTouchPanMode(nowMs)
             sub == TargetId.HDR_ORGANIZE -> organizeActiveCase(nowMs)
@@ -4810,11 +4889,13 @@ class RackSession(
                 sub == TargetId.HDR_EDIT -> "EDIT · Move or delete focused module"
                 sub == TargetId.HDR_PERF -> "MACR · Macro dials & live switchboard"
                 sub == TargetId.HDR_DESK -> "DESK · 16-Ch Mixing Console, 3-Band EQ, Comp & WAV Rec (F4)"
-                sub == TargetId.HDR_MUTE -> if (masterMuted) "MUTE ON · Tap or L3 to unmute audio" else "MUTE · Kill all sound output (L3)"
+                sub == TargetId.HDR_MUTE || sub == TargetId.HDR_DECK_MUTE -> if (masterMuted) "MUTE ON · Tap or L3 to unmute audio" else "MUTE · Kill all sound output (L3)"
                 sub == TargetId.HDR_ORGANIZE -> "ORGN · Auto-arrange modules for shortest cables & signal flow (Undoable)"
                 sub == TargetId.HDR_ZOOM -> "ZOOM · Step integer pixel magnification"
                 sub == TargetId.HDR_INFO -> "CONF · Theme, Align, Haptics, Audio & WAV takes"
                 sub == TargetId.HDR_HELP -> "HELP · Keybinds & touch gestures"
+                sub == TargetId.HDR_LOCK -> if (rackLocked) "UNLOCK RACK" else "LOCK RACK"
+                sub >= TargetId.HDR_TAB_BASE -> "SKIFF ${sub - TargetId.HDR_TAB_BASE + 1} · Switch skiff"
                 sub == TargetId.HDR_MOD_TITLE -> "${doc.moduleById(modId)?.label ?: "MOD"} · Press A to Edit, Fold, Replace or View Guide"
                 sub == TargetId.HDR_MOD_UNFOLD -> "${doc.moduleById(modId)?.label ?: "MOD"} (FOLDED) · Press A / Tap to Unfold"
                 else -> "HEADER ACTION"

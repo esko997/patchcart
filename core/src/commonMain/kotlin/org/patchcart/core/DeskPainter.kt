@@ -38,6 +38,8 @@ internal fun RackPainter.drawDeskView(px: Px, vp: RackViewport, nowMs: Long) {
     px.frame(leftX, top, stripsAvailW, areaH, Cart.NIGHT, Cart.BAND)
 
     // Scrollable channel strips (0 until visCount)
+    vp.hits.beginDeskStrips(leftX + stripsAvailW)
+    px.setClip(leftX, top, stripsAvailW, areaH)
     val anySolo = (0 until 16).any { desk.channels[it].solo }
     for (ch in 0 until visCount) {
         val sx = leftX + 2 + ch * (stripW + stripGap) - vp.scrollX
@@ -67,6 +69,8 @@ internal fun RackPainter.drawDeskView(px: Px, vp: RackViewport, nowMs: Long) {
     }
 
     // Horizontal scroll bar indicator if strips overflow viewport
+    px.resetClip()
+    vp.hits.endDeskStrips()
     if (vp.maxScrollX > 0) {
         val barW = stripsAvailW - 8
         val thumbW = ((stripsAvailW.toFloat() / totalStripsW.toFloat()) * barW).roundToInt().coerceIn(20, barW)

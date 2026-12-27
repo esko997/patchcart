@@ -62,7 +62,7 @@ class RackPainter(val session: RackSession) {
         vp.viewH = px.h
         if (displayIndex == 0) session.advanceLive(nowMs)
         session.tickEdgeAutoPan(displayIndex, nowMs)
-        vp.hits.clear()
+        vp.hits.clear(bottomChromeH())
         vp.moduleRects.clear()
         vp.rowTops.clear()
         vp.jackX.clear()
@@ -218,6 +218,12 @@ class RackPainter(val session: RackSession) {
             drawTouchBar(px, vp)
         }
 
+        // Re-establish a visible cursor after scrolling, selecting a new deck or loading a patch.
+        if (session.gamepadConnected && session.menuKind == MenuKind.NONE &&
+            session.activeDisplay == displayIndex && !session.heldAdjust && session.heldKeyModId < 0) {
+            vp.focusTargetId = vp.hits.restoreFocus(vp.focusTargetId)
+        }
+
         // Draw Cartridge modal menu overlay on the active display if open
         if (session.menuKind != MenuKind.NONE && session.activeDisplay == displayIndex) {
             drawMenuOverlay(px, vp)
@@ -286,8 +292,9 @@ class RackPainter(val session: RackSession) {
         }
 
         val compactTouchHeader = session.showTouchBar() && px.w < 480
-        hdrChip("?", TargetId.HDR_HELP, session.menuKind == MenuKind.HELP, Cart.GOLD)
-        if (!compactTouchHeader) hdrChip("CONF", TargetId.HDR_INFO, session.menuKind == MenuKind.INFO, Cart.lane(6))
+        val menu = if (session.activeDisplay == vp.displayIndex) session.menuKind else MenuKind.NONE
+        hdrChip("?", TargetId.HDR_HELP, menu == MenuKind.HELP, Cart.GOLD)
+        if (!compactTouchHeader) hdrChip("CONF", TargetId.HDR_INFO, menu == MenuKind.INFO, Cart.lane(6))
         hdrChip("Z${px.k}×", TargetId.HDR_ZOOM, vp.zoomOutSteps > 0, Cart.GOLD)
         if (!compactTouchHeader && px.w >= 420 && vp.mode == ViewportMode.RACK) {
             hdrChip("ORGN", TargetId.HDR_ORGANIZE, false, Cart.lane(4))
@@ -297,9 +304,9 @@ class RackPainter(val session: RackSession) {
         if (!compactTouchHeader) {
             hdrChip("DESK", TargetId.HDR_DESK, vp.mode == ViewportMode.DESK, Cart.GOLD)
             hdrChip("MACR", TargetId.HDR_PERF, vp.mode == ViewportMode.PERFORM, Cart.lane(2))
-            hdrChip("EDIT", TargetId.HDR_EDIT, session.menuKind == MenuKind.MODULE_EDIT, Cart.lane(3))
-            hdrChip("PATCH", TargetId.HDR_PATCH, session.menuKind == MenuKind.PATCHES, Cart.lane(1))
-            hdrChip("+MOD", TargetId.HDR_ADD, session.menuKind == MenuKind.ADD_MODULE, Cart.lane(0))
+            hdrChip("EDIT", TargetId.HDR_EDIT, menu == MenuKind.MODULE_EDIT || menu == MenuKind.PICK_MODULE_TO_EDIT, Cart.lane(3))
+            hdrChip("PATCH", TargetId.HDR_PATCH, menu == MenuKind.PATCHES, Cart.lane(1))
+            hdrChip("+MOD", TargetId.HDR_ADD, menu == MenuKind.ADD_MODULE, Cart.lane(0))
         }
 
         // Single-display skiff tabs if not dual display
@@ -312,7 +319,9 @@ class RackPainter(val session: RackSession) {
                 val on = vp.caseIndex == ci
                 if (on) px.rect(rx, 3, tw, 12, Cart.SLATE)
                 px.text(lbl, rx + 3, 6, if (on) Cart.GOLD else Cart.FOG)
-                vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_TAB_BASE + ci), TargetId.KIND_HEADER, rx, 0, tw, Cart.HEADER)
+                val tid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_TAB_BASE + ci)
+                if (isFocused(vp, tid)) px.corners(rx - 1, 2, tw + 2, 14, Cart.GOLD)
+                vp.hits.add(tid, TargetId.KIND_HEADER, rx, 0, tw, Cart.HEADER)
                 rx -= 3
             }
         }
@@ -377,7 +386,7 @@ class RackPainter(val session: RackSession) {
         // Direct kill-all-sound button inside MACR deck (also bound to L3!)
         val muteW = 46
         val muteX = pad + innerW - muteW - 56
-        val muteTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_MUTE)
+        val muteTid = TargetId.pack(TargetId.KIND_HEADER, 0, TargetId.HDR_DECK_MUTE)
         val muteFoc = isFocused(vp, muteTid)
         px.button(muteX, top + 5, muteW, 16, if (session.masterMuted) "MUTED" else "MUTE", session.masterMuted, Cart.ERROR, muteFoc, false)
         vp.hits.add(muteTid, TargetId.KIND_HEADER, muteX, top + 4, muteW, 18)
@@ -674,7 +683,9 @@ class RackPainter(val session: RackSession) {
             val by = y + 2
             px.frame(bx, by, bw, bh, if (lit) accent else Cart.DEEP, if (lit) Cart.WHITE else accent)
             px.textCenter(lbl, bx + bw / 2, by + (bh - 7) / 2, if (lit) Cart.ON_ACCENT else Cart.BONE)
-            vp.hits.add(TargetId.pack(TargetId.KIND_HEADER, 0, subIdx), TargetId.KIND_HEADER, bx, y, bw, TOUCH_BAR_H)
+            val tid = TargetId.pack(TargetId.KIND_HEADER, 0, subIdx)
+            if (isFocused(vp, tid) && !vp.hits.isHeader(tid)) px.corners(bx, by, bw, bh, Cart.GOLD)
+            vp.hits.add(tid, TargetId.KIND_HEADER, bx, y, bw, TOUCH_BAR_H)
         }
     }
 
@@ -1075,8 +1086,8 @@ class RackPainter(val session: RackSession) {
         val mx = (px.w - mw) / 2
         val my = Cart.HEADER + (px.h - Cart.HEADER - Cart.FOOTER - mh) / 2
 
-        // Clear underlying hits so touches only target the modal menu
-        vp.hits.clear()
+        // Replace the touch layer only. A quick B + direction still needs the underlying rack.
+        vp.hits.beginMenu()
         px.frame(mx, my, mw, mh, Cart.DUSK, Cart.GOLD)
 
         val title = when (session.menuKind) {
@@ -1093,6 +1104,7 @@ class RackPainter(val session: RackSession) {
             MenuKind.INFO -> if (session.library) "TAKE LIBRARY" else "CONFIG & AUDIO ENGINE"
             MenuKind.VALUE_PICKER -> session.pickerTitle
             MenuKind.MODULE_JUMP -> "JUMP TO MODULE (L2+↓)"
+            MenuKind.PICK_MODULE_TO_EDIT -> "CHOOSE A MODULE TO EDIT"
             MenuKind.NONE -> ""
         }
         px.rect(mx + 2, my + 2, mw - 4, 14, Cart.BAR)
@@ -1587,12 +1599,12 @@ class RackPainter(val session: RackSession) {
             drawMenuScrollbar(px, mx + mw - 8, listTopY, visible * rowStep - 2, actions.size, visible, start)
         } else if (session.menuKind == MenuKind.HELP) {
             val binds = if (session.gamepadConnected) arrayOf(
-                "D-PAD"      to "Snap cursor · HOLD B+DPAD: jump mod",
+                "D-PAD"      to "Up to bar · Down to rack · B+pad jump",
                 "HOLD A+LS"  to "Turn knob · HOLD A on btn: pick list",
                 "A / B"      to "Plug/toggle · B: cancel/unplug/gate",
                 "X / Y"      to "Cycle cables / integer zoom",
-                "R3 / L1·R1" to "Switch skiff (+MOD: Blueprint) · Pan",
-                "SELECT"     to "Cycle MACR / DESK (F4) / RACK",
+                "R3 / L1·R1" to "Switch screen/skiff · Pan rack",
+                "SELECT"     to "Bottom rack / macros / desk / map",
                 "START / R2" to "Patches (+Blank) · Add module",
                 "L2+↑ / ↓"   to "Master MUTE  ·  Module Jump Finder",
                 "L2+→ / ←"   to "Follow cable to peer  ·  Jump back",
@@ -1641,7 +1653,7 @@ class RackPainter(val session: RackSession) {
                 y += rowStep
             }
             drawMenuScrollbar(px, mx + mw - 8, listTopY, visible * rowStep - 2, session.pickerOptions.size, visible, start)
-        } else if (session.menuKind == MenuKind.MODULE_JUMP) {
+        } else if (session.menuKind == MenuKind.MODULE_JUMP || session.menuKind == MenuKind.PICK_MODULE_TO_EDIT) {
             val entries = session.allModulesForJump()
             val rowStep = if (session.showTouchBar()) 16 else 14
             val rowH = rowStep - 1
@@ -1995,10 +2007,14 @@ class RackPainter(val session: RackSession) {
                 session.menuKind == MenuKind.MODULE_GUIDE -> arrayOf("←→" to "TAB", "↑↓" to "INSPECT", "A" to "NEXT TAB", "B/R3" to "BACK")
                 session.menuKind == MenuKind.ADD_MODULE && session.replaceTargetModId > 0 -> arrayOf("A" to "REPLACE", "R3" to "GUIDE", "←→" to "CAT", "B" to "CANCEL")
                 session.menuKind == MenuKind.ADD_MODULE -> arrayOf("A" to "ADD", "R3" to "GUIDE", "X" to "SKIFF", "Y" to "ROW", "←→" to "CAT")
-                session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "CAT")
+                session.menuKind == MenuKind.PATCHES -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "TAB")
+                session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE")
+                session.dualDisplayActive && vp.displayIndex != session.activeDisplay -> arrayOf("R3" to "FOCUS HERE", "SELECT" to "DECK")
                 session.l2ModifierHeld && !session.heldAdjust -> arrayOf("↑" to "MUTE", "↓" to "FIND", "→" to "CABLE", "←" to "BACK", "B" to "EDIT", "X" to "UNDO")
                 vp.pendingJackId > 0 -> arrayOf("A" to "PLUG", "B" to "CANCEL", "X" to "CABLES")
                 session.heldAdjust -> arrayOf("L-STK" to "ROTATE", "L2" to "FINE")
+                vp.hits.isHeader(vp.focusTargetId) -> arrayOf("A" to "OPEN", "↓" to "RETURN", "R3" to if (session.dualDisplayActive) "SCREEN" else "SKIFF")
+                session.focusedModIdForViewport(vp) > 0 -> arrayOf("L2+B" to "EDIT", "B+DP" to "JUMP", "L2+" to "SHORTCUTS", "A" to "TURN")
                 else -> arrayOf("L2+" to "SHORTCUTS", "B+DP" to "JUMP", "A" to "TURN", "X" to "CABLE")
             }
             for ((k, lbl) in hints) {

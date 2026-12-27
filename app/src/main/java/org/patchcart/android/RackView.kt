@@ -109,6 +109,13 @@ class RackView(
         postOnAnimation(frameTick)
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        // A window with no focused view can spend the first D-pad press leaving touch mode.
+        // Both the activity and the external-display presentation host their own RackView.
+        if (hasWindowFocus && isShown && rootView.findFocus() == null) requestFocus()
+    }
+
     override fun onDetachedFromWindow() {
         running = false
         removeCallbacks(frameTick)
@@ -261,7 +268,9 @@ class RackView(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPressTask)
-                if (!lpFired) {
+                if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                    session.onTouchCancel(displayIndex, now)
+                } else if (!lpFired) {
                     session.onTouchUp(displayIndex, lx, ly, now)
                 }
                 lpFired = false

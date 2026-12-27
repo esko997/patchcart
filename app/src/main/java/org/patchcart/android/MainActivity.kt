@@ -74,8 +74,8 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private var r2AxisHeld: Boolean = false
     private var bHeld: Boolean = false
     private var bUsedAsNav: Boolean = false
-    private var aBtnPendingCycle: Boolean = false
-    private var aHoldFired: Boolean = false
+    private var pendingATarget = -1
+    private var pendingADisplay = -1
     private var lastHatX: Int = 0
     private var lastHatY: Int = 0
     private var touchActive: Boolean = false
@@ -89,12 +89,13 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
     private val r2Active: Boolean get() = r2Held || r2AxisHeld
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private fun pendingAStillFocused(): Boolean = pendingATarget > 0 &&
+        session.menuKind == MenuKind.NONE && session.activeDisplay == pendingADisplay &&
+        session.activeViewport().focusTargetId == pendingATarget
+
     private val aHoldTask = Runnable {
-        if (aBtnPendingCycle) {
-            aBtnPendingCycle = false
-            aHoldFired = session.onButtonAHold(SystemClock.uptimeMillis())
-            if (aHoldFired) refreshAll()
-        }
+        if (pendingAStillFocused() && session.onButtonAHold(SystemClock.uptimeMillis())) refreshAll()
+        pendingATarget = -1
     }
 
     private val batteryReceiver = object : BroadcastReceiver() {
@@ -225,6 +226,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
 
         controllerDetector = ControllerDetector(this) { connected ->
             session.gamepadConnected = connected
+            if (!connected) releaseController()
             refreshAll()
         }
         session.gamepadConnected = controllerDetector.refresh()
@@ -504,9 +506,8 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         session.disarmRecording()
         if (session.library) session.closeLibrary()
         isResumedActivity = false
+        releaseController()
         session.saveAutosaveNow()
-        mainHandler.removeCallbacks(aHoldTask)
-        resetAnalogSticksOnFocusOrTouch(armGuard = true)
         detachSecondaryDisplay()
         abandonAudioFocusForSynth()
         dsp.stopAudio()
@@ -515,7 +516,23 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (!::session.isInitialized) return
+        if (hasFocus) resetAnalogSticksOnFocusOrTouch(armGuard = true) else releaseController()
+    }
+
+    // Android can deliver the release to a dialog, the system UI or the other window.
+    // Never leave B jumping modules, L2 firing shortcuts, or a held gate active on return.
+    private fun releaseController() {
+        mainHandler.removeCallbacks(aHoldTask)
+        pendingATarget = -1
+        bHeld = false
+        bUsedAsNav = false
+        l2Held = false
+        r2Held = false
         resetAnalogSticksOnFocusOrTouch(armGuard = true)
+        val now = SystemClock.uptimeMillis()
+        session.setHelpHold(false, now)
+        session.onButtonAUp(now)
     }
 
     private fun onTouchActiveChanged(down: Boolean) {
@@ -701,24 +718,19 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                         session.doc.moduleById(org.patchcart.core.TargetId.modId(foc))?.let {
                             session.buttonChoicesFor(it.kind, org.patchcart.core.TargetId.subIdx(foc)) != null
                         } == true
+                    mainHandler.removeCallbacks(aHoldTask)
                     if (isMultiChoiceBtn) {
-                        aBtnPendingCycle = true
-                        aHoldFired = false
-                        mainHandler.removeCallbacks(aHoldTask)
+                        pendingATarget = foc
+                        pendingADisplay = session.activeDisplay
                         mainHandler.postDelayed(aHoldTask, 300L)
                     } else {
-                        aBtnPendingCycle = false
-                        aHoldFired = false
+                        pendingATarget = -1
                         session.onButtonADown(now)
                     }
                 } else if (up) {
                     mainHandler.removeCallbacks(aHoldTask)
-                    if (aBtnPendingCycle && !aHoldFired) {
-                        aBtnPendingCycle = false
-                        session.onButtonADown(now)
-                    }
-                    aBtnPendingCycle = false
-                    aHoldFired = false
+                    if (!event.isCanceled && pendingAStillFocused()) session.onButtonADown(now)
+                    pendingATarget = -1
                     session.onButtonAUp(now)
                 }
                 refreshAll()
@@ -738,7 +750,7 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
                         bUsedAsNav = false
                     }
                 } else if (up) {
-                    if (bHeld && !bUsedAsNav) {
+                    if (bHeld && !bUsedAsNav && !event.isCanceled) {
                         session.onButtonB(now)
                     }
                     bHeld = false
@@ -839,6 +851,20 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
         session.onDpad(dx, dy, fineHeld, now)
     }
 
+    private fun routeHat(x: Float, y: Float, now: Long): Boolean {
+        val dx = if (x > 0.5f) 1 else if (x < -0.5f) -1 else 0
+        val dy = if (y > 0.5f) 1 else if (y < -0.5f) -1 else 0
+        if (dx == 0 && dy == 0 && lastHatX == 0 && lastHatY == 0) return false
+        // Right → down-right → down means one Right and one Down. Releasing Right must
+        // not send Down again. Consume held samples too, including unrelated stick jitter.
+        val stepX = if (dx != lastHatX) dx else 0
+        val stepY = if (dy != lastHatY) dy else 0
+        lastHatX = dx
+        lastHatY = dy
+        if (stepX != 0 || stepY != 0) routeDpad(stepX, stepY, now)
+        return true
+    }
+
     private fun handleMotion(event: MotionEvent): Boolean {
         val isJoystick = (event.source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
             (event.source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
@@ -868,17 +894,13 @@ class MainActivity : Activity(), DisplayManager.DisplayListener {
             handled = true
         }
 
-        // 2. Hat D-pad on Android controllers
-        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
-        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
-        val dx = if (hatX > 0.5f) 1 else if (hatX < -0.5f) -1 else 0
-        val dy = if (hatY > 0.5f) 1 else if (hatY < -0.5f) -1 else 0
-        if (dx != lastHatX || dy != lastHatY) {
-            if (dx != 0 || dy != 0) routeDpad(dx, dy, now)
-            lastHatX = dx
-            lastHatY = dy
-            handled = true
+        // 2. A quick tap can be batched with its release in a single MotionEvent.
+        for (i in 0 until event.historySize) {
+            if (routeHat(event.getHistoricalAxisValue(MotionEvent.AXIS_HAT_X, i),
+                    event.getHistoricalAxisValue(MotionEvent.AXIS_HAT_Y, i), now)) handled = true
         }
+        if (routeHat(event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y), now))
+            handled = true
 
         // 3. Right stick pans wide / multi-row 3U racks both horizontally and vertically!
         // Respects hardware flat deadzone, clamps to maxScroll, and guards against Retroid touch+stick latch!
