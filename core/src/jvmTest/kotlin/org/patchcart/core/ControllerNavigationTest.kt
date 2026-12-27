@@ -336,6 +336,55 @@ class ControllerNavigationTest {
         assertEquals(PatchDocument.FEATURED_PRESETS[selected].build().name, session.doc.name)
     }
 
+    @Test fun patchToolsUseTheVisibleActionsAndReturnToTheSameListItem() = with(Duo()) {
+        val calls = mutableListOf<String>()
+        val initial = session.doc
+        session.onCopyToClipboard = { _, raw -> calls += if (raw.startsWith("PC1:")) "COPY" else "JSON"; true }
+        session.onReadFromClipboard = { calls += "PASTE"; null }
+        session.onSharePatch = { _, _ -> calls += "SHARE" }
+        session.onImportPatchRequested = { calls += "FILE" }
+        session.activeDisplay = 1
+        open(MenuKind.PATCHES)
+        dir(dx = 1)
+        dir(dy = -1)
+        val blank = session.menuCursor
+        val cables = session.cableVisibility
+        session.cycleCables(now) // X while PATCH is open
+        paint()
+        for (tool in PatchTool.entries) {
+            assertEquals(tool, session.patchTool)
+            val hit = TargetId.pack(TargetId.KIND_BTN, tool.target, 0)
+            assertOnScreen(hit)
+            a()
+            assertSame(initial, session.doc)
+            dir(dx = 1)
+        }
+        assertEquals(listOf("COPY", "JSON", "PASTE", "SHARE", "FILE"), calls)
+        assertEquals(cables, session.cableVisibility)
+        assertEquals(PatchTool.COPY, session.patchTool)
+        session.onButtonB(now)
+        assertNull(session.patchTool)
+        assertEquals(1, session.patchMenuTab)
+        assertEquals(blank, session.menuCursor)
+        a()
+        assertEquals("BLANK SKIFF", session.doc.name)
+    }
+
+    @Test fun toolsSkipUnsupportedActionsAndClearOnTabOrMenuChange() = with(Duo()) {
+        session.onCopyToClipboard = null
+        session.onSharePatch = null
+        open(MenuKind.PATCHES)
+        session.cycleCables(now)
+        assertEquals(PatchTool.PASTE, session.patchTool)
+        dir(dx = -1)
+        assertEquals(PatchTool.FILE, session.patchTool)
+        session.panRackHorizontal(110, now)
+        assertNull(session.patchTool)
+        session.cycleCables(now)
+        open(MenuKind.INFO)
+        assertNull(session.patchTool)
+    }
+
     @Test fun leavingTheLibraryResetsItsGridEvenBeforeAnotherPaint() = with(Duo()) {
         open(MenuKind.INFO)
         repeat(14) { dir(dy = 1) }

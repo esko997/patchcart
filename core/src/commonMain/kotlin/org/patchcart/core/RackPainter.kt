@@ -1400,30 +1400,26 @@ class RackPainter(val session: RackSession) {
             y += 16
 
             // Instant Patch Transfer toolbar (always visible on every PATCHES tab!)
-            val transferBtns = ArrayList<Triple<String, Int, Int>>(5) // (label, modTargetId, accentColor)
+            val transferBtns = PatchTool.entries.filter { it.available(session) }
             val narrowModal = mw < 310
-            if (session.onCopyToClipboard != null) {
-                transferBtns += Triple(if (narrowModal) "COPY" else "COPY CODE", TargetId.MOD_MENU_PATCH_COPY, Cart.lane(6))
-                transferBtns += Triple(if (narrowModal) "JSON" else "COPY JSON", TargetId.MOD_MENU_PATCH_COPY_JSON, Cart.BONE)
-            }
-            if (session.onReadFromClipboard != null) {
-                transferBtns += Triple("PASTE", TargetId.MOD_MENU_PATCH_PASTE, Cart.GOLD)
-            }
-            if (session.onSharePatch != null) {
-                transferBtns += Triple(if (narrowModal) "SHR" else "SHARE", TargetId.MOD_MENU_PATCH_SHARE, Cart.lane(1))
-            }
-            if (session.onImportPatchRequested != null) {
-                transferBtns += Triple("FILE", TargetId.MOD_MENU_PATCH_IMPORT, Cart.lane(4))
-            }
             if (transferBtns.isNotEmpty()) {
                 val n = transferBtns.size
                 val gap = 3
                 val bw = (mw - 12 - gap * (n - 1)) / n
                 var bx = mx + 6
-                for ((lbl, modTgt, col) in transferBtns) {
-                    px.frame(bx, y, bw, 13, Cart.DEEP, col)
-                    px.textCenter(lbl, bx + bw / 2, y + 3, col)
-                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, modTgt, 0), TargetId.KIND_BTN, bx, y, bw, 14)
+                for (tool in transferBtns) {
+                    val lbl = if (narrowModal) tool.compact else tool.label
+                    val col = when (tool) {
+                        PatchTool.COPY -> Cart.lane(6)
+                        PatchTool.JSON -> Cart.BONE
+                        PatchTool.PASTE -> Cart.GOLD
+                        PatchTool.SHARE -> Cart.lane(1)
+                        PatchTool.FILE -> Cart.lane(4)
+                    }
+                    val focused = session.patchTool == tool
+                    px.frame(bx, y, bw, 13, if (focused) Cart.GOLD else Cart.DEEP, if (focused) Cart.WHITE else col)
+                    px.textCenter(lbl, bx + bw / 2, y + 3, if (focused) Cart.ON_ACCENT else col)
+                    vp.hits.add(TargetId.pack(TargetId.KIND_BTN, tool.target, 0), TargetId.KIND_BTN, bx, y, bw, 14)
                     bx += bw + gap
                 }
                 y += 16
@@ -1440,7 +1436,7 @@ class RackPainter(val session: RackSession) {
                     val scrollPad = if (items.size > visible) 6 else 0
                     for (idx in start until minOf(items.size, start + visible)) {
                         val entry = items[idx]
-                        val sel = idx == session.menuCursor
+                        val sel = session.patchTool == null && idx == session.menuCursor
                         val rw = mw - 12 - scrollPad
                         px.rect(mx + 6, y, rw, cardH, if (sel) Cart.SLATE else Cart.NIGHT)
                         if (sel) px.corners(mx + 5, y - 1, rw + 2, cardH + 2, Cart.GOLD)
@@ -1463,7 +1459,7 @@ class RackPainter(val session: RackSession) {
                     val listTopY = y
                     val scrollPad = if (total > visible) 6 else 0
                     for (idx in start until minOf(total, start + visible)) {
-                        val sel = idx == session.menuCursor
+                        val sel = session.patchTool == null && idx == session.menuCursor
                         val rw = mw - 12 - scrollPad
                         px.rect(mx + 6, y, rw, cardH, if (sel) Cart.SLATE else Cart.NIGHT)
                         if (sel) px.corners(mx + 5, y - 1, rw + 2, cardH + 2, Cart.GOLD)
@@ -1510,7 +1506,7 @@ class RackPainter(val session: RackSession) {
                     val actionBtnCount = 1 + (if (canShareNamed) 1 else 0) + (if (canCopyNamed) 1 else 0)
                     for (idx in start until minOf(rows.size, start + visible)) {
                         val (lbl, col, namedIdx) = rows[idx]
-                        val sel = idx == session.menuCursor
+                        val sel = session.patchTool == null && idx == session.menuCursor
                         val rightBtnsW = if (namedIdx >= 0) actionBtnCount * 18 + 2 else 0
                         val rowW = mw - 12 - rightBtnsW - scrollPad
                         px.rect(mx + 6, y, rowW, rowH, if (sel) Cart.SLATE else Cart.NIGHT)
@@ -2007,7 +2003,10 @@ class RackPainter(val session: RackSession) {
                 session.menuKind == MenuKind.MODULE_GUIDE -> arrayOf("←→" to "TAB", "↑↓" to "INSPECT", "A" to "NEXT TAB", "B/R3" to "BACK")
                 session.menuKind == MenuKind.ADD_MODULE && session.replaceTargetModId > 0 -> arrayOf("A" to "REPLACE", "R3" to "GUIDE", "←→" to "CAT", "B" to "CANCEL")
                 session.menuKind == MenuKind.ADD_MODULE -> arrayOf("A" to "ADD", "R3" to "GUIDE", "X" to "SKIFF", "Y" to "ROW", "←→" to "CAT")
-                session.menuKind == MenuKind.PATCHES -> arrayOf("A" to "SELECT", "B" to "CLOSE", "←→" to "TAB")
+                session.patchTool != null -> arrayOf("←→" to "TOOL", "A" to "USE", "B" to "BACK")
+                session.menuKind == MenuKind.PATCHES && PatchTool.entries.any { it.available(session) } ->
+                    arrayOf("←→" to "TAB", "X" to "TOOLS", "A" to "SELECT", "B" to "CLOSE")
+                session.menuKind == MenuKind.PATCHES -> arrayOf("←→" to "TAB", "A" to "SELECT", "B" to "CLOSE")
                 session.menuKind != MenuKind.NONE -> arrayOf("A" to "SELECT", "B" to "CLOSE")
                 session.dualDisplayActive && vp.displayIndex != session.activeDisplay -> arrayOf("R3" to "FOCUS HERE", "SELECT" to "DECK")
                 session.l2ModifierHeld && !session.heldAdjust -> arrayOf("↑" to "MUTE", "↓" to "FIND", "→" to "CABLE", "←" to "BACK", "B" to "EDIT", "X" to "UNDO")

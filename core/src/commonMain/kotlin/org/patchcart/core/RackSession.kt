@@ -17,6 +17,22 @@ enum class HapticStrength(val label: String) { OFF("OFF"), SOFT("SOFT"), CRISP("
 enum class SplitViewMode(val label: String) { AUTO("AUTO"), ON("ON"), OFF("OFF") }
 enum class MenuKind { NONE, ADD_MODULE, PATCHES, MODULE_EDIT, HELP, INFO, VALUE_PICKER, MODULE_JUMP, MODULE_GUIDE, WELCOME, PICK_MODULE_TO_EDIT }
 
+/** The same visible actions in the same order for touch, gamepad and keyboard. */
+internal enum class PatchTool(val target: Int, val label: String, val compact: String = label) {
+    COPY(TargetId.MOD_MENU_PATCH_COPY, "COPY CODE", "COPY"),
+    JSON(TargetId.MOD_MENU_PATCH_COPY_JSON, "COPY JSON", "JSON"),
+    PASTE(TargetId.MOD_MENU_PATCH_PASTE, "PASTE"),
+    SHARE(TargetId.MOD_MENU_PATCH_SHARE, "SHARE", "SHR"),
+    FILE(TargetId.MOD_MENU_PATCH_IMPORT, "FILE");
+
+    fun available(s: RackSession) = when (this) {
+        COPY, JSON -> s.onCopyToClipboard != null
+        PASTE -> s.onReadFromClipboard != null
+        SHARE -> s.onSharePatch != null
+        FILE -> s.onImportPatchRequested != null
+    }
+}
+
 data class PerfPadBinding(
     val modId: Int,
     val paramIdx: Int,
@@ -203,6 +219,12 @@ class RackSession(
     var tutorialStep: Int = -1
     /** Active tab in `MenuKind.PATCHES` (`0 = PRESETS`, `1 = SYSTEMS`, `2 = MY SAVES`). */
     var patchMenuTab: Int = 0
+        set(value) {
+            field = value
+            patchTool = null
+        }
+    internal var patchTool: PatchTool? = null
+        private set
     var fullJuice: Boolean = true
     var adaptiveRedraw = storage.loadBoolPref("adaptive_redraw", true)
         private set
@@ -238,6 +260,7 @@ class RackSession(
             // A whole sequence of button events may arrive before the next animation frame.
             // Never let the take grid, a pending tap or the previous list drive a new modal.
             if (library) closeLibrary()
+            patchTool = null
             menuTouchActive = false
             menuScrollOffset = -1
             menuWheelAccum = 0
@@ -746,6 +769,10 @@ class RackSession(
     }
 
     fun cycleCables(nowMs: Long) {
+        if (menuKind == MenuKind.PATCHES) {
+            patchTool = if (patchTool == null) PatchTool.entries.firstOrNull { it.available(this) } else null
+            return
+        }
         if (menuKind == MenuKind.MODULE_GUIDE) {
             toggleGuideWide(nowMs)
             return
@@ -1564,6 +1591,7 @@ class RackSession(
 
     /** Keep the highlight attached to a visible row when switching between touch, wheel and A. */
     private fun scrollMenuTo(start: Int) {
+        patchTool = null
         val total = menuItemCount()
         val visible = menuLastVisibleRows.coerceAtLeast(1)
         menuScrollOffset = start.coerceIn(0, (total - visible).coerceAtLeast(0))
@@ -2356,6 +2384,13 @@ class RackSession(
 
     fun onDpad(dx: Int, dy: Int, fine: Boolean, nowMs: Long) {
         if (menuKind != MenuKind.NONE) {
+            val currentTool = patchTool
+            if (currentTool != null) {
+                val tools = PatchTool.entries.filter { it.available(this) }
+                patchTool = if (dy != 0 || tools.isEmpty()) null
+                    else tools[(tools.indexOf(currentTool) + dx + tools.size) % tools.size]
+                return
+            }
             menuScrollOffset = -1
             if (library) {
                 menuCursor = when {
@@ -2462,6 +2497,11 @@ class RackSession(
 
     fun onButtonADown(nowMs: Long) {
         if (menuKind != MenuKind.NONE) {
+            patchTool?.let { tool ->
+                if (tool.available(this)) executeMenuHit(TargetId.pack(TargetId.KIND_BTN, tool.target, 0), nowMs)
+                else patchTool = null
+                return
+            }
             executeMenuItem(menuCursor, nowMs)
             return
         }
@@ -2515,6 +2555,10 @@ class RackSession(
     }
 
     fun onButtonB(nowMs: Long) {
+        if (patchTool != null) {
+            patchTool = null
+            return
+        }
         if (library) return closeLibrary()
         if (menuKind != MenuKind.NONE) {
             if (menuKind == MenuKind.MODULE_GUIDE && guideReturnMenu != MenuKind.NONE) {
@@ -3274,6 +3318,7 @@ class RackSession(
 
         var hit = vp.hits.at(lx, ly)
         if (menuKind != MenuKind.NONE) {
+            patchTool = null
             if (hit <= 0 && isTouch) {
                 val nearMenu = vp.hits.nearest(lx, ly, maxRadius = 4)
                 if (nearMenu > 0) hit = nearMenu
