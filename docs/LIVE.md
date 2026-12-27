@@ -1,8 +1,8 @@
 # PatchCart Live
 
-[PatchCart v1.3.0](https://github.com/esko997/patchcart/releases/tag/v1.3.0) brings the rack to 122 modules. Choose **Rack Pilot** to hear a patch right away, **Six Sends** to control an instrument or **Take Bloom** to play a recording.
+[PatchCart v1.3.1](https://github.com/esko997/patchcart/releases/tag/v1.3.1) includes 122 modules. Choose **Rack Pilot** to hear a patch right away, **Six Sends** to control an instrument or **Take Bloom** to play a recording.
 
-The Android APK updates v1.2.0 in place. If you used the separate **PatchCart Live** preview (`org.patchcart.live`), export your patches and recordings from that app before removing it. Its library and autosave stay separate from PatchCart (`org.patchcart`).
+The Android APK updates v1.2.0 and v1.3.0 in place. If you used the separate **PatchCart Live** preview (`org.patchcart.live`), export your patches and recordings from that app before removing it. Its library and autosave stay separate from PatchCart (`org.patchcart`).
 
 ## Play a first set
 
@@ -82,7 +82,7 @@ Load **PATCH → TAKE BLOOM**. Choose a recording under **CONF → TAKE LIBRARY 
 Download the Linux x86_64 CLI archive from the [release page](https://github.com/esko997/patchcart/releases/latest). The bundle includes a native worker, three example patches and the module catalog. It requires Python 3.9 or later. No audio, MIDI or display server is needed.
 
 ```bash
-tar -xzf PatchCart-1.3.0-cli-linux-x86_64.tar.gz
+tar -xzf PatchCart-1.3.1-cli-linux-x86_64.tar.gz
 cd patchcart-cli
 ./patchcart inspect examples/six-sends.patchcart.json
 ```

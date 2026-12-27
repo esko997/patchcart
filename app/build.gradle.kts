@@ -31,8 +31,8 @@ android {
         manifestPlaceholders["displayName"] = "PatchCart"
         minSdk = 28
         targetSdk = 36
-        versionCode = 36
-        versionName = "1.3.0"
+        versionCode = 37
+        versionName = "1.3.1"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

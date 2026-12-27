@@ -9,7 +9,15 @@ A 122-module pixel-art Eurorack synthesizer for **Android** (phones, tablets, fo
 
 ---
 
-## Live performance and offline rendering in v1.3.0
+## Gamepad navigation in v1.3.1
+
+The first D-pad press now moves the selection on Android. The cursor stays on visible controls as you move between the toolbar, rack and lower screen.
+
+- To build a patch from scratch, press **Start**, choose **Systems → + New Blank Skiff** and press **A**. Press **A** again to add a module.
+- On dual screens, **R3** moves focus between screens and **Select** changes the lower screen's view.
+- In Patches, press **X** for the transfer tools. Choose one with **Left** or **Right**, then press **A** to use it or **B** to return to the list.
+
+## Live performance and offline rendering
 
 [Follow the guide](docs/LIVE.md) to play your first set, connect a MIDI instrument or render a patch from the terminal.
 
